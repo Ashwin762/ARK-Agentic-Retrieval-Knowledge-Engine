@@ -1,0 +1,376 @@
+import streamlit as st
+import sys, os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.chat      import chat, clear_history
+from app.doc_mode  import process_document, ask_document
+from app.web_mode  import ask_web
+from app.analytics import log_query, get_analytics, reset_analytics
+
+# ── Page config ──────────────────────────────────────────────────────
+st.set_page_config(
+    page_title="ARK — Agentic Retrieval & Knowledge Engine",
+    page_icon="🧠",
+    layout="wide"
+)
+
+# ── CSS ──────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+[data-testid="stAppViewContainer"] { background:#0D1B2A; }
+[data-testid="stSidebar"]          { background:#0A1628; }
+
+.ark-header {
+    background:linear-gradient(135deg,#0D1B2A,#1B4F72);
+    padding:24px; border-radius:12px;
+    border:1px solid #2E86C1;
+    text-align:center; margin-bottom:20px;
+}
+.ark-header h1 { color:#2E86C1; font-size:2.8em; margin:0; letter-spacing:8px; }
+.ark-header p  { color:#9BB8D4; margin:4px 0 0; font-size:1.05em; }
+
+.metric-card {
+    background:#112233; border:1px solid #2E86C1;
+    border-radius:10px; padding:18px;
+    text-align:center;
+}
+.metric-card h2 { color:#2E86C1; font-size:2.2em; margin:0; }
+.metric-card p  { color:#9BB8D4; margin:4px 0 0; font-size:0.9em; }
+
+.answer-box {
+    background:#112233; border-left:4px solid #2E86C1;
+    border-radius:0 8px 8px 0; padding:16px; margin:12px 0;
+}
+.source-box {
+    background:#0A1628; border-left:3px solid #148F77;
+    padding:10px; margin:6px 0;
+    border-radius:0 6px 6px 0; font-size:0.85em; color:#9BB8D4;
+}
+.gap-warning {
+    background:#2D1500; border:1px solid #F39C12;
+    border-radius:8px; padding:12px; margin:10px 0;
+}
+.conf-high { color:#27AE60; font-weight:700; font-size:1.1em; }
+.conf-med  { color:#F39C12; font-weight:700; font-size:1.1em; }
+.conf-low  { color:#E74C3C; font-weight:700; font-size:1.1em; }
+.mode-active {
+    background:#1B4F72; border:2px solid #2E86C1;
+    border-radius:8px; padding:8px 16px;
+    color:white; font-weight:700;
+}
+.history-item {
+    background:#112233; border-radius:6px;
+    padding:8px 12px; margin:4px 0;
+    font-size:0.82em; color:#9BB8D4;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# ── Session state defaults ───────────────────────────────────────────
+for key, val in [
+    ("mode",          "chat"),
+    ("messages",      []),
+    ("doc_processed", False),
+    ("doc_name",      ""),
+]:
+    if key not in st.session_state:
+        st.session_state[key] = val
+
+# ── Header ───────────────────────────────────────────────────────────
+st.markdown("""
+<div class="ark-header">
+  <h1>🧠 ARK</h1>
+  <p>Agentic Retrieval &amp; Knowledge Engine</p>
+  <p style="font-size:.85em;color:#6C7A89;margin-top:6px;">
+    Chat · Document Q&amp;A · Web Search · Hybrid BM25+Semantic ·
+    Knowledge Gap Detection · Confidence Scoring
+  </p>
+</div>
+""", unsafe_allow_html=True)
+
+# ── Mode selector ────────────────────────────────────────────────────
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    if st.button("💬 Chat",     use_container_width=True): st.session_state.mode = "chat"
+with c2:
+    if st.button("📄 Documents", use_container_width=True): st.session_state.mode = "doc"
+with c3:
+    if st.button("🌐 Web Search", use_container_width=True): st.session_state.mode = "web"
+with c4:
+    if st.button("📊 Analytics", use_container_width=True): st.session_state.mode = "analytics"
+
+mode_label = {
+    "chat":      "💬 Chat Mode",
+    "doc":       "📄 Document Mode",
+    "web":       "🌐 Web Search Mode",
+    "analytics": "📊 Analytics Dashboard"
+}
+st.info(f"Active Mode: **{mode_label[st.session_state.mode]}**")
+st.divider()
+
+# ════════════════════════════════════════════════════════════════════
+# CHAT MODE
+# ════════════════════════════════════════════════════════════════════
+if st.session_state.mode == "chat":
+    st.markdown("### 💬 Chat with ARK")
+    st.caption("Casual AI conversation — ARK remembers your full session history")
+
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.write(msg["content"])
+
+    if prompt := st.chat_input("Ask ARK anything..."):
+        with st.chat_message("user"):
+            st.write(prompt)
+        st.session_state.messages.append({"role":"user","content":prompt})
+
+        with st.chat_message("assistant"):
+            with st.spinner("ARK is thinking..."):
+                reply = chat(prompt)
+            st.write(reply)
+        st.session_state.messages.append({"role":"assistant","content":reply})
+        log_query("chat", prompt, confidence=0.8)
+
+    if st.button("🗑️ Clear Chat"):
+        st.session_state.messages = []
+        clear_history()
+        st.rerun()
+
+# ════════════════════════════════════════════════════════════════════
+# DOCUMENT MODE
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "doc":
+    st.markdown("### 📄 Document Q&A Mode")
+    st.caption("Upload any PDF — ARK answers using Hybrid BM25 + Semantic Search")
+
+    uploaded = st.file_uploader("Upload PDF", type=["pdf"])
+
+    if uploaded:
+        os.makedirs("uploads", exist_ok=True)
+        path = f"uploads/{uploaded.name}"
+        with open(path, "wb") as f:
+            f.write(uploaded.getbuffer())
+
+        if st.button("⚙️ Process Document", use_container_width=True):
+            with st.spinner("Extracting · Chunking · Building Hybrid Index..."):
+                result = process_document(path)
+            if result["success"]:
+                st.success(f"✅ {result['message']}")
+                st.session_state.doc_processed = True
+                st.session_state.doc_name = uploaded.name
+            else:
+                st.error(result["message"])
+
+    if st.session_state.doc_processed:
+        st.success(f"📄 Active: **{st.session_state.doc_name}**")
+
+        # Retrieval method badge
+        st.markdown("""
+        <div style='background:#112233;border:1px solid #148F77;
+             border-radius:8px;padding:10px;margin:8px 0;'>
+            <span style='color:#148F77;font-weight:700;'>
+            ⚡ Hybrid Retrieval Active:
+            </span>
+            <span style='color:#9BB8D4;'>
+            BM25 (keyword) + Semantic (meaning) →
+            Reciprocal Rank Fusion → Top results
+            </span>
+        </div>
+        """, unsafe_allow_html=True)
+
+        question = st.text_input(
+            "Ask about your document",
+            placeholder="e.g. What is the main conclusion of this paper?"
+        )
+
+        if st.button("🔍 Get Answer", use_container_width=True) and question:
+            with st.spinner("Hybrid search running..."):
+                result = ask_document(question)
+
+            st.markdown("#### 🧠 ARK's Answer")
+            st.markdown(f"""
+            <div class='answer-box'>{result['answer']}</div>
+            """, unsafe_allow_html=True)
+
+            # Confidence badge
+            conf = result["confidence"]
+            cls  = "conf-high" if conf >= 0.7 else "conf-med" if conf >= 0.4 else "conf-low"
+            icon = "✅" if conf >= 0.7 else "⚠️" if conf >= 0.4 else "❌"
+            st.markdown(f"<p class='{cls}'>{icon} Confidence Score: {conf:.0%}</p>",
+                        unsafe_allow_html=True)
+
+            # Knowledge gap
+            if result.get("knowledge_gap"):
+                st.markdown(f"""
+                <div class='gap-warning'>
+                    ⚠️ <strong>Knowledge Gap Detected</strong><br>
+                    {result['gap_message']}
+                </div>""", unsafe_allow_html=True)
+
+            # Sources
+            if result["sources"]:
+                with st.expander("📚 Source Chunks Used (Hybrid Retrieved)"):
+                    for i, src in enumerate(result["sources"]):
+                        st.markdown(f"""
+                        <div class='source-box'>
+                            <strong>Chunk {i+1}:</strong> {src}
+                        </div>""", unsafe_allow_html=True)
+
+            log_query("doc", question,
+                      confidence=conf,
+                      knowledge_gap=result.get("knowledge_gap", False))
+    else:
+        st.info("👆 Upload a PDF and click Process Document to begin")
+
+# ════════════════════════════════════════════════════════════════════
+# WEB SEARCH MODE
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "web":
+    st.markdown("### 🌐 Web Search Mode")
+    st.caption("ARK searches the live web and gives cited, accurate answers")
+
+    question = st.text_input(
+        "What do you want to know?",
+        placeholder="e.g. Latest developments in RAG systems 2025"
+    )
+
+    if st.button("🔍 Search & Answer", use_container_width=True) and question:
+        with st.spinner("🌐 Searching the web..."):
+            result = ask_web(question)
+
+        st.markdown("#### 🧠 ARK's Answer")
+        st.markdown(f"""
+        <div class='answer-box'>{result['answer']}</div>
+        """, unsafe_allow_html=True)
+
+        conf = result["confidence"]
+        st.markdown(f"<p class='conf-high'>✅ Confidence: {conf:.0%}</p>",
+                    unsafe_allow_html=True)
+
+        if result["sources"]:
+            st.markdown("#### 🔗 Sources")
+            for src in result["sources"]:
+                with st.expander(f"📰 {src['title']}"):
+                    st.write(src["snippet"])
+                    st.markdown(f"[🔗 Open article]({src['url']})")
+
+        log_query("web", question, confidence=conf)
+
+# ════════════════════════════════════════════════════════════════════
+# ANALYTICS DASHBOARD
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "analytics":
+    st.markdown("### 📊 ARK Analytics Dashboard")
+    st.caption("Live system performance metrics — powered by ARK's self-evaluation engine")
+
+    data = get_analytics()
+
+    # ── Top metrics row ──────────────────────────────────────────────
+    m1, m2, m3, m4 = st.columns(4)
+    metrics = [
+        (m1, data["total_queries"],  "Total Queries"),
+        (m2, f"{data['avg_confidence']:.0%}", "Avg Confidence"),
+        (m3, data["knowledge_gaps"], "Knowledge Gaps Found"),
+        (m4, data["total_queries"] - data["knowledge_gaps"], "Clean Answers"),
+    ]
+    for col, val, label in metrics:
+        with col:
+            st.markdown(f"""
+            <div class='metric-card'>
+                <h2>{val}</h2>
+                <p>{label}</p>
+            </div>""", unsafe_allow_html=True)
+
+    st.divider()
+
+    # ── Mode usage breakdown ─────────────────────────────────────────
+    st.markdown("#### Mode Usage Breakdown")
+    b1, b2, b3 = st.columns(3)
+    for col, mode, icon in [
+        (b1, "chat", "💬"),
+        (b2, "doc",  "📄"),
+        (b3, "web",  "🌐"),
+    ]:
+        with col:
+            count = data.get(f"{mode}_queries", 0)
+            total = max(data["total_queries"], 1)
+            pct   = count / total * 100
+            st.markdown(f"""
+            <div class='metric-card'>
+                <h2>{icon} {count}</h2>
+                <p>{mode.title()} Mode ({pct:.0f}%)</p>
+            </div>""", unsafe_allow_html=True)
+
+    st.divider()
+
+    # ── Recent query history ─────────────────────────────────────────
+    st.markdown("#### Recent Query History")
+    history = data.get("query_history", [])
+
+    if history:
+        for item in reversed(history[-15:]):
+            gap_badge = " 🔴 Gap" if item.get("knowledge_gap") else ""
+            mode_icon = {"chat":"💬","doc":"📄","web":"🌐"}.get(item["mode"],"🧠")
+            conf_pct  = f"{item['confidence']:.0%}"
+            st.markdown(f"""
+            <div class='history-item'>
+                <strong>{mode_icon} [{item['time']}]</strong>
+                {item['query']}{gap_badge}
+                <span style='float:right;color:#2E86C1;'>
+                    Confidence: {conf_pct}
+                </span>
+            </div>""", unsafe_allow_html=True)
+    else:
+        st.info("No queries yet — start using ARK to see analytics here")
+
+    st.divider()
+
+    # ── System status ────────────────────────────────────────────────
+    st.markdown("#### System Status")
+    s1, s2 = st.columns(2)
+    with s1:
+        st.markdown("**Active Modules:**")
+        for m in ["✅ Chat Mode (LLaMA 3.3 via Groq)",
+                  "✅ Document Mode (PDF → Hybrid Search)",
+                  "✅ Web Search Mode (Serper API)",
+                  "✅ Hybrid Retrieval (BM25 + Semantic + RRF)"]:
+            st.markdown(m)
+    with s2:
+        st.markdown("**Intelligence Features:**")
+        for m in ["✅ Knowledge Gap Detection",
+                  "✅ Confidence Scoring",
+                  "✅ Source Attribution",
+                  "✅ Conversation Memory",
+                  "✅ Analytics Tracking"]:
+            st.markdown(m)
+
+    if st.button("🗑️ Reset Analytics"):
+        reset_analytics()
+        st.success("Analytics reset!")
+        st.rerun()
+
+# ── Sidebar ──────────────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("## 🧠 ARK")
+    st.markdown("**Agentic Retrieval & Knowledge Engine**")
+    st.divider()
+
+    data = get_analytics()
+    st.markdown("### Live Stats")
+    st.metric("Total Queries",    data["total_queries"])
+    st.metric("Avg Confidence",   f"{data['avg_confidence']:.0%}")
+    st.metric("Knowledge Gaps",   data["knowledge_gaps"])
+    st.divider()
+
+    st.markdown("### Active Modules")
+    for m in ["✅ Chat Mode",
+              "✅ Document Mode",
+              "✅ Web Search",
+              "✅ Hybrid BM25+Semantic",
+              "✅ Knowledge Gap Detection",
+              "✅ Confidence Scoring",
+              "✅ Analytics Dashboard"]:
+        st.markdown(m)
+
+    st.divider()
+    st.caption("AMC Engineering College\nCSE (AI & ML) | 2026\nTeam 40")

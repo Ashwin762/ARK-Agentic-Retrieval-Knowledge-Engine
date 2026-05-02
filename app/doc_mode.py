@@ -1,0 +1,126 @@
+from pypdf import PdfReader
+from langchain_groq import ChatGroq
+from langchain_core.messages import HumanMessage, SystemMessage
+from app.retriever import build_vector_store, retrieve
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+
+llm = ChatGroq(
+    api_key=os.getenv("GROQ_API_KEY"),
+    model_name="llama-3.3-70b-versatile",
+    temperature=0.3  # Lower temperature for factual answers
+)
+
+def load_pdf(file_path: str) -> str:
+    """Extract all text from a PDF file"""
+    reader = PdfReader(file_path)
+    full_text = ""
+    for page_num, page in enumerate(reader.pages):
+        text = page.extract_text()
+        if text:
+            full_text += f"\n[Page {page_num + 1}]\n{text}"
+    return full_text
+
+def chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list:
+    """
+    Split text into overlapping chunks.
+    Overlap ensures we don't lose context at chunk boundaries.
+    """
+    words = text.split()
+    chunks = []
+    
+    for i in range(0, len(words), chunk_size - overlap):
+        chunk = " ".join(words[i:i + chunk_size])
+        if chunk:
+            chunks.append(chunk)
+    
+    return chunks
+
+def process_document(file_path: str) -> dict:
+    """
+    Full pipeline: Load PDF → Chunk → Embed → Store
+    """
+    print(f"Processing document: {file_path}")
+    
+    # Extract text
+    text = load_pdf(file_path)
+    if not text:
+        return {"success": False, "message": "Could not extract text from PDF"}
+    
+    # Chunk the text
+    chunks = chunk_text(text)
+    print(f"Created {len(chunks)} chunks")
+    
+    # Build vector store
+    build_vector_store(chunks)
+    
+    return {
+        "success": True,
+        "message": f"Document processed successfully — {len(chunks)} chunks indexed",
+        "chunks": len(chunks),
+        "characters": len(text)
+    }
+
+def ask_document(question: str) -> dict:
+    """
+    Answer a question using the uploaded document
+    """
+    # Retrieve relevant chunks
+    results = retrieve(question, top_k=5)
+    
+    if not results:
+        return {
+            "answer": "No document has been uploaded yet. Please upload a PDF first.",
+            "sources": [],
+            "confidence": 0.0
+        }
+    
+    # Build context from retrieved chunks
+    context = "\n\n".join([f"[Chunk {r['rank']}]: {r['chunk']}" 
+                            for r in results])
+    
+    # Calculate a simple confidence score
+    # Lower distance = higher confidence
+    avg_distance = sum(r['score'] for r in results) / len(results)
+    confidence = max(0.0, min(1.0, 1.0 - (avg_distance / 100)))
+    
+    # Build prompt
+    system_prompt = """You are ARK — a precise document analysis assistant.
+Answer the question ONLY based on the provided document context.
+If the context doesn't contain enough information to answer,
+say 'The document does not contain sufficient information on this topic.'
+Always be specific and cite which part of the document you used."""
+
+    user_prompt = f"""Document Context:
+{context}
+
+Question: {question}
+
+Answer based strictly on the document context above:"""
+
+    # Generate answer
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt)
+    ]
+    
+    response = llm.invoke(messages)
+    
+    # Check for knowledge gap
+    knowledge_gap = False
+    gap_message = ""
+    if "does not contain" in response.content.lower() or \
+       "not enough information" in response.content.lower() or \
+       confidence < 0.3:
+        knowledge_gap = True
+        gap_message = "⚠️ Knowledge Gap Detected: Your document has limited information on this topic. Consider adding more relevant documents."
+    
+    return {
+        "answer": response.content,
+        "sources": [r['chunk'][:200] + "..." for r in results[:3]],
+        "confidence": round(confidence, 2),
+        "knowledge_gap": knowledge_gap,
+        "gap_message": gap_message
+    }
