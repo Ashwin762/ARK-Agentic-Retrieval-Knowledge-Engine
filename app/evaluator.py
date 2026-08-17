@@ -7,7 +7,7 @@ load_dotenv()
 
 llm = ChatGroq(
     api_key=os.getenv("GROQ_API_KEY"),
-    model_name="llama-3.3-70b-versatile",
+    model_name="openai/gpt-oss-120b",
     temperature=0.0  # Zero temperature for consistent scoring
 )
 
@@ -68,6 +68,7 @@ FEEDBACK: [one sentence explanation]"""
         }
         
     except Exception as e:
+        print(f"[evaluator] evaluate_answer failed, returning fallback score: {e}")
         return {
             "scores": {"overall": 0.5},
             "feedback": "Evaluation could not be completed",
