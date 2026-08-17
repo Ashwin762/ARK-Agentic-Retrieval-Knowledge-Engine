@@ -1,7 +1,7 @@
 from pypdf import PdfReader
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
-from app.retriever import build_vector_store, retrieve
+from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
 from dotenv import load_dotenv
 import os
@@ -68,17 +68,19 @@ def ask_document(question: str) -> dict:
     """
     Answer a question using the uploaded document
     """
-    # Retrieve relevant chunks
-    results = retrieve(question, top_k=5)
-    
-    if not results:
+    # Retrieve a wider RRF candidate pool, then rerank down to the final top_k
+    candidates = retrieve(question, top_k=15)
+
+    if not candidates:
         return {
             "answer": "No document has been uploaded yet. Please upload a PDF first.",
             "sources": [],
             "confidence": 0.0
         }
-    
-    # Build context from retrieved chunks
+
+    results = rerank(question, candidates, top_k=5)
+
+    # Build context from reranked chunks
     context = "\n\n".join([f"[Chunk {r['rank']}]: {r['chunk']}"
                             for r in results])
 

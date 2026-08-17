@@ -3,6 +3,7 @@ import numpy as np
 import pickle
 import os
 from rank_bm25 import BM25Okapi
+from sentence_transformers import CrossEncoder
 from app.embedder import embed_text, embed_texts
 
 VECTOR_STORE_PATH = "vector_store/index.faiss"
@@ -12,6 +13,15 @@ BM25_PATH         = "vector_store/bm25.pkl"
 index          = None
 stored_chunks  = []
 bm25_index     = None
+
+# Load the cross-encoder once — same lazy module-level caching pattern as embedder.py
+cross_encoder = None
+
+def _get_cross_encoder() -> CrossEncoder:
+    global cross_encoder
+    if cross_encoder is None:
+        cross_encoder = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
+    return cross_encoder
 
 def build_vector_store(chunks: list):
     global index, stored_chunks, bm25_index
@@ -116,3 +126,21 @@ def retrieve(query: str, top_k: int = 5) -> list:
             })
 
     return results
+
+def rerank(query: str, candidates: list, top_k: int = 5) -> list:
+    """
+    Re-scores RRF-fused candidates with a cross-encoder for relevance
+    to the query, and returns the top_k sorted by that score (descending).
+    """
+    if not candidates:
+        return []
+
+    encoder = _get_cross_encoder()
+    pairs   = [[query, c["chunk"]] for c in candidates]
+    scores  = encoder.predict(pairs)
+
+    for candidate, score in zip(candidates, scores):
+        candidate["rerank_score"] = float(score)
+
+    reranked = sorted(candidates, key=lambda c: c["rerank_score"], reverse=True)
+    return reranked[:top_k]
