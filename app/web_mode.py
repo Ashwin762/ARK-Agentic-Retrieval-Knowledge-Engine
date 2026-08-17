@@ -1,6 +1,7 @@
 import requests
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
+from app.evaluator import evaluate_answer
 from dotenv import load_dotenv
 import os
 
@@ -94,9 +95,17 @@ and mention the sources used:"""
     ]
     
     response = llm.invoke(messages)
-    
+
+    # Score the answer for real using ARK's evaluator (faithfulness/relevance/completeness)
+    eval_result = evaluate_answer(question, response.content, context)
+    eval_scores = eval_result.get("scores", {})
+    faithfulness = eval_scores.get("faithfulness", 0.5)
+    relevance    = eval_scores.get("relevance", 0.5)
+    completeness = eval_scores.get("completeness", 0.5)
+    confidence   = round((faithfulness + relevance + completeness) / 3, 2)
+
     return {
         "answer": response.content,
         "sources": sources,
-        "confidence": 0.85  # Web results generally reliable
+        "confidence": confidence
     }

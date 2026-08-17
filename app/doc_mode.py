@@ -2,6 +2,7 @@ from pypdf import PdfReader
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve
+from app.evaluator import evaluate_answer
 from dotenv import load_dotenv
 import os
 
@@ -78,14 +79,9 @@ def ask_document(question: str) -> dict:
         }
     
     # Build context from retrieved chunks
-    context = "\n\n".join([f"[Chunk {r['rank']}]: {r['chunk']}" 
+    context = "\n\n".join([f"[Chunk {r['rank']}]: {r['chunk']}"
                             for r in results])
-    
-    # Calculate a simple confidence score
-    # Lower distance = higher confidence
-    avg_distance = sum(r['score'] for r in results) / len(results)
-    confidence = max(0.0, min(1.0, 1.0 - (avg_distance / 100)))
-    
+
     # Build prompt
     system_prompt = """You are ARK — a precise document analysis assistant.
 Answer the question ONLY based on the provided document context.
@@ -107,7 +103,15 @@ Answer based strictly on the document context above:"""
     ]
     
     response = llm.invoke(messages)
-    
+
+    # Score the answer for real using ARK's evaluator (faithfulness/relevance/completeness)
+    eval_result = evaluate_answer(question, response.content, context)
+    eval_scores = eval_result.get("scores", {})
+    faithfulness = eval_scores.get("faithfulness", 0.5)
+    relevance    = eval_scores.get("relevance", 0.5)
+    completeness = eval_scores.get("completeness", 0.5)
+    confidence   = round((faithfulness + relevance + completeness) / 3, 2)
+
     # Check for knowledge gap
     knowledge_gap = False
     gap_message = ""
@@ -120,7 +124,7 @@ Answer based strictly on the document context above:"""
     return {
         "answer": response.content,
         "sources": [r['chunk'][:200] + "..." for r in results[:3]],
-        "confidence": round(confidence, 2),
+        "confidence": confidence,
         "knowledge_gap": knowledge_gap,
         "gap_message": gap_message
     }
