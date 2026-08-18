@@ -11,6 +11,7 @@ from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
 from app.supervisor import run_supervisor_task, SUPERVISOR_WORKDIR
+from app.orchestrator import route_and_execute
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -73,10 +74,11 @@ st.markdown("""
 
 # ── Session state defaults ───────────────────────────────────────────
 for key, val in [
-    ("mode",          "chat"),
+    ("mode",          "ark"),
     ("messages",      []),
     ("doc_processed", False),
     ("doc_name",      ""),
+    ("chat_history",  []),
 ]:
     if key not in st.session_state:
         st.session_state[key] = val
@@ -94,7 +96,9 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ── Mode selector ────────────────────────────────────────────────────
-c1, c2, c3, c4, c5, c6, c7 = st.columns(7)
+c0, c1, c2, c3, c4, c5, c6, c7 = st.columns(8)
+with c0:
+    if st.button("🧭 ARK",      use_container_width=True): st.session_state.mode = "ark"
 with c1:
     if st.button("💬 Chat",     use_container_width=True): st.session_state.mode = "chat"
 with c2:
@@ -111,6 +115,7 @@ with c7:
     if st.button("📊 Analytics", use_container_width=True): st.session_state.mode = "analytics"
 
 mode_label = {
+    "ark":        "🧭 ARK (Unified)",
     "chat":       "💬 Chat Mode",
     "doc":        "📄 Document Mode",
     "web":        "🌐 Web Search Mode",
@@ -123,9 +128,169 @@ st.info(f"Active Mode: **{mode_label[st.session_state.mode]}**")
 st.divider()
 
 # ════════════════════════════════════════════════════════════════════
+# ARK — unified entry point (classifies plain-English input and routes
+# it to whichever existing mode's function actually handles it)
+# ════════════════════════════════════════════════════════════════════
+if st.session_state.mode == "ark":
+    st.markdown("### 🧭 ARK — Unified Entry Point")
+    st.caption(
+        "A real chat — ARK classifies each message and routes it to the right "
+        "existing capability (document Q&A, web search, image analysis, codebase "
+        "analysis, a data task, or general chat). Conversation history is actually "
+        "used as context, so follow-ups like \"what about the second one?\" work."
+    )
+
+    col_upload, col_clear = st.columns([4, 1])
+    with col_upload:
+        ark_uploaded = st.file_uploader(
+            "Optional — attach a file for your next message (PDF, image, or data file)",
+            type=["pdf", "png", "jpg", "jpeg", "csv", "txt", "json", "tsv"],
+            key="ark_file_uploader"
+        )
+    with col_clear:
+        st.write("")  # vertical alignment spacer
+        if st.button("🗑️ Clear conversation", use_container_width=True):
+            st.session_state.chat_history = []
+            st.rerun()
+
+    # ── Render existing conversation ────────────────────────────────
+    for turn in st.session_state.chat_history:
+        with st.chat_message(turn["role"]):
+            st.markdown(turn["content"])
+            if turn["role"] == "assistant" and turn.get("category"):
+                st.caption(f"routed: {turn['category'].replace('_', ' ')}")
+
+    # ── New message ──────────────────────────────────────────────────
+    if ark_prompt := st.chat_input("What do you need?"):
+        ark_file_path = None
+        if ark_uploaded:
+            os.makedirs("uploads", exist_ok=True)
+            ark_file_path = f"uploads/{ark_uploaded.name}"
+            with open(ark_file_path, "wb") as f:
+                f.write(ark_uploaded.getbuffer())
+
+        with st.chat_message("user"):
+            st.markdown(ark_prompt)
+
+        with st.chat_message("assistant"):
+            with st.status("Routing your request...", expanded=True) as status:
+                def _on_progress(stage, detail):
+                    if stage == "Done":
+                        status.update(label=f"✅ Done — routed to {detail}", state="complete")
+                    else:
+                        status.update(label=f"{stage}...")
+                    st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
+
+                routed = route_and_execute(
+                    ark_prompt,
+                    uploaded_file_path=ark_file_path,
+                    on_progress=_on_progress,
+                    conversation_history=st.session_state.chat_history
+                )
+
+            category = routed["category"]
+            result   = routed["result"]
+            answer_for_history = ""
+
+            st.info(f"🧭 Routed to: **{category.replace('_', ' ').title()}** — {routed['routing_reason']}")
+
+            # ── document_qa / web_search share the same {"answer","sources","confidence",...} shape ──
+            if category in ("document_qa", "web_search"):
+                st.markdown(f"""
+                <div class='answer-box'>{result['answer']}</div>
+                """, unsafe_allow_html=True)
+
+                conf = result.get("confidence", 0.0)
+                cls  = "conf-high" if conf >= 0.7 else "conf-med" if conf >= 0.4 else "conf-low"
+                icon = "✅" if conf >= 0.7 else "⚠️" if conf >= 0.4 else "❌"
+                st.markdown(f"<p class='{cls}'>{icon} Confidence Score: {conf:.0%}</p>", unsafe_allow_html=True)
+
+                if result.get("knowledge_gap"):
+                    st.markdown(f"""
+                    <div class='gap-warning'>
+                        ⚠️ <strong>Knowledge Gap Detected</strong><br>
+                        {result['gap_message']}
+                    </div>""", unsafe_allow_html=True)
+
+                if result.get("sources"):
+                    with st.expander("📚 Sources"):
+                        for i, src in enumerate(result["sources"]):
+                            if isinstance(src, dict) and "title" in src:
+                                st.markdown(f"**{src['title']}** — [{src.get('url', '')}]({src.get('url', '')})")
+                                st.caption(src.get("snippet", ""))
+                            else:
+                                st.markdown(f"""
+                                <div class='source-box'><strong>Chunk {i + 1}:</strong> {src}</div>
+                                """, unsafe_allow_html=True)
+
+                answer_for_history = result["answer"]
+                log_query(category, ark_prompt, confidence=conf, knowledge_gap=result.get("knowledge_gap", False))
+
+            elif category == "image_analysis":
+                if isinstance(result, str) and result.startswith("Error:"):
+                    st.error(f"❌ {result}")
+                else:
+                    st.markdown(f"""
+                    <div class='answer-box'>{result}</div>
+                    """, unsafe_allow_html=True)
+                answer_for_history = result
+                log_query(category, ark_prompt)
+
+            elif category == "code_analysis":
+                if isinstance(result, dict) and result.get("success"):
+                    st.markdown(result["analysis"])
+                    answer_for_history = result["analysis"]
+                else:
+                    error = result.get("error") if isinstance(result, dict) else str(result)
+                    st.error(f"❌ Codebase analysis failed: {error}")
+                    answer_for_history = f"Codebase analysis failed: {error}"
+                log_query(category, ark_prompt)
+
+            elif category == "data_task":
+                if isinstance(result, dict) and result.get("success"):
+                    st.success(f"✅ Done in {result['attempts']} attempt(s)")
+                    generated = result.get("generated_files", [])
+                    for filename in generated:
+                        gen_path = os.path.join(SUPERVISOR_WORKDIR, filename)
+                        ext = os.path.splitext(filename)[1].lower()
+                        if ext == ".png":
+                            st.image(gen_path, caption=filename, use_container_width=True)
+                        elif ext in (".md", ".txt"):
+                            st.markdown(f"#### 📄 {filename}")
+                            with open(gen_path, "r", encoding="utf-8") as f:
+                                st.markdown(f.read())
+                    with st.expander("🧑‍💻 Final working code"):
+                        st.code(result.get("final_code", ""), language="python")
+                    answer_for_history = (
+                        f"Data task completed in {result['attempts']} attempt(s). "
+                        f"Generated: {', '.join(generated) if generated else '(no files)'}"
+                    )
+                else:
+                    error = result.get("error") if isinstance(result, dict) else str(result)
+                    st.error(f"❌ Data task failed: {error}")
+                    if isinstance(result, dict) and result.get("final_code"):
+                        with st.expander("🧑‍💻 Last attempted code"):
+                            st.code(result["final_code"], language="python")
+                    answer_for_history = f"Data task failed: {error}"
+                log_query(category, ark_prompt)
+
+            else:  # general_chat
+                st.markdown(f"""
+                <div class='answer-box'>{result}</div>
+                """, unsafe_allow_html=True)
+                answer_for_history = result
+                log_query(category, ark_prompt, confidence=0.8)
+
+        # ── Persist this turn into session-scoped conversation memory ──
+        st.session_state.chat_history.append({"role": "user", "content": ark_prompt, "category": category})
+        st.session_state.chat_history.append({"role": "assistant", "content": answer_for_history, "category": category})
+    elif not st.session_state.chat_history:
+        st.info("👆 Type a message below — optionally attach a file — to get started")
+
+# ════════════════════════════════════════════════════════════════════
 # CHAT MODE
 # ════════════════════════════════════════════════════════════════════
-if st.session_state.mode == "chat":
+elif st.session_state.mode == "chat":
     st.markdown("### 💬 Chat with ARK")
     st.caption("Casual AI conversation — ARK remembers your full session history")
 
