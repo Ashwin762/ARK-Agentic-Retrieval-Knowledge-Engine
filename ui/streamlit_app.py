@@ -1,5 +1,5 @@
 import streamlit as st
-import sys, os, asyncio
+import sys, os, asyncio, shutil
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.chat      import chat, clear_history
@@ -79,6 +79,7 @@ for key, val in [
     ("doc_processed", False),
     ("doc_name",      ""),
     ("chat_history",  []),
+    ("supervisor_last_run_dir", None),
 ]:
     if key not in st.session_state:
         st.session_state[key] = val
@@ -249,9 +250,10 @@ if st.session_state.mode == "ark":
             elif category == "data_task":
                 if isinstance(result, dict) and result.get("success"):
                     st.success(f"✅ Done in {result['attempts']} attempt(s)")
+                    run_dir = result.get("run_dir") or SUPERVISOR_WORKDIR
                     generated = result.get("generated_files", [])
                     for filename in generated:
-                        gen_path = os.path.join(SUPERVISOR_WORKDIR, filename)
+                        gen_path = os.path.join(run_dir, filename)
                         ext = os.path.splitext(filename)[1].lower()
                         if ext == ".png":
                             st.image(gen_path, caption=filename, use_container_width=True)
@@ -259,6 +261,7 @@ if st.session_state.mode == "ark":
                             st.markdown(f"#### 📄 {filename}")
                             with open(gen_path, "r", encoding="utf-8") as f:
                                 st.markdown(f.read())
+                    st.caption(f"📁 Saved to: `{run_dir}`")
                     with st.expander("🧑‍💻 Final working code"):
                         st.code(result.get("final_code", ""), language="python")
                     answer_for_history = (
@@ -594,7 +597,21 @@ elif st.session_state.mode == "supervisor":
         "on this machine."
     )
 
-    uploaded_data = st.file_uploader("Upload a data file", type=["csv", "txt", "json", "tsv"])
+    col_upload, col_clean = st.columns([4, 1])
+    with col_upload:
+        uploaded_data = st.file_uploader("Upload a data file", type=["csv", "txt", "json", "tsv"])
+    with col_clean:
+        st.write("")  # vertical alignment spacer
+        if st.button("🧹 Clear old runs", use_container_width=True):
+            keep = st.session_state.supervisor_last_run_dir
+            removed = 0
+            if os.path.isdir(SUPERVISOR_WORKDIR):
+                for name in os.listdir(SUPERVISOR_WORKDIR):
+                    path = os.path.join(SUPERVISOR_WORKDIR, name)
+                    if os.path.isdir(path) and path != keep:
+                        shutil.rmtree(path, ignore_errors=True)
+                        removed += 1
+            st.success(f"Removed {removed} old run folder(s).")
 
     goal_input = st.text_input(
         "Goal",
@@ -611,37 +628,62 @@ elif st.session_state.mode == "supervisor":
         if st.button("🚀 Run Supervisor", use_container_width=True):
             with st.status("Running Supervisor Agent...", expanded=True) as status:
                 def _on_progress(stage, detail):
-                    if stage == "Success":
-                        status.update(label=f"✅ Success — {detail}", state="complete")
-                    elif stage == "Failed":
-                        status.update(label="❌ Failed", state="error")
+                    if stage == "Code":
+                        status.update(label="Writing code...")
+                        st.markdown("**📝 Code for this attempt:**")
+                        st.code(detail, language="python")
+                    elif stage == "Console Output":
+                        status.update(label="Captured console output...")
+                        st.markdown("**🖥️ Console output:**")
+                        st.code(detail, language="text")
                     else:
-                        status.update(label=f"{stage}...")
-                    st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
+                        if stage == "Success":
+                            status.update(label=f"✅ Success — {detail}", state="complete")
+                        elif stage == "Failed":
+                            status.update(label="❌ Failed", state="error")
+                        else:
+                            status.update(label=f"{stage}...")
+                        st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
 
                 result = run_supervisor_task(goal_input, data_path, on_progress=_on_progress)
+
+            run_dir = result.get("run_dir") or SUPERVISOR_WORKDIR
+            st.session_state.supervisor_last_run_dir = run_dir
 
             if result["success"]:
                 st.success(f"✅ Done in {result['attempts']} attempt(s)")
 
-                for filename in result["generated_files"]:
-                    file_path = os.path.join(SUPERVISOR_WORKDIR, filename)
-                    ext = os.path.splitext(filename)[1].lower()
-                    if ext == ".png":
-                        st.image(file_path, caption=filename, use_container_width=True)
-                    elif ext in (".md", ".txt"):
-                        st.markdown(f"#### 📄 {filename}")
-                        with open(file_path, "r", encoding="utf-8") as f:
-                            st.markdown(f.read())
+                st.markdown("#### 📝 Code")
+                st.code(result["final_code"], language="python")
 
-                with st.expander("🧑‍💻 Final working code"):
-                    st.code(result["final_code"], language="python")
+                st.markdown("#### 🖥️ Console Output")
+                st.code(result["output"] or "(no output)", language="text")
+
+                st.markdown("#### 📊 Output Files")
+                if result["generated_files"]:
+                    for filename in result["generated_files"]:
+                        file_path = os.path.join(run_dir, filename)
+                        ext = os.path.splitext(filename)[1].lower()
+                        if ext == ".png":
+                            st.image(file_path, caption=filename, use_container_width=True)
+                        elif ext in (".md", ".txt"):
+                            st.markdown(f"**{filename}**")
+                            with open(file_path, "r", encoding="utf-8") as f:
+                                st.markdown(f.read())
+                        else:
+                            st.caption(f"Generated: {filename}")
+                else:
+                    st.caption("No output files were generated.")
+
+                st.caption(f"📁 Saved to: `{run_dir}`")
             else:
                 st.error(f"❌ Supervisor failed after {result['attempts']} attempt(s)")
+                st.markdown("#### 🖥️ Last Error")
                 st.code(result["error"], language="text")
                 if result["final_code"]:
                     with st.expander("🧑‍💻 Last attempted code"):
                         st.code(result["final_code"], language="python")
+                st.caption(f"📁 Run folder: `{run_dir}`")
     else:
         st.info("👆 Upload a data file to begin")
 

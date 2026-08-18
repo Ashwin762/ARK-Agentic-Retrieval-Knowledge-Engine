@@ -26,6 +26,8 @@ machine or account you can't afford to have misbehave.
 import os
 import re
 import shutil
+import uuid
+from datetime import datetime
 
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage
@@ -37,6 +39,11 @@ load_dotenv()
 
 SUPERVISOR_WORKDIR = os.path.abspath("./supervisor_workdir")
 EXECUTION_TIMEOUT = 15
+
+
+def _make_run_id() -> str:
+    """Timestamp + short uuid suffix — sorts chronologically in a file browser and can't collide."""
+    return f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
 
 # Same ChatGroq instantiation pattern used in doc_mode.py / knowledge_graph.py
 llm = ChatGroq(
@@ -196,30 +203,39 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
     feed the actual stderr back to the LLM to fix -> retry, capped at
     max_attempts.
 
+    Each call gets its own namespaced subfolder under the base workdir
+    (supervisor_workdir/run_<timestamp>_<id>/ by default), so one run's
+    files never mix with or get overwritten by another's.
+
     Returns {"success", "attempts", "final_code", "output",
-    "generated_files", "error"}. Never raises.
+    "generated_files", "error", "run_dir"}. "generated_files" entries are
+    bare filenames relative to "run_dir" (the run's absolute folder path).
+    Never raises.
     """
-    workdir = os.path.abspath(workdir or SUPERVISOR_WORKDIR)
-    os.makedirs(workdir, exist_ok=True)
+    base_dir = os.path.abspath(workdir or SUPERVISOR_WORKDIR)
+    os.makedirs(base_dir, exist_ok=True)
 
     if not os.path.isfile(data_file_path):
         error = f"Data file not found: '{data_file_path}'"
         _notify(on_progress, "Failed", error)
         return {"success": False, "attempts": 0, "final_code": "", "output": "",
-                "generated_files": [], "error": error}
+                "generated_files": [], "error": error, "run_dir": None}
+
+    run_dir = os.path.join(base_dir, _make_run_id())
+    os.makedirs(run_dir, exist_ok=True)
 
     data_filename = os.path.basename(data_file_path)
-    staged_path = os.path.join(workdir, data_filename)
+    staged_path = os.path.join(run_dir, data_filename)
     try:
         if os.path.abspath(data_file_path) != os.path.abspath(staged_path):
             shutil.copy2(data_file_path, staged_path)
     except Exception as e:
-        error = f"Could not stage data file into the sandboxed workdir: {type(e).__name__}: {e}"
+        error = f"Could not stage data file into the sandboxed run folder: {type(e).__name__}: {e}"
         _notify(on_progress, "Failed", error)
         return {"success": False, "attempts": 0, "final_code": "", "output": "",
-                "generated_files": [], "error": error}
+                "generated_files": [], "error": error, "run_dir": run_dir}
 
-    files_before = set(os.listdir(workdir))
+    files_before = set(os.listdir(run_dir))
 
     code = ""
     stderr = ""
@@ -246,12 +262,19 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
                 _notify(on_progress, "Failed", stderr)
                 break
 
+        _notify(on_progress, "Code", code)
+
         _notify(on_progress, "Executing", f"attempt {attempt}")
-        last_result = execute_python_code(code, workdir, timeout=EXECUTION_TIMEOUT)
+        last_result = execute_python_code(code, run_dir, timeout=EXECUTION_TIMEOUT)
+
+        console_text = last_result["stdout"]
+        if last_result["stderr"]:
+            console_text += ("\n" if console_text else "") + "--- stderr ---\n" + last_result["stderr"]
+        _notify(on_progress, "Console Output", console_text or "(no output)")
 
         if last_result["success"]:
             _notify(on_progress, "Success", f"attempt {attempt}")
-            files_after = set(os.listdir(workdir)) - {data_filename}
+            files_after = set(os.listdir(run_dir)) - {data_filename}
             generated_files = sorted(files_after - (files_before - {data_filename}))
             return {
                 "success": True,
@@ -259,7 +282,8 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
                 "final_code": code,
                 "output": last_result["stdout"],
                 "generated_files": generated_files,
-                "error": None
+                "error": None,
+                "run_dir": run_dir
             }
 
         stderr = last_result["stderr"] or "(no stderr captured)"
@@ -269,7 +293,7 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
         else:
             _notify(on_progress, "Failed", stderr)
 
-    files_after = set(os.listdir(workdir)) - {data_filename}
+    files_after = set(os.listdir(run_dir)) - {data_filename}
     generated_files = sorted(files_after - (files_before - {data_filename}))
     return {
         "success": False,
@@ -277,5 +301,6 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
         "final_code": code,
         "output": last_result["stdout"] if last_result else "",
         "generated_files": generated_files,
-        "error": stderr or "Unknown failure"
+        "error": stderr or "Unknown failure",
+        "run_dir": run_dir
     }
