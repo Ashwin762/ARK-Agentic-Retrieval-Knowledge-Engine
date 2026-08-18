@@ -8,6 +8,7 @@ from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
 from app.knowledge_graph import get_graph_stats, render_graph_png
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
+from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
 
 # ── Page config ──────────────────────────────────────────────────────
@@ -306,11 +307,23 @@ elif st.session_state.mode == "mcp":
         "@modelcontextprotocol/server-filesystem server via npx and talks "
         "to it over stdio using the MCP protocol. No mocking."
     )
-    st.markdown(f"Sandboxed to: `{SANDBOX_DIR}` — the server can see nothing outside this folder.")
+    st.markdown("The server can see nothing outside whatever folder is set below.")
+
+    mcp_allowed_dir = st.text_input(
+        "Allowed directory",
+        value=SANDBOX_DIR,
+        help="Defaults to ARK's built-in sandbox folder. Change it to point the MCP "
+             "filesystem server at a different local folder instead.",
+        key="mcp_allowed_dir_input"
+    )
+    st.warning(
+        "⚠️ Only point this at folders you're comfortable with an AI agent "
+        "reading/listing — it can access any file within the folder you specify."
+    )
 
     if st.button("🔗 Connect & List Files", use_container_width=True):
         with st.spinner("Launching filesystem MCP server (npx) and connecting..."):
-            result = asyncio.run(run_filesystem_demo())
+            result = asyncio.run(run_filesystem_demo(mcp_allowed_dir))
 
         if result["success"]:
             st.success(f"✅ Connected to the filesystem MCP server — sandboxed to `{result['allowed_dir']}`")
@@ -327,6 +340,31 @@ elif st.session_state.mode == "mcp":
                 "This requires Node.js/npx to be installed and reachable on PATH. "
                 "The rest of ARK is unaffected either way."
             )
+
+    st.divider()
+    st.markdown("#### 🧠 Codebase Analysis")
+    st.caption(
+        "Same real MCP connection, same underlying LLM — now pointed at code "
+        "instead of a document. Reads .py files from the directory above via "
+        "the filesystem server and analyzes them directly (not wired into the "
+        "Document mode planner/evaluator/reflection pipeline)."
+    )
+
+    focus_input = st.text_input(
+        "Analysis focus",
+        value="Identify potential security risks and code quality issues",
+        key="codebase_focus_input"
+    )
+
+    if st.button("🔍 Analyze Codebase", use_container_width=True):
+        with st.spinner("Connecting, reading .py files via MCP, and analyzing with the LLM..."):
+            analysis_result = asyncio.run(run_codebase_analysis(mcp_allowed_dir, focus_input))
+
+        if analysis_result["success"]:
+            st.markdown("##### 📋 Analysis")
+            st.markdown(analysis_result["analysis"])
+        else:
+            st.error(f"❌ Codebase analysis failed: {analysis_result['error']}")
 
 # ════════════════════════════════════════════════════════════════════
 # IMAGE ANALYSIS — isolated multimodal demo (not part of RAG/retrieval)
