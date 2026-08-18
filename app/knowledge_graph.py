@@ -16,8 +16,53 @@ MAX_CHUNKS_FOR_GRAPH = 15
 llm = ChatGroq(
     api_key=os.getenv("GROQ_API_KEY"),
     model_name="openai/gpt-oss-120b",
-    temperature=0.0
+    temperature=0.0,
+    max_tokens=2048  # give extraction JSON enough room to close out cleanly
 )
+
+
+def _salvage_truncated_json(raw: str):
+    """
+    Best-effort recovery for JSON cut off mid-response (e.g. hit the token
+    limit mid-string): trims back to the last fully-closed '}', then closes
+    any brackets the truncation left open, and retries json.loads once.
+    Returns the parsed dict, or None if it still doesn't parse.
+    """
+    last_close = raw.rfind("}")
+    if last_close == -1:
+        return None
+
+    salvaged = raw[:last_close + 1]
+
+    # Track open '{'/'[' outside of string literals so we know what's left
+    # unclosed. Not a full JSON tokenizer, but enough for this shape.
+    stack = []
+    in_string = False
+    escape = False
+    for ch in salvaged:
+        if escape:
+            escape = False
+            continue
+        if ch == "\\":
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+
+    closers = {"{": "}", "[": "]"}
+    salvaged += "".join(closers[ch] for ch in reversed(stack))
+
+    try:
+        return json.loads(salvaged)
+    except (json.JSONDecodeError, ValueError):
+        return None
 
 
 def _extract_entities_relations(chunk: str) -> dict:
@@ -29,25 +74,42 @@ Text: {chunk}
 Respond with ONLY valid JSON, no other text, in exactly this format:
 {{"entities": ["Entity A", "Entity B"], "relations": [{{"source": "Entity A", "target": "Entity B", "type": "relation type"}}]}}
 
+List at most 8 entities and at most 10 relations — only the most important ones.
 If there are no clear entities or relations, respond with {{"entities": [], "relations": []}}."""
 
     try:
         response = llm.invoke([HumanMessage(content=prompt)])
-        raw = response.content.strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`")
-            if raw.lower().startswith("json"):
-                raw = raw[4:]
-        parsed = json.loads(raw)
-        entities  = parsed.get("entities", [])
-        relations = parsed.get("relations", [])
-        return {
-            "entities":  entities if isinstance(entities, list) else [],
-            "relations": relations if isinstance(relations, list) else [],
-        }
     except Exception as e:
-        print(f"[knowledge_graph] Failed to extract from chunk, skipping it: {e}")
+        print(f"[knowledge_graph] LLM call failed, skipping chunk: {e}")
         return {"entities": [], "relations": []}
+
+    raw = response.content.strip()
+    if raw.startswith("```"):
+        raw = raw.strip("`")
+        if raw.lower().startswith("json"):
+            raw = raw[4:]
+
+    try:
+        parsed = json.loads(raw)
+        print("[knowledge_graph] Chunk parsed cleanly")
+    except json.JSONDecodeError as e:
+        print(f"[knowledge_graph] JSON parse failed ({e}), attempting salvage")
+        parsed = _salvage_truncated_json(raw)
+        if parsed is None:
+            print("[knowledge_graph] Salvage failed, skipping chunk")
+            return {"entities": [], "relations": []}
+        print("[knowledge_graph] Chunk salvaged from truncated JSON")
+
+    if not isinstance(parsed, dict):
+        print("[knowledge_graph] Parsed JSON was not an object, skipping chunk")
+        return {"entities": [], "relations": []}
+
+    entities  = parsed.get("entities", [])
+    relations = parsed.get("relations", [])
+    return {
+        "entities":  entities if isinstance(entities, list) else [],
+        "relations": relations if isinstance(relations, list) else [],
+    }
 
 
 def build_graph(chunks: list) -> nx.Graph:
