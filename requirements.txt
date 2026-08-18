@@ -10,3 +10,4 @@ python-dotenv==1.2.2
 numpy==2.4.4
 networkx==3.5
 matplotlib==3.10.7
+mcp==1.29.0

@@ -1,5 +1,5 @@
 import streamlit as st
-import sys, os
+import sys, os, asyncio
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.chat      import chat, clear_history
@@ -7,6 +7,7 @@ from app.doc_mode  import process_document, ask_document, get_document_graph
 from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
 from app.knowledge_graph import get_graph_stats, render_graph_png
+from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -90,7 +91,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ── Mode selector ────────────────────────────────────────────────────
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5 = st.columns(5)
 with c1:
     if st.button("💬 Chat",     use_container_width=True): st.session_state.mode = "chat"
 with c2:
@@ -98,12 +99,15 @@ with c2:
 with c3:
     if st.button("🌐 Web Search", use_container_width=True): st.session_state.mode = "web"
 with c4:
+    if st.button("🔌 MCP Tools", use_container_width=True): st.session_state.mode = "mcp"
+with c5:
     if st.button("📊 Analytics", use_container_width=True): st.session_state.mode = "analytics"
 
 mode_label = {
     "chat":      "💬 Chat Mode",
     "doc":       "📄 Document Mode",
     "web":       "🌐 Web Search Mode",
+    "mcp":       "🔌 MCP Tools",
     "analytics": "📊 Analytics Dashboard"
 }
 st.info(f"Active Mode: **{mode_label[st.session_state.mode]}**")
@@ -280,6 +284,38 @@ elif st.session_state.mode == "web":
                     st.markdown(f"[🔗 Open article]({src['url']})")
 
         log_query("web", question, confidence=conf)
+
+# ════════════════════════════════════════════════════════════════════
+# MCP TOOLS — isolated real MCP client demo (not part of RAG/retrieval)
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "mcp":
+    st.markdown("### 🔌 MCP Tools")
+    st.caption(
+        "ARK acting as a real MCP client — launches the official "
+        "@modelcontextprotocol/server-filesystem server via npx and talks "
+        "to it over stdio using the MCP protocol. No mocking."
+    )
+    st.markdown(f"Sandboxed to: `{SANDBOX_DIR}` — the server can see nothing outside this folder.")
+
+    if st.button("🔗 Connect & List Files", use_container_width=True):
+        with st.spinner("Launching filesystem MCP server (npx) and connecting..."):
+            result = asyncio.run(run_filesystem_demo())
+
+        if result["success"]:
+            st.success(f"✅ Connected to the filesystem MCP server — sandboxed to `{result['allowed_dir']}`")
+
+            st.markdown("#### 🛠️ Tools exposed by the server")
+            for tool in result["tools"]:
+                st.markdown(f"- **{tool['name']}** — {tool['description']}")
+
+            st.markdown("#### 📁 Sandbox contents (via a real `list_directory` tool call)")
+            st.code(result["listing"] or "(empty)")
+        else:
+            st.error(f"❌ MCP connection failed: {result['error']}")
+            st.caption(
+                "This requires Node.js/npx to be installed and reachable on PATH. "
+                "The rest of ARK is unaffected either way."
+            )
 
 # ════════════════════════════════════════════════════════════════════
 # ANALYTICS DASHBOARD
