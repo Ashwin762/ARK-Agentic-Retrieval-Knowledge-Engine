@@ -8,6 +8,7 @@ from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
 from app.knowledge_graph import get_graph_stats, render_graph_png
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
+from app.image_mode import describe_image
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -91,7 +92,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ── Mode selector ────────────────────────────────────────────────────
-c1, c2, c3, c4, c5 = st.columns(5)
+c1, c2, c3, c4, c5, c6 = st.columns(6)
 with c1:
     if st.button("💬 Chat",     use_container_width=True): st.session_state.mode = "chat"
 with c2:
@@ -101,6 +102,8 @@ with c3:
 with c4:
     if st.button("🔌 MCP Tools", use_container_width=True): st.session_state.mode = "mcp"
 with c5:
+    if st.button("🖼️ Image Analysis", use_container_width=True): st.session_state.mode = "image"
+with c6:
     if st.button("📊 Analytics", use_container_width=True): st.session_state.mode = "analytics"
 
 mode_label = {
@@ -108,6 +111,7 @@ mode_label = {
     "doc":       "📄 Document Mode",
     "web":       "🌐 Web Search Mode",
     "mcp":       "🔌 MCP Tools",
+    "image":     "🖼️ Image Analysis",
     "analytics": "📊 Analytics Dashboard"
 }
 st.info(f"Active Mode: **{mode_label[st.session_state.mode]}**")
@@ -316,6 +320,47 @@ elif st.session_state.mode == "mcp":
                 "This requires Node.js/npx to be installed and reachable on PATH. "
                 "The rest of ARK is unaffected either way."
             )
+
+# ════════════════════════════════════════════════════════════════════
+# IMAGE ANALYSIS — isolated multimodal demo (not part of RAG/retrieval)
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "image":
+    st.markdown("### 🖼️ Image Analysis")
+    st.caption(
+        "Real multimodal image understanding via Groq's vision model "
+        "(qwen/qwen3.6-27b) — not wired into document retrieval. "
+        "Standalone image-in, description-out."
+    )
+
+    uploaded_image = st.file_uploader("Upload an image", type=["png", "jpg", "jpeg"])
+
+    if uploaded_image:
+        os.makedirs("uploads", exist_ok=True)
+        image_path = f"uploads/{uploaded_image.name}"
+        with open(image_path, "wb") as f:
+            f.write(uploaded_image.getbuffer())
+
+        st.image(image_path, caption=uploaded_image.name, use_container_width=True)
+
+        image_question = st.text_input(
+            "Optional — ask a specific question about the image",
+            placeholder="e.g. What does the chart on the right show?",
+            key="image_question_input"
+        )
+
+        if st.button("🔍 Analyze Image", use_container_width=True):
+            with st.spinner("Sending image to the vision model..."):
+                description = describe_image(image_path, question=image_question or None)
+
+            if description.startswith("Error:"):
+                st.error(f"❌ {description}")
+            else:
+                st.markdown("#### 🧠 Vision Model Output")
+                st.markdown(f"""
+                <div class='answer-box'>{description}</div>
+                """, unsafe_allow_html=True)
+    else:
+        st.info("👆 Upload a PNG or JPG to analyze")
 
 # ════════════════════════════════════════════════════════════════════
 # ANALYTICS DASHBOARD
