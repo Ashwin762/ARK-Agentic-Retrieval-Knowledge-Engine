@@ -148,6 +148,47 @@ def build_graph(chunks: list) -> nx.Graph:
     return graph
 
 
+def expand_query_with_graph(query: str, graph) -> list:
+    """
+    Looks for document-graph entities mentioned in the query (simple
+    case-insensitive substring match) and returns a small, deduped list
+    of their most-connected neighbor entities — extra search terms that
+    graph-adjacent chunks might use even if the query doesn't say them
+    directly.
+
+    Returns [] if there's no graph, the graph is empty, or nothing matches.
+    """
+    if graph is None or graph.number_of_nodes() == 0:
+        return []
+
+    query_lower = query.lower()
+    query_words = query_lower.split()
+
+    matched_nodes = []
+    for node in graph.nodes():
+        node_lower = str(node).lower().strip()
+        if not node_lower:
+            continue
+        if node_lower in query_lower or any(node_lower in w for w in query_words):
+            matched_nodes.append(node)
+
+    matched_lower = {str(n).lower() for n in matched_nodes}
+
+    expanded = []
+    for node in matched_nodes:
+        if len(expanded) >= 5:
+            break
+        top_neighbors = sorted(graph.neighbors(node), key=lambda n: graph.degree(n), reverse=True)[:3]
+        for neighbor in top_neighbors:
+            if len(expanded) >= 5:
+                break
+            if neighbor in expanded or str(neighbor).lower() in matched_lower:
+                continue
+            expanded.append(neighbor)
+
+    return expanded
+
+
 def get_graph_stats(graph: nx.Graph) -> dict:
     """Returns node count, edge count, and the top 5 nodes by degree."""
     top_nodes = sorted(graph.degree, key=lambda item: item[1], reverse=True)[:5]

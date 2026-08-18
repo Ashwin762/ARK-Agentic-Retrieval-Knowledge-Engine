@@ -1,9 +1,10 @@
+# pyrefly: ignore [missing-import]
 from pypdf import PdfReader
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
-from app.knowledge_graph import build_graph
+from app.knowledge_graph import build_graph, expand_query_with_graph
 from dotenv import load_dotenv
 import os
 import json
@@ -204,7 +205,20 @@ def ask_document(question: str) -> dict:
     """
     sub_questions = _plan_sub_questions(question)
 
-    results, context = _retrieve_context(sub_questions)
+    # Graph expansion: pull in graph-adjacent entities as one extra retrieval
+    # query on top of the planner's sub-questions. Best-effort — retrieval
+    # must behave identically if the graph is missing or expansion fails.
+    graph_expanded_entities = []
+    retrieval_queries = list(sub_questions)
+    try:
+        graph_expanded_entities = expand_query_with_graph(question, document_graph)
+        if graph_expanded_entities:
+            retrieval_queries.append("chunks mentioning: " + ", ".join(graph_expanded_entities))
+    except Exception as e:
+        print(f"[knowledge_graph] Query expansion failed, continuing without it: {e}")
+        graph_expanded_entities = []
+
+    results, context = _retrieve_context(retrieval_queries)
 
     if not results:
         return {
@@ -212,7 +226,8 @@ def ask_document(question: str) -> dict:
             "sources": [],
             "confidence": 0.0,
             "sub_questions": sub_questions,
-            "reflection_triggered": False
+            "reflection_triggered": False,
+            "graph_expanded_entities": graph_expanded_entities
         }
 
     response = _generate_answer(question, context)
@@ -249,5 +264,6 @@ def ask_document(question: str) -> dict:
         "knowledge_gap": knowledge_gap,
         "gap_message": gap_message,
         "sub_questions": sub_questions,
-        "reflection_triggered": reflection_triggered
+        "reflection_triggered": reflection_triggered,
+        "graph_expanded_entities": graph_expanded_entities
     }
