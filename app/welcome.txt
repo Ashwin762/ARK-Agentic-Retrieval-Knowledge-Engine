@@ -1,0 +1,3 @@
+This is a sample file inside ARK's MCP sandbox.
+It exists so the filesystem MCP server has something
+real to list and read when ARK connects to it.

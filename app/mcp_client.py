@@ -119,15 +119,30 @@ async def call_tool(session: ClientSession, tool_name: str, arguments: dict) -> 
 
 async def run_filesystem_demo(allowed_dir: str = None) -> dict:
     """
-    End-to-end demo used by the UI: ensures the sandbox exists, connects to
-    the real filesystem MCP server scoped to it, lists the server's tools,
-    calls "list_directory" on the sandbox, and cleanly disconnects.
+    End-to-end demo used by the UI: connects to the real filesystem MCP
+    server scoped to `allowed_dir`, lists the server's tools, calls
+    "list_directory" on it, and cleanly disconnects.
+
+    `allowed_dir` defaults to the built-in SANDBOX_DIR when omitted/blank —
+    same as before, and it's auto-created (with its sample file) if
+    missing. Any other directory is treated as user-supplied and must
+    already exist as a real directory; it is validated but never
+    auto-created, since it can be an arbitrary local path.
 
     Always returns a dict with "success" plus either the results or a
     clear "error" message — this function is designed to never raise,
     so it's safe to call directly from a Streamlit button handler.
     """
-    allowed_dir = ensure_sandbox_dir(allowed_dir or SANDBOX_DIR)
+    allowed_dir = (allowed_dir or SANDBOX_DIR).strip()
+
+    if os.path.abspath(allowed_dir) == SANDBOX_DIR:
+        allowed_dir = ensure_sandbox_dir(SANDBOX_DIR)
+    elif not os.path.isdir(allowed_dir):
+        return {
+            "success": False,
+            "error": f"'{allowed_dir}' does not exist or is not a directory.",
+            "allowed_dir": allowed_dir,
+        }
 
     connection = await connect_filesystem_server(allowed_dir)
     if not connection["success"]:

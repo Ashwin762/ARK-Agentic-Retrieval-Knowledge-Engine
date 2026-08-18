@@ -1,0 +1,8 @@
+# Sales Summary Report
+
+**Total records:** 6
+**Total sales:** 64,200.00
+
+No region information available.
+
+No date information available for monthly trend.

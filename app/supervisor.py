@@ -76,6 +76,9 @@ Requirements:
   (`import matplotlib; matplotlib.use("Agg")` before `import matplotlib.pyplot as plt`),
   written into the current working directory.
 - Save any written summary/report as a .txt or .md file into the current working directory.
+- Do NOT use df.to_markdown() — it requires the optional 'tabulate' package,
+  which may not be installed. Use df.to_string() or manual string formatting
+  for any tabular output instead.
 - The script must run standalone via `python script.py` — no interactive input,
   no undefined variables, no placeholders.
 - Print a short summary of what it did to stdout.
@@ -86,22 +89,101 @@ Respond with ONLY the Python code in a single ```python code block, no other tex
     return _extract_code(response.content)
 
 
+def _extract_error_line_info(stderr: str) -> str:
+    """
+    Pulls a short 'line N: <source text>' hint out of a Python traceback,
+    if one can be found, so the fix-prompt can point the LLM straight at
+    the failing line instead of just the exception message.
+    """
+    lines = stderr.splitlines()
+    line_no = None
+    source_line = None
+    for i, line in enumerate(lines):
+        match = re.search(r'File ".*", line (\d+)', line)
+        if match:
+            line_no = match.group(1)
+            if i + 1 < len(lines) and lines[i + 1].strip() and not lines[i + 1].strip().startswith("^"):
+                source_line = lines[i + 1].strip()
+
+    if line_no and source_line:
+        return f"Line {line_no}: {source_line}"
+    if line_no:
+        return f"Line {line_no}"
+    return ""
+
+
+def _error_signature(stderr: str) -> tuple:
+    """
+    A coarse (exception_type, failing_line_hint) signature used to detect
+    when two attempts failed with essentially the same error, so the loop
+    can break the pattern instead of repeating a failed fix.
+    """
+    exception_type = None
+    for line in reversed(stderr.splitlines()):
+        match = re.match(r'^(\w+(?:Error|Exception|Warning)):', line.strip())
+        if match:
+            exception_type = match.group(1)
+            break
+    return (exception_type, _extract_error_line_info(stderr))
+
+
 def _fix_code(goal: str, previous_code: str, stderr: str) -> str:
-    """Retry code generation: feeds the real stderr back to the LLM to fix."""
+    """Retry code generation: feeds the FULL previous code + real stderr back to the LLM to fix."""
+    error_line_hint = _extract_error_line_info(stderr)
+    line_hint_block = f"\nThe failure is at: {error_line_hint}\n" if error_line_hint else ""
+
     prompt = f"""The following Python script failed when actually executed.
 
 Goal: {goal}
 
-Previous code:
+Full previous code (this is exactly what was run — fix it, don't rewrite from scratch):
 ```python
 {previous_code}
 ```
 
 Real error output (stderr) from running it:
 {stderr}
-
+{line_hint_block}
 Fix the script so it runs successfully and still accomplishes the goal.
+
+Common cause to watch for: "unterminated string literal" errors usually come
+from complex multi-line f-strings or triple-quoted strings that mix quote
+types or nest braces/quotes awkwardly. Avoid that pattern — build any
+report/output text with simple string concatenation or "\\n".join([...])
+instead of one large multi-line f-string or triple-quoted block.
+
 Respond with ONLY the corrected Python code in a single ```python code block, no other text."""
+
+    response = llm.invoke([HumanMessage(content=prompt)])
+    return _extract_code(response.content)
+
+
+def _fallback_code(goal: str, data_filename: str, stderr: str) -> str:
+    """
+    Last-resort prompt used when two consecutive attempts failed with the
+    same error signature — breaks the loop by asking for the simplest
+    possible script instead of another patch on the same broken pattern.
+    """
+    prompt = f"""Your last 2 attempts to write a Python script for this goal failed with
+the SAME error, so patching them further isn't working:
+
+Goal: {goal}
+
+Repeated error:
+{stderr}
+
+Write the SIMPLEST possible version of this script that avoids this pattern
+entirely. A data file named "{data_filename}" is in the current working
+directory when this script runs. Prefer the most basic, safest constructs:
+- Use plain string concatenation or "\\n".join([...]) for any text output —
+  no multi-line f-strings, no triple-quoted strings with mixed quote types.
+- Use df.to_string() (never df.to_markdown()) for any tabular output.
+- Save any chart as a PNG via matplotlib (Agg backend) and any report as a
+  .txt or .md file, both into the current working directory.
+- Keep the logic as short and straightforward as possible — correctness
+  and simplicity matter more than completeness here.
+
+Respond with ONLY the Python code in a single ```python code block, no other text."""
 
     response = llm.invoke([HumanMessage(content=prompt)])
     return _extract_code(response.content)
@@ -142,12 +224,16 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
     code = ""
     stderr = ""
     last_result = None
+    error_history = []  # stderr of each failed execution, oldest first
 
     for attempt in range(1, max_attempts + 1):
         try:
             if attempt == 1:
                 _notify(on_progress, "Writing Code", f"attempt {attempt}")
                 code = _write_code(goal, data_filename)
+            elif len(error_history) >= 2 and _error_signature(error_history[-1]) == _error_signature(error_history[-2]):
+                _notify(on_progress, "Writing Code", f"attempt {attempt} (same error repeated — trying simplest fallback)")
+                code = _fallback_code(goal, data_filename, stderr)
             else:
                 _notify(on_progress, "Writing Code", f"attempt {attempt} (fixing previous error)")
                 code = _fix_code(goal, code, stderr)
@@ -177,6 +263,7 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
             }
 
         stderr = last_result["stderr"] or "(no stderr captured)"
+        error_history.append(stderr)
         if attempt < max_attempts:
             _notify(on_progress, "Error — Retrying", stderr)
         else:
