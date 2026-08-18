@@ -207,6 +207,17 @@ elif st.session_state.mode == "doc":
                     {result['gap_message']}
                 </div>""", unsafe_allow_html=True)
 
+            # Agent trace (planner sub-questions + reflection status)
+            sub_questions = result.get("sub_questions", [])
+            if len(sub_questions) > 1 or result.get("reflection_triggered"):
+                with st.expander("🧭 Agent Trace"):
+                    if len(sub_questions) > 1:
+                        st.caption("Planner split this into sub-questions:")
+                        for i, sq in enumerate(sub_questions):
+                            st.caption(f"{i+1}. {sq}")
+                    if result.get("reflection_triggered"):
+                        st.caption("🔁 Reflection triggered — low confidence on the first pass, query was rewritten and re-retrieved.")
+
             # Sources
             if result["sources"]:
                 with st.expander("📚 Source Chunks Used (Hybrid Retrieved)"):
