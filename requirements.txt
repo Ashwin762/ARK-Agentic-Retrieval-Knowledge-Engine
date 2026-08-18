@@ -11,7 +11,7 @@ numpy==2.4.4
 networkx==3.5
 matplotlib==3.10.7
 mcp==1.29.0
-pywin32==312
+pywin32==312; sys_platform == 'win32'
 groq==0.37.1
 pandas==3.0.5
-tabulate
+tabulate=0.10.0
