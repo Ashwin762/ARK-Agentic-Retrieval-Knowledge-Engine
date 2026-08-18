@@ -10,6 +10,7 @@ from app.knowledge_graph import get_graph_stats, render_graph_png
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
+from app.supervisor import run_supervisor_task, SUPERVISOR_WORKDIR
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -93,7 +94,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ── Mode selector ────────────────────────────────────────────────────
-c1, c2, c3, c4, c5, c6 = st.columns(6)
+c1, c2, c3, c4, c5, c6, c7 = st.columns(7)
 with c1:
     if st.button("💬 Chat",     use_container_width=True): st.session_state.mode = "chat"
 with c2:
@@ -105,15 +106,18 @@ with c4:
 with c5:
     if st.button("🖼️ Image Analysis", use_container_width=True): st.session_state.mode = "image"
 with c6:
+    if st.button("🤖 Supervisor Agent", use_container_width=True): st.session_state.mode = "supervisor"
+with c7:
     if st.button("📊 Analytics", use_container_width=True): st.session_state.mode = "analytics"
 
 mode_label = {
-    "chat":      "💬 Chat Mode",
-    "doc":       "📄 Document Mode",
-    "web":       "🌐 Web Search Mode",
-    "mcp":       "🔌 MCP Tools",
-    "image":     "🖼️ Image Analysis",
-    "analytics": "📊 Analytics Dashboard"
+    "chat":       "💬 Chat Mode",
+    "doc":        "📄 Document Mode",
+    "web":        "🌐 Web Search Mode",
+    "mcp":        "🔌 MCP Tools",
+    "image":      "🖼️ Image Analysis",
+    "supervisor": "🤖 Supervisor Agent",
+    "analytics":  "📊 Analytics Dashboard"
 }
 st.info(f"Active Mode: **{mode_label[st.session_state.mode]}**")
 st.divider()
@@ -406,6 +410,75 @@ elif st.session_state.mode == "image":
                 """, unsafe_allow_html=True)
     else:
         st.info("👆 Upload a PNG or JPG to analyze")
+
+# ════════════════════════════════════════════════════════════════════
+# SUPERVISOR AGENT — writes, executes, and self-corrects real code
+# ════════════════════════════════════════════════════════════════════
+elif st.session_state.mode == "supervisor":
+    st.markdown("### 🤖 Supervisor Agent")
+    st.caption(
+        "An LLM writes Python code to accomplish a goal against your data, "
+        "actually runs it locally, and self-corrects on real errors — "
+        "producing a real artifact (a chart, a report), not just retrieved text."
+    )
+    st.warning(
+        "⚠️ This executes LLM-generated code as a real local subprocess with "
+        "the same permissions as this app — same filesystem/network access, "
+        "no container sandbox, only a wall-clock timeout is enforced. Only use "
+        "it with data/goals you're comfortable running arbitrary Python for "
+        "on this machine."
+    )
+
+    uploaded_data = st.file_uploader("Upload a data file", type=["csv", "txt", "json", "tsv"])
+
+    goal_input = st.text_input(
+        "Goal",
+        value="Analyze this data and create a summary report with at least one chart",
+        key="supervisor_goal_input"
+    )
+
+    if uploaded_data:
+        os.makedirs("uploads", exist_ok=True)
+        data_path = f"uploads/{uploaded_data.name}"
+        with open(data_path, "wb") as f:
+            f.write(uploaded_data.getbuffer())
+
+        if st.button("🚀 Run Supervisor", use_container_width=True):
+            with st.status("Running Supervisor Agent...", expanded=True) as status:
+                def _on_progress(stage, detail):
+                    if stage == "Success":
+                        status.update(label=f"✅ Success — {detail}", state="complete")
+                    elif stage == "Failed":
+                        status.update(label="❌ Failed", state="error")
+                    else:
+                        status.update(label=f"{stage}...")
+                    st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
+
+                result = run_supervisor_task(goal_input, data_path, on_progress=_on_progress)
+
+            if result["success"]:
+                st.success(f"✅ Done in {result['attempts']} attempt(s)")
+
+                for filename in result["generated_files"]:
+                    file_path = os.path.join(SUPERVISOR_WORKDIR, filename)
+                    ext = os.path.splitext(filename)[1].lower()
+                    if ext == ".png":
+                        st.image(file_path, caption=filename, use_container_width=True)
+                    elif ext in (".md", ".txt"):
+                        st.markdown(f"#### 📄 {filename}")
+                        with open(file_path, "r", encoding="utf-8") as f:
+                            st.markdown(f.read())
+
+                with st.expander("🧑‍💻 Final working code"):
+                    st.code(result["final_code"], language="python")
+            else:
+                st.error(f"❌ Supervisor failed after {result['attempts']} attempt(s)")
+                st.code(result["error"], language="text")
+                if result["final_code"]:
+                    with st.expander("🧑‍💻 Last attempted code"):
+                        st.code(result["final_code"], language="python")
+    else:
+        st.info("👆 Upload a data file to begin")
 
 # ════════════════════════════════════════════════════════════════════
 # ANALYTICS DASHBOARD

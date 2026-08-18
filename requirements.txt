@@ -13,3 +13,4 @@ matplotlib==3.10.7
 mcp==1.29.0
 pywin32==312
 groq==0.37.1
+pandas==3.0.5
