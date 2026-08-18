@@ -3,9 +3,10 @@ import sys, os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.chat      import chat, clear_history
-from app.doc_mode  import process_document, ask_document
+from app.doc_mode  import process_document, ask_document, get_document_graph
 from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
+from app.knowledge_graph import get_graph_stats, render_graph_png
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -177,6 +178,19 @@ elif st.session_state.mode == "doc":
             </span>
         </div>
         """, unsafe_allow_html=True)
+
+        # Knowledge graph (built once, during document processing)
+        doc_graph = get_document_graph()
+        if doc_graph is not None and doc_graph.number_of_nodes() > 0:
+            with st.expander("🕸️ Knowledge Graph"):
+                stats = get_graph_stats(doc_graph)
+                st.caption(f"{stats['node_count']} entities · {stats['edge_count']} relations")
+                st.caption("Top entities: " + ", ".join(
+                    f"{n['name']} ({n['degree']})" for n in stats["top_nodes"]
+                ))
+                png_path = render_graph_png(doc_graph)
+                if png_path:
+                    st.image(png_path, use_container_width=True)
 
         question = st.text_input(
             "Ask about your document",

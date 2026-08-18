@@ -3,8 +3,17 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
+from app.knowledge_graph import build_graph
 from dotenv import load_dotenv
 import os
+import json
+
+REFLECTION_CONFIDENCE_THRESHOLD = 0.5
+MERGE_TOP_K = 8
+
+# Knowledge graph for the currently processed document (same module-level
+# caching pattern as the vector store / BM25 index in retriever.py)
+document_graph = None
 
 load_dotenv()
 
@@ -43,20 +52,31 @@ def process_document(file_path: str) -> dict:
     """
     Full pipeline: Load PDF → Chunk → Embed → Store
     """
+    global document_graph
+
     print(f"Processing document: {file_path}")
-    
+
     # Extract text
     text = load_pdf(file_path)
     if not text:
         return {"success": False, "message": "Could not extract text from PDF"}
-    
+
     # Chunk the text
     chunks = chunk_text(text)
     print(f"Created {len(chunks)} chunks")
-    
+
     # Build vector store
     build_vector_store(chunks)
-    
+
+    # Build a lightweight knowledge graph (best-effort — never blocks processing)
+    try:
+        document_graph = build_graph(chunks)
+        print(f"Knowledge graph built — {document_graph.number_of_nodes()} nodes, "
+              f"{document_graph.number_of_edges()} edges")
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
+        document_graph = None
+
     return {
         "success": True,
         "message": f"Document processed successfully — {len(chunks)} chunks indexed",
@@ -64,27 +84,68 @@ def process_document(file_path: str) -> dict:
         "characters": len(text)
     }
 
-def ask_document(question: str) -> dict:
+
+def get_document_graph():
+    """Returns the knowledge graph built for the current document, or None."""
+    return document_graph
+
+def _plan_sub_questions(question: str) -> list:
     """
-    Answer a question using the uploaded document
+    Planner step: one LLM call that decides whether the question is a
+    simple direct lookup or complex enough to split into sub-questions.
+    Falls back to the original question on any parse/call failure.
     """
-    # Retrieve a wider RRF candidate pool, then rerank down to the final top_k
-    candidates = retrieve(question, top_k=15)
+    planner_prompt = f"""Classify this question as simple (a single direct lookup)
+or complex (requires info from multiple parts of the document).
+If complex, break it into 2-3 focused sub-questions.
+If simple, return the question unchanged as the only item.
 
-    if not candidates:
-        return {
-            "answer": "No document has been uploaded yet. Please upload a PDF first.",
-            "sources": [],
-            "confidence": 0.0
-        }
+Question: {question}
 
-    results = rerank(question, candidates, top_k=5)
+Respond with ONLY valid JSON, no other text, in exactly this format:
+{{"sub_questions": ["...", "..."]}}"""
 
-    # Build context from reranked chunks
-    context = "\n\n".join([f"[Chunk {r['rank']}]: {r['chunk']}"
-                            for r in results])
+    try:
+        response = llm.invoke([HumanMessage(content=planner_prompt)])
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.lower().startswith("json"):
+                raw = raw[4:]
+        parsed = json.loads(raw)
+        sub_questions = parsed.get("sub_questions", [])
+        if not isinstance(sub_questions, list) or not sub_questions:
+            return [question]
+        return [str(q).strip() for q in sub_questions[:3] if str(q).strip()] or [question]
+    except Exception as e:
+        print(f"[planner] Failed to plan sub-questions, using original question: {e}")
+        return [question]
 
-    # Build prompt
+
+def _retrieve_context(queries: list) -> tuple:
+    """
+    Runs retrieve() + rerank() per query, merges the results across
+    queries deduping by chunk text (keeping the highest rerank score),
+    and builds the context string for the answer LLM call.
+    """
+    merged = {}
+    for q in queries:
+        candidates = retrieve(q, top_k=15)
+        if not candidates:
+            continue
+        for r in rerank(q, candidates, top_k=5):
+            existing = merged.get(r["chunk"])
+            if existing is None or r["rerank_score"] > existing["rerank_score"]:
+                merged[r["chunk"]] = r
+
+    results = sorted(merged.values(), key=lambda r: r["rerank_score"], reverse=True)[:MERGE_TOP_K]
+    context = "\n\n".join([f"[Chunk {i + 1}]: {r['chunk']}"
+                            for i, r in enumerate(results)])
+    return results, context
+
+
+def _generate_answer(question: str, context: str):
+    """Single LLM call that answers the question from the given context."""
     system_prompt = """You are ARK — a precise document analysis assistant.
 Answer the question ONLY based on the provided document context.
 If the context doesn't contain enough information to answer,
@@ -98,21 +159,79 @@ Question: {question}
 
 Answer based strictly on the document context above:"""
 
-    # Generate answer
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt)
     ]
-    
-    response = llm.invoke(messages)
+    return llm.invoke(messages)
 
-    # Score the answer for real using ARK's evaluator (faithfulness/relevance/completeness)
+
+def _score_confidence(eval_result: dict) -> float:
+    scores = eval_result.get("scores", {})
+    faithfulness = scores.get("faithfulness", 0.5)
+    relevance    = scores.get("relevance", 0.5)
+    completeness = scores.get("completeness", 0.5)
+    return round((faithfulness + relevance + completeness) / 3, 2)
+
+
+def _rewrite_query(question: str) -> str:
+    """
+    Reflection step: one LLM call asking for a better search query after
+    a low-confidence first pass. Falls back to the original question.
+    """
+    prompt = f"""The previous answer had low confidence. Suggest a better,
+more specific search query to retrieve relevant document chunks for: {question}
+
+Respond with ONLY the rewritten query, no explanation or quotes."""
+
+    try:
+        response = llm.invoke([HumanMessage(content=prompt)])
+        rewritten = response.content.strip().strip('"')
+        return rewritten or question
+    except Exception as e:
+        print(f"[reflection] Failed to rewrite query, using original question: {e}")
+        return question
+
+
+def ask_document(question: str) -> dict:
+    """
+    Answer a question using the uploaded document.
+
+    Adds a minimal agentic layer on top of RRF retrieval + reranking:
+    - Planner: splits complex questions into sub-questions before retrieval
+    - Reflection: on low-confidence answers, rewrites the query once and
+      retries retrieval + generation + evaluation (capped at one retry)
+    """
+    sub_questions = _plan_sub_questions(question)
+
+    results, context = _retrieve_context(sub_questions)
+
+    if not results:
+        return {
+            "answer": "No document has been uploaded yet. Please upload a PDF first.",
+            "sources": [],
+            "confidence": 0.0,
+            "sub_questions": sub_questions,
+            "reflection_triggered": False
+        }
+
+    response = _generate_answer(question, context)
+
     eval_result = evaluate_answer(question, response.content, context)
-    eval_scores = eval_result.get("scores", {})
-    faithfulness = eval_scores.get("faithfulness", 0.5)
-    relevance    = eval_scores.get("relevance", 0.5)
-    completeness = eval_scores.get("completeness", 0.5)
-    confidence   = round((faithfulness + relevance + completeness) / 3, 2)
+    confidence  = _score_confidence(eval_result)
+
+    # ── Reflection: at most one retry when confidence is low ────────────
+    reflection_triggered = False
+    if confidence < REFLECTION_CONFIDENCE_THRESHOLD:
+        reflection_triggered = True
+        rewritten_query = _rewrite_query(question)
+
+        retry_results, retry_context = _retrieve_context([rewritten_query])
+        if retry_results:
+            results, context = retry_results, retry_context
+            response   = _generate_answer(question, context)
+            eval_result = evaluate_answer(question, response.content, context)
+            confidence  = _score_confidence(eval_result)
 
     # Check for knowledge gap
     knowledge_gap = False
@@ -122,11 +241,13 @@ Answer based strictly on the document context above:"""
        confidence < 0.3:
         knowledge_gap = True
         gap_message = "⚠️ Knowledge Gap Detected: Your document has limited information on this topic. Consider adding more relevant documents."
-    
+
     return {
         "answer": response.content,
         "sources": [r['chunk'][:200] + "..." for r in results[:3]],
         "confidence": confidence,
         "knowledge_gap": knowledge_gap,
-        "gap_message": gap_message
+        "gap_message": gap_message,
+        "sub_questions": sub_questions,
+        "reflection_triggered": reflection_triggered
     }

@@ -8,3 +8,5 @@ pypdf==6.10.2
 requests==2.33.1
 python-dotenv==1.2.2
 numpy==2.4.4
+networkx==3.5
+matplotlib==3.10.7
