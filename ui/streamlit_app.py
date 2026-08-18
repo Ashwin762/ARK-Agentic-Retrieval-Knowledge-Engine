@@ -206,8 +206,15 @@ elif st.session_state.mode == "doc":
         )
 
         if st.button("🔍 Get Answer", use_container_width=True) and question:
-            with st.spinner("Hybrid search running..."):
-                result = ask_document(question)
+            with st.status("Running ARK pipeline...", expanded=True) as status:
+                def _on_progress(stage, detail):
+                    if stage == "Done":
+                        status.update(label=f"✅ Done — confidence {detail}", state="complete")
+                    else:
+                        status.update(label=f"{stage}...")
+                    st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
+
+                result = ask_document(question, on_progress=_on_progress)
 
             st.markdown("#### 🧠 ARK's Answer")
             st.markdown(f"""

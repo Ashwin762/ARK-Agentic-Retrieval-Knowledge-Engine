@@ -90,6 +90,16 @@ def get_document_graph():
     """Returns the knowledge graph built for the current document, or None."""
     return document_graph
 
+def _notify(on_progress, stage: str, detail: str = "") -> None:
+    """Fires the optional progress callback; a broken callback must never break the pipeline."""
+    if on_progress is None:
+        return
+    try:
+        on_progress(stage, detail)
+    except Exception as e:
+        print(f"[progress] on_progress callback failed for stage '{stage}': {e}")
+
+
 def _plan_sub_questions(question: str) -> list:
     """
     Planner step: one LLM call that decides whether the question is a
@@ -123,15 +133,23 @@ Respond with ONLY valid JSON, no other text, in exactly this format:
         return [question]
 
 
-def _retrieve_context(queries: list) -> tuple:
+def _retrieve_context(queries: list, on_progress=None) -> tuple:
     """
     Runs retrieve() + rerank() per query, merges the results across
     queries deduping by chunk text (keeping the highest rerank score),
     and builds the context string for the answer LLM call.
     """
-    merged = {}
+    per_query = []
+    total_candidates = 0
     for q in queries:
         candidates = retrieve(q, top_k=15)
+        per_query.append((q, candidates))
+        total_candidates += len(candidates)
+
+    _notify(on_progress, "Retrieval", f"{total_candidates} candidates from {len(queries)} queries")
+
+    merged = {}
+    for q, candidates in per_query:
         if not candidates:
             continue
         for r in rerank(q, candidates, top_k=5):
@@ -142,6 +160,9 @@ def _retrieve_context(queries: list) -> tuple:
     results = sorted(merged.values(), key=lambda r: r["rerank_score"], reverse=True)[:MERGE_TOP_K]
     context = "\n\n".join([f"[Chunk {i + 1}]: {r['chunk']}"
                             for i, r in enumerate(results)])
+
+    _notify(on_progress, "Reranking", f"top {len(results)} selected")
+
     return results, context
 
 
@@ -194,7 +215,7 @@ Respond with ONLY the rewritten query, no explanation or quotes."""
         return question
 
 
-def ask_document(question: str) -> dict:
+def ask_document(question: str, on_progress=None) -> dict:
     """
     Answer a question using the uploaded document.
 
@@ -202,8 +223,14 @@ def ask_document(question: str) -> dict:
     - Planner: splits complex questions into sub-questions before retrieval
     - Reflection: on low-confidence answers, rewrites the query once and
       retries retrieval + generation + evaluation (capped at one retry)
+
+    If `on_progress` is given, it's called as on_progress(stage: str,
+    detail: str) at each real stage transition, reporting on data that's
+    already being computed — no extra LLM calls are added for this.
+    Passing None (the default) behaves exactly as before.
     """
     sub_questions = _plan_sub_questions(question)
+    _notify(on_progress, "Planning", "; ".join(sub_questions))
 
     # Graph expansion: pull in graph-adjacent entities as one extra retrieval
     # query on top of the planner's sub-questions. Best-effort — retrieval
@@ -217,10 +244,13 @@ def ask_document(question: str) -> dict:
     except Exception as e:
         print(f"[knowledge_graph] Query expansion failed, continuing without it: {e}")
         graph_expanded_entities = []
+    _notify(on_progress, "Graph Expansion",
+            ", ".join(graph_expanded_entities) if graph_expanded_entities else "no matches")
 
-    results, context = _retrieve_context(retrieval_queries)
+    results, context = _retrieve_context(retrieval_queries, on_progress)
 
     if not results:
+        _notify(on_progress, "Done", "0%")
         return {
             "answer": "No document has been uploaded yet. Please upload a PDF first.",
             "sources": [],
@@ -230,23 +260,28 @@ def ask_document(question: str) -> dict:
             "graph_expanded_entities": graph_expanded_entities
         }
 
+    _notify(on_progress, "Generating Answer", "")
     response = _generate_answer(question, context)
 
     eval_result = evaluate_answer(question, response.content, context)
     confidence  = _score_confidence(eval_result)
+    _notify(on_progress, "Verifying", f"{confidence:.0%}")
 
     # ── Reflection: at most one retry when confidence is low ────────────
     reflection_triggered = False
     if confidence < REFLECTION_CONFIDENCE_THRESHOLD:
         reflection_triggered = True
         rewritten_query = _rewrite_query(question)
+        _notify(on_progress, "Reflecting", rewritten_query)
 
-        retry_results, retry_context = _retrieve_context([rewritten_query])
+        retry_results, retry_context = _retrieve_context([rewritten_query], on_progress)
         if retry_results:
             results, context = retry_results, retry_context
+            _notify(on_progress, "Generating Answer", "")
             response   = _generate_answer(question, context)
             eval_result = evaluate_answer(question, response.content, context)
             confidence  = _score_confidence(eval_result)
+            _notify(on_progress, "Verifying", f"{confidence:.0%}")
 
     # Check for knowledge gap
     knowledge_gap = False
@@ -256,6 +291,8 @@ def ask_document(question: str) -> dict:
        confidence < 0.3:
         knowledge_gap = True
         gap_message = "⚠️ Knowledge Gap Detected: Your document has limited information on this topic. Consider adding more relevant documents."
+
+    _notify(on_progress, "Done", f"{confidence:.0%}")
 
     return {
         "answer": response.content,
