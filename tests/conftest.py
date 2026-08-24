@@ -1,18 +1,46 @@
 """
-Shared fixtures for the fast/deterministic/zero-API-cost unit test suite.
+Shared fixtures for the whole test suite: the fast/deterministic/
+zero-API-cost unit tests, and the @pytest.mark.integration tests that
+make real Groq/MCP calls. See tests/README.md for how to run each.
 
-Nothing in here makes a network call, spawns a subprocess, or touches a
-real LLM — that's deliberate for this phase (see tests/README intent in
-the task description). Fixtures that need disk I/O use pytest's built-in
-tmp_path machinery under the hood.
+Fixtures that need disk I/O use pytest's built-in tmp_path machinery
+under the hood.
 """
 
-import sys
+import io
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
+
+
+# ── Opt-in gate for @pytest.mark.integration tests ──────────────────
+# Plain `pytest` skips them (fast, free, deterministic default). Use
+# `pytest --run-integration` to run everything, or `pytest -m integration`
+# to run only the integration tests. See tests/README.md.
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-integration",
+        action="store_true",
+        default=False,
+        help="Also run tests marked @pytest.mark.integration (real Groq/MCP calls — costs time and API tokens).",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--run-integration"):
+        return
+    if config.option.markexpr:
+        # User explicitly passed -m ... themselves (e.g. `-m integration`) —
+        # respect their selection instead of overriding it with a skip.
+        return
+    skip_integration = pytest.mark.skip(reason="needs --run-integration (real API calls) — see tests/README.md")
+    for item in items:
+        if "integration" in item.keywords:
+            item.add_marker(skip_integration)
 
 
 @pytest.fixture
@@ -50,3 +78,95 @@ def tmp_workdir(tmp_path):
     d = tmp_path / "ark_test_workdir"
     d.mkdir()
     return str(d)
+
+
+def make_minimal_pdf(text_lines: list) -> bytes:
+    """
+    Hand-crafts a minimal single-page PDF containing the given lines of
+    text, with correctly computed xref byte offsets. No PDF-generation
+    library (reportlab/fpdf) is installed in this project, and pulling
+    one in just for test fixtures felt heavier than writing ~30 lines of
+    PDF structure directly — this is a well-known, standard minimal PDF
+    layout. Verified against pypdf.PdfReader to actually extract the
+    given text back out correctly.
+    """
+    content_ops = "BT /F1 18 Tf 72 720 Td 20 TL\n"
+    for line in text_lines:
+        safe = line.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+        content_ops += f"({safe}) Tj T*\n"
+    content_ops += "ET"
+    content_stream = content_ops.encode("latin-1")
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> "
+        b"/MediaBox [0 0 612 792] /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(content_stream)).encode() + b" >>\nstream\n"
+        + content_stream + b"\nendstream",
+    ]
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for i, obj_body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode()
+        out += obj_body
+        out += b"\nendobj\n"
+
+    xref_start = len(out)
+    n = len(objects) + 1
+    out += f"xref\n0 {n}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets[1:]:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += b"trailer\n"
+    out += f"<< /Size {n} /Root 1 0 R >>\n".encode()
+    out += b"startxref\n"
+    out += f"{xref_start}\n".encode()
+    out += b"%%EOF"
+
+    return bytes(out)
+
+
+@pytest.fixture
+def sample_pdf_path(tmp_path):
+    """A real, tiny, on-disk PDF with genuinely extractable, answerable content."""
+    pdf_bytes = make_minimal_pdf([
+        "ARK Integration Test Document",
+        "The mitochondria is the powerhouse of the cell.",
+        "Photosynthesis converts light energy into chemical energy in plants.",
+        "The capital of France is Paris.",
+    ])
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(pdf_bytes)
+    return str(path)
+
+
+@pytest.fixture
+def sample_image_path(tmp_path):
+    """A real, tiny, on-disk PNG with simple shapes and text for the vision model to describe."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (200, 100), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, 190, 90], outline=(0, 0, 0), width=3)
+    draw.text((30, 40), "HELLO ARK", fill=(0, 0, 0))
+
+    path = tmp_path / "sample.png"
+    img.save(path)
+    return str(path)
+
+
+@pytest.fixture
+def sample_csv_path(tmp_path):
+    """A real, tiny, on-disk CSV for data-task-style tests."""
+    path = tmp_path / "sample_sales.csv"
+    path.write_text(
+        "month,region,revenue,units\n"
+        "Jan,North,12000,120\n"
+        "Feb,North,13500,135\n"
+        "Mar,North,11000,110\n"
+    )
+    return str(path)
