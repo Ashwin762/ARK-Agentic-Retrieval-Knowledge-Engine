@@ -15,3 +15,5 @@ pywin32==312; sys_platform == 'win32'
 groq==0.37.1
 pandas==3.0.5
 tabulate=0.10.0
+pytest==9.1.1
+pytest-cov==7.1.0

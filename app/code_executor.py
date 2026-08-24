@@ -21,11 +21,13 @@ def execute_python_code(code: str, workdir: str, timeout: int = 15) -> dict:
     raises — a timeout or any subprocess-launch failure both become a
     clean failure result instead of an exception.
     """
-    os.makedirs(workdir, exist_ok=True)
-    script_name = f"_attempt_{uuid.uuid4().hex[:8]}.py"
-    script_path = os.path.join(workdir, script_name)
+    script_path = None
 
     try:
+        os.makedirs(workdir, exist_ok=True)
+        script_name = f"_attempt_{uuid.uuid4().hex[:8]}.py"
+        script_path = os.path.join(workdir, script_name)
+
         with open(script_path, "w", encoding="utf-8") as f:
             f.write(code)
 
@@ -58,7 +60,8 @@ def execute_python_code(code: str, workdir: str, timeout: int = 15) -> dict:
             "stderr": f"Failed to execute generated code: {type(e).__name__}: {e}",
         }
     finally:
-        try:
-            os.remove(script_path)
-        except OSError:
-            pass
+        if script_path:
+            try:
+                os.remove(script_path)
+            except OSError:
+                pass
