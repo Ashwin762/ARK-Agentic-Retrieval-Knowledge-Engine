@@ -15,12 +15,18 @@ SAME OS-level permissions as the ARK process itself: same filesystem
 access, same network access, same user account. The dedicated workdir
 below is a *convention* the generated code is asked to write into, not
 an enforced sandbox boundary — code_executor.py adds no container,
-seccomp, or restricted-user isolation. Nothing stops generated code from
-reading/writing files elsewhere on disk, making network calls, or
-running arbitrary commands; only the wall-clock timeout is actually
-enforced. Treat this the same way you'd treat running any other
-untrusted script you downloaded from the internet — don't point it at a
-machine or account you can't afford to have misbehave.
+seccomp, or restricted-user isolation. Before running anything,
+code_executor.check_code_safety() statically rejects code that imports
+outside a small data-analysis allowlist (pandas/matplotlib/numpy/json/
+csv/datetime/math/statistics/collections), calls eval/exec/compile/
+__import__, or references absolute/parent-traversal file paths, and a
+combined stdout+stderr size cap kills runaway output alongside the
+existing wall-clock timeout. This meaningfully narrows the risk but is
+NOT a sandbox — it's a fixed-pattern allowlist check, not sandboxing by
+construction, so a sufficiently obfuscated bypass isn't guaranteed to be
+caught. Treat this the same way you'd treat running any other untrusted
+script you downloaded from the internet — don't point it at a machine
+or account you can't afford to have misbehave.
 """
 
 import os
@@ -196,6 +202,38 @@ Respond with ONLY the Python code in a single ```python code block, no other tex
     return _extract_code(response.content)
 
 
+def _fix_unsafe_code(goal: str, data_filename: str, block_reason: str) -> str:
+    """
+    Retry prompt used after execute_python_code() rejects code via its
+    pre-execution safety check (code_executor.check_code_safety), instead
+    of _fix_code's normal "here's a runtime bug, fix it" prompt — the
+    code never ran, so there's no traceback, just a rule it broke.
+    """
+    prompt = f"""Your previous script was BLOCKED before it ran because it violated a safety rule:
+
+{block_reason}
+
+Goal: {goal}
+
+Rewrite the script to accomplish the same goal using ONLY these modules:
+pandas, matplotlib, numpy, json, csv, datetime, math, statistics, collections.
+
+Do NOT import os, sys, subprocess, shutil, socket, or any other module outside
+that list. Do NOT call eval(), exec(), compile(), or __import__(). Do NOT
+reference absolute file paths or parent-directory paths (e.g. "../") — only
+plain relative filenames in the current working directory.
+
+A data file named "{data_filename}" is in the current working directory when
+this script runs — load and use it directly. Save any charts as PNG via
+matplotlib (Agg backend) and any written report as .txt/.md, both as plain
+relative filenames in the current working directory.
+
+Respond with ONLY the corrected Python code in a single ```python code block, no other text."""
+
+    response = llm.invoke([HumanMessage(content=prompt)])
+    return _extract_code(response.content)
+
+
 def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
                          on_progress=None, max_attempts: int = 3) -> dict:
     """
@@ -241,12 +279,16 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
     stderr = ""
     last_result = None
     error_history = []  # stderr of each failed execution, oldest first
+    was_blocked = False  # True when the immediately preceding attempt was rejected by the safety check, not a runtime error
 
     for attempt in range(1, max_attempts + 1):
         try:
             if attempt == 1:
                 _notify(on_progress, "Writing Code", f"attempt {attempt}")
                 code = _write_code(goal, data_filename)
+            elif was_blocked:
+                _notify(on_progress, "Writing Code", f"attempt {attempt} (rewriting to comply with safety rules)")
+                code = _fix_unsafe_code(goal, data_filename, stderr)
             elif len(error_history) >= 2 and _error_signature(error_history[-1]) == _error_signature(error_history[-2]):
                 _notify(on_progress, "Writing Code", f"attempt {attempt} (same error repeated — trying simplest fallback)")
                 code = _fallback_code(goal, data_filename, stderr)
@@ -267,6 +309,16 @@ def run_supervisor_task(goal: str, data_file_path: str, workdir: str = None,
         _notify(on_progress, "Executing", f"attempt {attempt}")
         last_result = execute_python_code(code, run_dir, timeout=EXECUTION_TIMEOUT)
 
+        if last_result.get("blocked"):
+            was_blocked = True
+            stderr = last_result["stderr"]
+            _notify(on_progress, "Blocked — unsafe code", stderr)
+            if attempt < max_attempts:
+                continue
+            _notify(on_progress, "Failed", stderr)
+            break
+
+        was_blocked = False
         console_text = last_result["stdout"]
         if last_result["stderr"]:
             console_text += ("\n" if console_text else "") + "--- stderr ---\n" + last_result["stderr"]
