@@ -202,25 +202,324 @@ def get_graph_stats(graph: nx.Graph) -> dict:
 def render_graph_png(graph: nx.Graph) -> str:
     """
     Draws the graph with matplotlib and saves it to a temp PNG.
+    Renders citation relations with distinct colors and line styles.
     Returns the file path, or None if the graph has no nodes.
     """
-    if graph.number_of_nodes() == 0:
+    if graph is None or graph.number_of_nodes() == 0:
         return None
 
     fig, ax = plt.subplots(figsize=(8, 6))
     pos = nx.spring_layout(graph, seed=42)
-    nx.draw(
+
+    # Draw nodes and labels
+    nx.draw_networkx_nodes(
         graph, pos, ax=ax,
-        with_labels=True,
         node_color="#2E86C1",
         node_size=800,
+    )
+    nx.draw_networkx_labels(
+        graph, pos, ax=ax,
         font_size=7,
         font_color="white",
-        edge_color="#9BB8D4",
     )
+
+    # Partition edges by relation type for distinct visual styling
+    edge_groups = {
+        "cites": [],
+        "authored-by": [],
+        "derived-from": [],
+        "default": [],
+    }
+
+    for u, v, data in graph.edges(data=True):
+        rel_type = data.get("type", "").lower() if isinstance(data, dict) else ""
+        if rel_type in edge_groups:
+            edge_groups[rel_type].append((u, v))
+        else:
+            edge_groups["default"].append((u, v))
+
+    style_specs = {
+        "cites": {"color": "#E67E22", "style": "dashed", "width": 1.8},
+        "authored-by": {"color": "#27AE60", "style": "dotted", "width": 1.8},
+        "derived-from": {"color": "#8E44AD", "style": "dashdot", "width": 1.8},
+        "default": {"color": "#9BB8D4", "style": "solid", "width": 1.2},
+    }
+
+    for key, edges in edge_groups.items():
+        if edges:
+            spec = style_specs[key]
+            nx.draw_networkx_edges(
+                graph, pos, edgelist=edges, ax=ax,
+                edge_color=spec["color"],
+                style=spec["style"],
+                width=spec["width"],
+            )
+
+    ax.axis("off")
     fig.tight_layout()
 
     out_path = os.path.join(tempfile.gettempdir(), "ark_knowledge_graph.png")
     fig.savefig(out_path, dpi=120)
     plt.close(fig)
     return out_path
+
+
+# =====================================================================
+# Citation & Authorship Graph Layer (Additive)
+# =====================================================================
+
+def _extract_citation_relations(chunk: str) -> dict:
+    """
+    One LLM call: extracts citation, authorship, and provenance relations
+    ("cites", "authored-by", "derived-from") from an academic/document text chunk.
+    """
+    prompt = f"""Extract citation, authorship, and academic provenance relationships from this text.
+
+Target relation types:
+- "cites": Paper/work citing or referencing another paper/work/author
+- "authored-by": Paper/work created or written by an author/researcher
+- "derived-from": Model, method, paper, or dataset derived from or building directly upon an earlier work
+
+Text: {chunk}
+
+Respond with ONLY valid JSON, no other text, in exactly this format:
+{{"entities": ["Entity A", "Entity B"], "relations": [{{"source": "Entity A", "target": "Entity B", "type": "cites"}}]}}
+
+Allowed values for "type": "cites", "authored-by", "derived-from".
+List at most 8 entities and at most 10 relations — only the most important ones.
+If there are no citation or authorship relations, respond with {{"entities": [], "relations": []}}."""
+
+    try:
+        response = llm.invoke([HumanMessage(content=prompt)])
+    except Exception as e:
+        print(f"[knowledge_graph] Citation extraction LLM call failed, skipping chunk: {e}")
+        return {"entities": [], "relations": []}
+
+    raw = response.content.strip()
+    if raw.startswith("```"):
+        raw = raw.strip("`")
+        if raw.lower().startswith("json"):
+            raw = raw[4:]
+
+    try:
+        parsed = json.loads(raw)
+        print("[knowledge_graph] Citation chunk parsed cleanly")
+    except json.JSONDecodeError as e:
+        print(f"[knowledge_graph] Citation JSON parse failed ({e}), attempting salvage")
+        parsed = _salvage_truncated_json(raw)
+        if parsed is None:
+            print("[knowledge_graph] Citation salvage failed, skipping chunk")
+            return {"entities": [], "relations": []}
+        print("[knowledge_graph] Citation chunk salvaged from truncated JSON")
+
+    if not isinstance(parsed, dict):
+        print("[knowledge_graph] Parsed citation JSON was not an object, skipping chunk")
+        return {"entities": [], "relations": []}
+
+    entities = parsed.get("entities", [])
+    raw_relations = parsed.get("relations", [])
+
+    valid_entities = [e.strip() for e in entities if isinstance(e, str) and e.strip()]
+    valid_relations = []
+    if isinstance(raw_relations, list):
+        for r in raw_relations:
+            if not isinstance(r, dict):
+                continue
+            src = r.get("source")
+            tgt = r.get("target")
+            rel_type = r.get("type", "cites")
+            if src and tgt and isinstance(src, str) and isinstance(tgt, str) and src.strip() and tgt.strip():
+                clean_type = str(rel_type).strip().lower()
+                if clean_type not in {"cites", "authored-by", "derived-from"}:
+                    clean_type = "cites"
+                valid_relations.append({
+                    "source": src.strip(),
+                    "target": tgt.strip(),
+                    "type": clean_type
+                })
+
+    return {
+        "entities": valid_entities,
+        "relations": valid_relations,
+    }
+
+
+def build_citation_graph(chunks: list, max_chunks: int = MAX_CHUNKS_FOR_GRAPH) -> nx.Graph:
+    """
+    Builds a citation and authorship knowledge graph from document chunks.
+    Runs one LLM call per chunk to extract citation relations ("cites",
+    "authored-by", "derived-from") and folds duplicate entities together case-insensitively.
+    """
+    graph = nx.Graph()
+    if not chunks:
+        return graph
+
+    name_map = {}  # lowercase name -> canonical display name
+
+    def canonical(name: str) -> str:
+        key = name.strip().lower()
+        if key not in name_map:
+            name_map[key] = name.strip()
+        return name_map[key]
+
+    for chunk in chunks[:max_chunks]:
+        extracted = _extract_citation_relations(chunk)
+
+        for entity in extracted["entities"]:
+            if isinstance(entity, str) and entity.strip():
+                graph.add_node(canonical(entity))
+
+        for rel in extracted["relations"]:
+            if not isinstance(rel, dict):
+                continue
+            source = rel.get("source")
+            target = rel.get("target")
+            if not source or not target:
+                continue
+            src_canon = canonical(str(source))
+            tgt_canon = canonical(str(target))
+            graph.add_edge(
+                src_canon,
+                tgt_canon,
+                source=src_canon,
+                target=tgt_canon,
+                type=rel.get("type", "cites"),
+                category="citation"
+            )
+
+    return graph
+
+
+def merge_citation_graph(base_graph: nx.Graph, citation_graph: nx.Graph) -> nx.Graph:
+    """
+    Merges citation graph nodes and relations into a base graph (or returns a combined graph),
+    preserving both general entity relations and citation relations.
+    """
+    merged = nx.Graph()
+
+    if base_graph is not None:
+        for node, data in base_graph.nodes(data=True):
+            merged.add_node(node, **data)
+        for u, v, data in base_graph.edges(data=True):
+            merged.add_edge(u, v, **data)
+
+    if citation_graph is not None:
+        for node, data in citation_graph.nodes(data=True):
+            if not merged.has_node(node):
+                merged.add_node(node, **data)
+        for u, v, data in citation_graph.edges(data=True):
+            if merged.has_edge(u, v):
+                merged[u][v].update(data)
+            else:
+                merged.add_edge(u, v, **data)
+
+    return merged
+
+
+def get_citation_lineage(graph: nx.Graph, entity_name: str) -> dict:
+    """
+    Finds citation, authorship, and derived-work relationships for a given entity.
+    Returns:
+      {
+        "cites": [...],
+        "cited_by": [...],
+        "authors": [...],
+        "derived_from": [...],
+        "derivatives": [...]
+      }
+    """
+    lineage = {
+        "cites": [],
+        "cited_by": [],
+        "authors": [],
+        "derived_from": [],
+        "derivatives": [],
+    }
+    if graph is None or not graph.has_node(entity_name):
+        return lineage
+
+    for neighbor in graph.neighbors(entity_name):
+        edge_data = graph.get_edge_data(entity_name, neighbor) or {}
+        rel_type = str(edge_data.get("type", "")).lower()
+        src = edge_data.get("source")
+        tgt = edge_data.get("target")
+
+        if rel_type == "authored-by":
+            if tgt == entity_name:
+                # entity is the author, neighbor is the work
+                if neighbor not in lineage["authors"]:
+                    lineage["authors"].append(neighbor)
+            else:
+                if neighbor not in lineage["authors"]:
+                    lineage["authors"].append(neighbor)
+        elif rel_type == "cites":
+            if src == entity_name:
+                if neighbor not in lineage["cites"]:
+                    lineage["cites"].append(neighbor)
+            elif tgt == entity_name:
+                if neighbor not in lineage["cited_by"]:
+                    lineage["cited_by"].append(neighbor)
+            else:
+                if neighbor not in lineage["cites"]:
+                    lineage["cites"].append(neighbor)
+        elif rel_type == "derived-from":
+            if src == entity_name:
+                if neighbor not in lineage["derived_from"]:
+                    lineage["derived_from"].append(neighbor)
+            elif tgt == entity_name:
+                if neighbor not in lineage["derivatives"]:
+                    lineage["derivatives"].append(neighbor)
+            else:
+                if neighbor not in lineage["derived_from"]:
+                    lineage["derived_from"].append(neighbor)
+
+    return lineage
+
+
+def get_citation_stats(graph: nx.Graph) -> dict:
+    """
+    Returns summary statistics for citation relations in the graph:
+    - total citation edges
+    - counts per relation type ('cites', 'authored-by', 'derived-from')
+    - top cited entities and top authors
+    """
+    if graph is None or graph.number_of_nodes() == 0:
+        return {
+            "total_citation_edges": 0,
+            "relation_counts": {"cites": 0, "authored-by": 0, "derived-from": 0},
+            "top_cited": [],
+            "top_authors": [],
+        }
+
+    counts = {"cites": 0, "authored-by": 0, "derived-from": 0}
+    cited_count = {}
+    author_works = {}
+    citation_edges_total = 0
+
+    for u, v, data in graph.edges(data=True):
+        rel_type = str(data.get("type", "")).lower() if isinstance(data, dict) else ""
+        if rel_type in counts:
+            counts[rel_type] += 1
+            citation_edges_total += 1
+
+            src = data.get("source")
+            tgt = data.get("target")
+
+            if rel_type == "cites":
+                target_entity = tgt if tgt else v
+                cited_count[target_entity] = cited_count.get(target_entity, 0) + 1
+            elif rel_type == "authored-by":
+                target_author = tgt if tgt else v
+                author_works[target_author] = author_works.get(target_author, 0) + 1
+
+    top_cited = sorted([{"name": k, "citations": v} for k, v in cited_count.items()],
+                       key=lambda x: x["citations"], reverse=True)[:5]
+    top_authors = sorted([{"name": k, "works": v} for k, v in author_works.items()],
+                         key=lambda x: x["works"], reverse=True)[:5]
+
+    return {
+        "total_citation_edges": citation_edges_total,
+        "relation_counts": counts,
+        "top_cited": top_cited,
+        "top_authors": top_authors,
+    }
