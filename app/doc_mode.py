@@ -4,7 +4,7 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
-from app.knowledge_graph import build_graph, expand_query_with_graph
+from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
 from dotenv import load_dotenv
 import os
 import json
@@ -87,6 +87,15 @@ def process_document(file_path: str) -> dict:
     except Exception as e:
         print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
         document_graph = None
+
+    # Build a citation/authorship graph and merge it in (best-effort — never blocks processing)
+    try:
+        citation_graph = build_citation_graph(chunks)
+        document_graph = merge_citation_graph(document_graph, citation_graph)
+        print(f"Citation graph merged — {citation_graph.number_of_nodes()} citation nodes, "
+              f"{citation_graph.number_of_edges()} citation edges")
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
 
     return {
         "success": True,

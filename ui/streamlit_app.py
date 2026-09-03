@@ -6,7 +6,7 @@ from app.chat      import chat, clear_history
 from app.doc_mode  import process_document, ask_document, get_document_graph
 from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
-from app.knowledge_graph import get_graph_stats, render_graph_png
+from app.knowledge_graph import get_graph_stats, render_graph_png, get_citation_stats
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
@@ -435,6 +435,24 @@ with st.expander("⚙️ Advanced: Direct Mode Access", expanded=False):
                     st.caption("Top entities: " + ", ".join(
                         f"{n['name']} ({n['degree']})" for n in stats["top_nodes"]
                     ))
+
+                    citation_stats = get_citation_stats(doc_graph)
+                    if citation_stats["total_citation_edges"] > 0:
+                        counts = citation_stats["relation_counts"]
+                        st.caption(
+                            f"🔗 {citation_stats['total_citation_edges']} citation relations "
+                            f"(cites: {counts['cites']}, authored-by: {counts['authored-by']}, "
+                            f"derived-from: {counts['derived-from']})"
+                        )
+                        if citation_stats["top_cited"]:
+                            st.caption("Most cited: " + ", ".join(
+                                f"{c['name']} ({c['citations']})" for c in citation_stats["top_cited"]
+                            ))
+                        if citation_stats["top_authors"]:
+                            st.caption("Top authors: " + ", ".join(
+                                f"{a['name']} ({a['works']})" for a in citation_stats["top_authors"]
+                            ))
+
                     png_path = render_graph_png(doc_graph)
                     if png_path:
                         st.image(png_path, use_container_width=True)
