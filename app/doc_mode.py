@@ -6,6 +6,7 @@ from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
 from app.model_gateway import get_llm
+from app.graph_store import save_graph
 from dotenv import load_dotenv
 import os
 import json
@@ -97,6 +98,13 @@ def process_document(file_path: str) -> dict:
               f"{citation_graph.number_of_edges()} citation edges")
     except Exception as e:
         print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
+
+    # Persist the graph to disk so a separate process (app/ark_mcp_server.py)
+    # can read it too -- best-effort, never blocks processing.
+    try:
+        save_graph(document_graph)
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to persist graph, continuing without it: {e}")
 
     return {
         "success": True,
@@ -273,7 +281,8 @@ more specific search query to retrieve relevant document chunks for: {question}
 Respond with ONLY the rewritten query, no explanation or quotes."""
 
     try:
-        response = llm.invoke([HumanMessage(content=prompt)])
+        response = get_llm("query_rewrite", text_length=len(question)).invoke(
+            [HumanMessage(content=prompt)])
         rewritten = response.content.strip().strip('"')
         return rewritten or question
     except Exception as e:
