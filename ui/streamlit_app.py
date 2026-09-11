@@ -1,5 +1,5 @@
 import streamlit as st
-import sys, os, asyncio, shutil
+import sys, os, asyncio, shutil, time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.chat      import chat, clear_history
@@ -18,6 +18,7 @@ from app.memory_store import (
     extract_semantic_facts, save_semantic_facts,
     load_semantic_facts, clear_semantic_facts,
 )
+from app.trace_store import save_trace, list_traces, load_trace, new_trace_id
 
 MAX_FACTS_IN_ROUTING_CONTEXT = 3  # leaves room for real recent turns within orchestrator's HISTORY_MESSAGE_CAP
 
@@ -199,6 +200,61 @@ with st.expander("📊 View Analytics", expanded=False):
         st.rerun()
 
 # ════════════════════════════════════════════════════════════════════
+# TRACE VIEWER — every on_progress event from a unified-mode run,
+# captured permanently instead of discarded when the live st.status
+# view closes. Browse and replay past runs stage-by-stage.
+# ════════════════════════════════════════════════════════════════════
+with st.expander("📊 Trace Viewer", expanded=False):
+    st.markdown("### 📊 Trace Viewer")
+    st.caption(
+        "Every pipeline run below fires on_progress stages into a live status "
+        "view — this captures those permanently. Pick a past run to replay it "
+        "stage by stage, exactly as it looked live."
+    )
+
+    traces = list_traces(limit=50)
+    if not traces:
+        st.info("No traces recorded yet — they're captured automatically as you use ARK's chat below.")
+    else:
+        options = {
+            f"[{t['timestamp']}] {t['category'].replace('_', ' ').title()} — {t['query_preview']}": t["trace_id"]
+            for t in traces
+        }
+        selected_label = st.selectbox("Select a run to replay", list(options.keys()), key="trace_selector")
+        trace = load_trace(options[selected_label])
+
+        if trace is None:
+            st.error("This trace could not be loaded — it may have just been deleted (traces are capped at 200).")
+        else:
+            st.caption(
+                f"Trace `{trace['trace_id']}` · {trace['timestamp']} · "
+                f"routed to **{trace['category'].replace('_', ' ').title()}**"
+            )
+            st.markdown(f"**Query:** {trace['query']}")
+
+            st.markdown("#### Replay")
+            for event in trace.get("events", []):
+                stage = event.get("stage", "")
+                detail = event.get("detail", "")
+                elapsed = event.get("elapsed")
+                elapsed_label = f" `+{elapsed:.2f}s`" if isinstance(elapsed, (int, float)) else ""
+                st.write(f"**{stage}**{elapsed_label} — {detail}" if detail else f"**{stage}**{elapsed_label}")
+
+            st.markdown("#### Final Result")
+            final_result = trace.get("final_result") or {}
+            if isinstance(final_result, dict) and final_result.get("answer") is not None:
+                st.markdown(f"""
+                <div class='answer-box'>{final_result['answer']}</div>
+                """, unsafe_allow_html=True)
+                conf = final_result.get("confidence")
+                if conf is not None:
+                    cls  = "conf-high" if conf >= 0.7 else "conf-med" if conf >= 0.4 else "conf-low"
+                    icon = "✅" if conf >= 0.7 else "⚠️" if conf >= 0.4 else "❌"
+                    st.markdown(f"<p class='{cls}'>{icon} Confidence Score: {conf:.0%}</p>", unsafe_allow_html=True)
+            else:
+                st.json(final_result)
+
+# ════════════════════════════════════════════════════════════════════
 # ARK — the unified entry point. This is the whole app: one chat,
 # ARK classifies each message and routes it to the right capability.
 # ════════════════════════════════════════════════════════════════════
@@ -260,6 +316,10 @@ if ark_prompt := st.chat_input("What do you need?"):
         st.markdown(ark_prompt)
 
     with st.chat_message("assistant"):
+        trace_id = new_trace_id()
+        trace_events = []
+        trace_start = time.time()
+
         with st.status("Routing your request...", expanded=True) as status:
             def _on_progress(stage, detail):
                 if stage == "Done":
@@ -267,6 +327,11 @@ if ark_prompt := st.chat_input("What do you need?"):
                 else:
                     status.update(label=f"{stage}...")
                 st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
+                trace_events.append({
+                    "stage": stage,
+                    "detail": detail,
+                    "elapsed": round(time.time() - trace_start, 2),
+                })
 
             # Long-term semantic facts are prepended into the routing context,
             # sized to leave room for real recent turns within orchestrator's
@@ -417,6 +482,20 @@ if ark_prompt := st.chat_input("What do you need?"):
             save_semantic_facts(new_facts)
     except Exception as e:
         print(f"[memory] Failed to extract/save semantic facts: {e}")
+
+    # Best-effort trace capture -- must never block the response above.
+    # Every category fires at least a "Routing" + "Done" event via
+    # orchestrator.py's own _notify() calls, so trace_events is never
+    # actually empty in practice -- the fallback below is a defensive
+    # backstop, not the common path.
+    try:
+        save_trace(
+            trace_id, category, ark_prompt,
+            trace_events or [{"stage": "Completed", "detail": category, "elapsed": round(time.time() - trace_start, 2)}],
+            result,
+        )
+    except Exception as e:
+        print(f"[trace] Failed to save trace: {e}")
 elif not st.session_state.chat_history:
     st.info("👆 Type a message below — optionally attach a file — to get started")
 
