@@ -170,3 +170,35 @@ def sample_csv_path(tmp_path):
         "Mar,North,11000,110\n"
     )
     return str(path)
+
+
+@pytest.fixture
+def sample_audio_path(tmp_path):
+    """
+    A real, tiny, on-disk WAV file for real Whisper API tests -- a
+    synthesized tone (pure stdlib `wave`, no extra dependency, no
+    platform-specific TTS), not real speech. Whisper is expected to
+    return a real response for it (empty/best-effort text is fine --
+    the point is exercising a genuine API round trip, not a specific
+    transcript).
+    """
+    import math
+    import struct
+    import wave
+
+    sample_rate = 16000
+    duration_s = 2
+    freq_hz = 440.0
+
+    path = tmp_path / "sample_tone.wav"
+    with wave.open(str(path), "w") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(sample_rate * duration_s):
+            value = int(32767 * 0.3 * math.sin(2 * math.pi * freq_hz * i / sample_rate))
+            frames += struct.pack("<h", value)
+        wf.writeframes(bytes(frames))
+
+    return str(path)

@@ -22,6 +22,7 @@ from app.chat import chat
 from app.doc_mode import process_document, ask_document
 from app.web_mode import ask_web
 from app.image_mode import describe_image
+from app.audio_mode import transcribe_audio, ask_about_audio
 from app.code_analysis import run_codebase_analysis
 from app.supervisor import run_supervisor_task
 from app.mcp_client import SANDBOX_DIR
@@ -30,7 +31,7 @@ load_dotenv()
 
 VALID_CATEGORIES = {
     "document_qa", "web_search", "image_analysis",
-    "code_analysis", "data_task", "general_chat",
+    "code_analysis", "data_task", "audio_qa", "general_chat",
 }
 
 HISTORY_MESSAGE_CAP = 6  # cap on recent conversation_history messages used, to control token cost
@@ -115,6 +116,7 @@ Categories:
 - "image_analysis": about an uploaded image, or asks for an image to be described/analyzed
 - "code_analysis": asks to analyze, review, or summarize a codebase or source code
 - "data_task": asks to analyze a data file (CSV/spreadsheet), build a chart, or generate a report from data
+- "audio_qa": about an uploaded audio file, or asks for an audio file to be transcribed/summarized
 - "general_chat": casual conversation or general knowledge, not covered above
 
 <end_user_message>
@@ -123,7 +125,7 @@ Categories:
 {history_hint}
 File attached to this message: {file_hint}
 (.pdf strongly suggests document_qa; .png/.jpg/.jpeg strongly suggests image_analysis;
-.csv/.tsv strongly suggests data_task)
+.csv/.tsv strongly suggests data_task; .mp3/.wav/.m4a strongly suggests audio_qa)
 
 Respond with ONLY valid JSON, no other text, in exactly this format:
 {{"category": "general_chat", "reason": "one short sentence explaining why"}}"""
@@ -211,6 +213,25 @@ def route_and_execute(user_input: str, uploaded_file_path: str = None, on_progre
                       "generated_files": [], "error": "This looks like a data task, but no data file was uploaded."}
         else:
             result = run_supervisor_task(user_input, uploaded_file_path, on_progress=on_progress)
+
+    elif category == "audio_qa":
+        if not uploaded_file_path:
+            result = {"success": False, "error": "This looks like an audio request, but no audio file was uploaded."}
+        else:
+            _notify(on_progress, "Transcribing Audio", "")
+            transcription = transcribe_audio(uploaded_file_path)
+            if not transcription.get("success"):
+                result = transcription
+            else:
+                _notify(on_progress, "Answering", "")
+                qa = ask_about_audio(user_input, transcription["text"])
+                result = {
+                    "success": True,
+                    "transcript": transcription["text"],
+                    "duration": transcription.get("duration"),
+                    "language": transcription.get("language"),
+                    "answer": qa["answer"],
+                }
 
     else:  # general_chat
         _notify(on_progress, "Thinking", "")

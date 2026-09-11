@@ -10,6 +10,7 @@ from app.knowledge_graph import get_graph_stats, render_graph_png, get_citation_
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
+from app.audio_mode import transcribe_audio, ask_about_audio
 from app.supervisor import run_supervisor_task, SUPERVISOR_WORKDIR
 from app.orchestrator import route_and_execute, HISTORY_MESSAGE_CAP
 from app.memory_store import (
@@ -372,6 +373,31 @@ if ark_prompt := st.chat_input("What do you need?"):
                 answer_for_history = f"Data task failed: {error}"
             log_query(category, ark_prompt)
 
+        elif category == "audio_qa":
+            if not isinstance(result, dict) or not result.get("success"):
+                error = result.get("error") if isinstance(result, dict) else str(result)
+                st.error(f"❌ {error}")
+                answer_for_history = f"Audio request failed: {error}"
+            else:
+                st.markdown("#### 📝 Transcript")
+                st.markdown(f"""
+                <div class='answer-box'>{result['transcript']}</div>
+                """, unsafe_allow_html=True)
+                meta_bits = []
+                if result.get("language"):
+                    meta_bits.append(f"Language: {result['language']}")
+                if result.get("duration") is not None:
+                    meta_bits.append(f"Duration: {result['duration']:.1f}s")
+                if meta_bits:
+                    st.caption(" · ".join(meta_bits))
+
+                st.markdown("#### 🧠 Answer")
+                st.markdown(f"""
+                <div class='answer-box'>{result['answer']}</div>
+                """, unsafe_allow_html=True)
+                answer_for_history = result["answer"]
+            log_query(category, ark_prompt)
+
         else:  # general_chat
             st.markdown(f"""
             <div class='answer-box'>{result}</div>
@@ -400,8 +426,9 @@ elif not st.session_state.chat_history:
 # default. Everything below is unchanged from before, just relocated.
 # ════════════════════════════════════════════════════════════════════
 with st.expander("⚙️ Advanced: Direct Mode Access", expanded=False):
-    tab_chat, tab_doc, tab_web, tab_mcp, tab_image, tab_supervisor = st.tabs(
-        ["💬 Chat", "📄 Documents", "🌐 Web Search", "🔌 MCP Tools", "🖼️ Image Analysis", "🤖 Supervisor Agent"]
+    tab_chat, tab_doc, tab_web, tab_mcp, tab_image, tab_audio, tab_supervisor = st.tabs(
+        ["💬 Chat", "📄 Documents", "🌐 Web Search", "🔌 MCP Tools", "🖼️ Image Analysis",
+         "🎙️ Audio", "🤖 Supervisor Agent"]
     )
 
     with tab_chat:
@@ -699,6 +726,66 @@ with st.expander("⚙️ Advanced: Direct Mode Access", expanded=False):
                     """, unsafe_allow_html=True)
         else:
             st.info("👆 Upload a PNG or JPG to analyze")
+
+
+    with tab_audio:
+        st.markdown("### 🎙️ Audio")
+        st.caption(
+            "Real audio transcription via Groq's Whisper API "
+            "(whisper-large-v3-turbo) — not wired into document retrieval. "
+            "Standalone audio-in, transcript-out, with optional Q&A grounded "
+            "in the transcript."
+        )
+
+        uploaded_audio = st.file_uploader(
+            "Upload an audio file",
+            type=["mp3", "wav", "m4a", "flac", "ogg", "webm", "mp4", "mpeg", "mpga"]
+        )
+
+        if uploaded_audio:
+            os.makedirs("uploads", exist_ok=True)
+            audio_path = f"uploads/{uploaded_audio.name}"
+            with open(audio_path, "wb") as f:
+                f.write(uploaded_audio.getbuffer())
+
+            st.audio(audio_path)
+
+            if st.button("🎙️ Transcribe", use_container_width=True):
+                with st.spinner("Sending audio to Whisper..."):
+                    st.session_state.audio_transcription = transcribe_audio(audio_path)
+
+            transcription = st.session_state.get("audio_transcription")
+            if transcription:
+                if not transcription.get("success"):
+                    st.error(f"❌ {transcription.get('error')}")
+                else:
+                    st.markdown("#### 📝 Transcript")
+                    st.markdown(f"""
+                    <div class='answer-box'>{transcription['text']}</div>
+                    """, unsafe_allow_html=True)
+
+                    meta_bits = []
+                    if transcription.get("language"):
+                        meta_bits.append(f"Language: {transcription['language']}")
+                    if transcription.get("duration") is not None:
+                        meta_bits.append(f"Duration: {transcription['duration']:.1f}s")
+                    if meta_bits:
+                        st.caption(" · ".join(meta_bits))
+
+                    audio_question = st.text_input(
+                        "Optional — ask a specific question about the audio",
+                        placeholder="e.g. What was the main point being made?",
+                        key="audio_question_input"
+                    )
+                    if st.button("💬 Ask", use_container_width=True) and audio_question:
+                        with st.spinner("Thinking..."):
+                            qa = ask_about_audio(audio_question, transcription["text"])
+                        st.markdown("#### 🧠 Answer")
+                        st.markdown(f"""
+                        <div class='answer-box'>{qa['answer']}</div>
+                        """, unsafe_allow_html=True)
+        else:
+            st.info("👆 Upload an audio file to transcribe")
 
 
     with tab_supervisor:
