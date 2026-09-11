@@ -8,10 +8,19 @@ malformed or unrecognized.
 None of these three functions separate "call the LLM" from "parse the
 response" into independently-testable pieces — the parsing is inline
 right after the real `llm.invoke(...)` call. Rather than refactor
-production code to extract a shared parser, each module's `llm` object
+production code to extract a shared parser, each module's LLM seam
 is monkeypatched with a tiny fake that returns canned text, and the
 real function is called end-to-end. This exercises the actual
 production parsing code with zero real network/API calls.
+
+orchestrator._classify_request still calls a module-level `llm` object
+directly, so that seam is still patched as `orchestrator.llm`.
+doc_mode._plan_sub_questions/_classify_query_type route through
+app.model_gateway.get_llm(task_type) instead (see app/model_gateway.py),
+so their seam is patched as `doc_mode.get_llm` -- the name `doc_mode`
+imported into its own namespace via `from app.model_gateway import
+get_llm` -- with a fake that ignores task_type/text_length and always
+returns the canned FakeLLM.
 """
 
 from app import orchestrator
@@ -67,27 +76,27 @@ def test_classify_request_falls_back_on_unrecognized_category(monkeypatch):
 # ── doc_mode._plan_sub_questions ─────────────────────────────────────
 
 def test_plan_sub_questions_parses_clean_json(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm",
-                         FakeLLM('{"sub_questions": ["What is X?", "What is Y?"]}'))
+    monkeypatch.setattr(doc_mode, "get_llm",
+                         lambda *a, **k: FakeLLM('{"sub_questions": ["What is X?", "What is Y?"]}'))
     result = doc_mode._plan_sub_questions("Compare X and Y")
     assert result == ["What is X?", "What is Y?"]
 
 
 def test_plan_sub_questions_strips_markdown_json_fence(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm",
-                         FakeLLM('```json\n{"sub_questions": ["Just one?"]}\n```'))
+    monkeypatch.setattr(doc_mode, "get_llm",
+                         lambda *a, **k: FakeLLM('```json\n{"sub_questions": ["Just one?"]}\n```'))
     result = doc_mode._plan_sub_questions("Just one?")
     assert result == ["Just one?"]
 
 
 def test_plan_sub_questions_falls_back_to_original_question_on_garbage(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM("nonsense, not json"))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM("nonsense, not json"))
     result = doc_mode._plan_sub_questions("What is the conclusion?")
     assert result == ["What is the conclusion?"]
 
 
 def test_plan_sub_questions_falls_back_when_field_is_empty(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM('{"sub_questions": []}'))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM('{"sub_questions": []}'))
     result = doc_mode._plan_sub_questions("What is the conclusion?")
     assert result == ["What is the conclusion?"]
 
@@ -95,24 +104,24 @@ def test_plan_sub_questions_falls_back_when_field_is_empty(monkeypatch):
 # ── doc_mode._classify_query_type ────────────────────────────────────
 
 def test_classify_query_type_parses_clean_json(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM('{"type": "comparative"}'))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM('{"type": "comparative"}'))
     result = doc_mode._classify_query_type("How does X compare to Y?")
     assert result == {"type": "comparative", "candidate_pool": 20, "final_k": 8}
 
 
 def test_classify_query_type_strips_markdown_json_fence(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM('```json\n{"type": "exploratory"}\n```'))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM('```json\n{"type": "exploratory"}\n```'))
     result = doc_mode._classify_query_type("Tell me broadly about this")
     assert result == {"type": "exploratory", "candidate_pool": 15, "final_k": 6}
 
 
 def test_classify_query_type_falls_back_to_default_on_garbage(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM("garbage{{{"))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM("garbage{{{"))
     result = doc_mode._classify_query_type("What is X?")
     assert result == doc_mode.DEFAULT_ROUTING
 
 
 def test_classify_query_type_falls_back_to_default_on_unrecognized_type(monkeypatch):
-    monkeypatch.setattr(doc_mode, "llm", FakeLLM('{"type": "not_a_real_type"}'))
+    monkeypatch.setattr(doc_mode, "get_llm", lambda *a, **k: FakeLLM('{"type": "not_a_real_type"}'))
     result = doc_mode._classify_query_type("What is X?")
     assert result == doc_mode.DEFAULT_ROUTING

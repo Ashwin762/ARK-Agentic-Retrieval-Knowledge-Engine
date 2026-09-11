@@ -5,6 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
+from app.model_gateway import get_llm
 from dotenv import load_dotenv
 import os
 import json
@@ -140,7 +141,8 @@ Respond with ONLY valid JSON, no other text, in exactly this format:
 {{"type": "factual"}}"""
 
     try:
-        response = llm.invoke([HumanMessage(content=classify_prompt)])
+        response = get_llm("query_classification", text_length=len(question)).invoke(
+            [HumanMessage(content=classify_prompt)])
         raw = response.content.strip()
         if raw.startswith("```"):
             raw = raw.strip("`")
@@ -174,7 +176,8 @@ Respond with ONLY valid JSON, no other text, in exactly this format:
 {{"sub_questions": ["...", "..."]}}"""
 
     try:
-        response = llm.invoke([HumanMessage(content=planner_prompt)])
+        response = get_llm("planning", text_length=len(question)).invoke(
+            [HumanMessage(content=planner_prompt)])
         raw = response.content.strip()
         if raw.startswith("```"):
             raw = raw.strip("`")
