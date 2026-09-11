@@ -11,7 +11,14 @@ from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
 from app.supervisor import run_supervisor_task, SUPERVISOR_WORKDIR
-from app.orchestrator import route_and_execute
+from app.orchestrator import route_and_execute, HISTORY_MESSAGE_CAP
+from app.memory_store import (
+    save_session_history, load_session_history,
+    extract_semantic_facts, save_semantic_facts,
+    load_semantic_facts, clear_semantic_facts,
+)
+
+MAX_FACTS_IN_ROUTING_CONTEXT = 3  # leaves room for real recent turns within orchestrator's HISTORY_MESSAGE_CAP
 
 # ── Page config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -77,7 +84,7 @@ for key, val in [
     ("messages",      []),
     ("doc_processed", False),
     ("doc_name",      ""),
-    ("chat_history",  []),
+    ("chat_history",  load_session_history()),
     ("supervisor_last_run_dir", None),
 ]:
     if key not in st.session_state:
@@ -213,7 +220,24 @@ with col_clear:
     st.write("")  # vertical alignment spacer
     if st.button("🗑️ Clear conversation", use_container_width=True):
         st.session_state.chat_history = []
+        save_session_history([])
         st.rerun()
+
+with st.expander("🧠 Memory"):
+    st.caption(
+        "Durable facts ARK has picked up from past conversations (separate from "
+        "the visible chat above) — automatically extracted, used as long-term "
+        "context alongside recent turns."
+    )
+    remembered_facts = load_semantic_facts()
+    if remembered_facts:
+        for fact in reversed(remembered_facts):
+            st.markdown(f"- {fact}")
+        if st.button("🗑️ Clear remembered facts", use_container_width=True):
+            clear_semantic_facts()
+            st.rerun()
+    else:
+        st.caption("Nothing remembered yet.")
 
 # ── Render existing conversation ────────────────────────────────
 for turn in st.session_state.chat_history:
@@ -243,11 +267,21 @@ if ark_prompt := st.chat_input("What do you need?"):
                     status.update(label=f"{stage}...")
                 st.write(f"**{stage}** — {detail}" if detail else f"**{stage}**")
 
+            # Long-term semantic facts are prepended into the routing context,
+            # sized to leave room for real recent turns within orchestrator's
+            # own HISTORY_MESSAGE_CAP (orchestrator.py itself is untouched --
+            # this just sizes what we pass it so facts aren't sliced away).
+            remembered = load_semantic_facts()[-MAX_FACTS_IN_ROUTING_CONTEXT:]
+            fact_turns = [{"role": "assistant", "content": f"[Remembered fact] {fact}"}
+                          for fact in remembered]
+            recent_budget = max(HISTORY_MESSAGE_CAP - len(fact_turns), 0)
+            recent_turns = st.session_state.chat_history[-recent_budget:] if recent_budget else []
+
             routed = route_and_execute(
                 ark_prompt,
                 uploaded_file_path=ark_file_path,
                 on_progress=_on_progress,
-                conversation_history=st.session_state.chat_history
+                conversation_history=fact_turns + recent_turns
             )
 
         category = routed["category"]
@@ -348,6 +382,15 @@ if ark_prompt := st.chat_input("What do you need?"):
     # ── Persist this turn into session-scoped conversation memory ──
     st.session_state.chat_history.append({"role": "user", "content": ark_prompt, "category": category})
     st.session_state.chat_history.append({"role": "assistant", "content": answer_for_history, "category": category})
+    save_session_history(st.session_state.chat_history)
+
+    # Best-effort long-term fact extraction -- must never block the response above.
+    try:
+        new_facts = extract_semantic_facts({"user": ark_prompt, "assistant": answer_for_history})
+        if new_facts:
+            save_semantic_facts(new_facts)
+    except Exception as e:
+        print(f"[memory] Failed to extract/save semantic facts: {e}")
 elif not st.session_state.chat_history:
     st.info("👆 Type a message below — optionally attach a file — to get started")
 

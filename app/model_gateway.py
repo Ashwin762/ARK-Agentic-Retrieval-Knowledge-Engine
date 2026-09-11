@@ -51,6 +51,8 @@ TASK_ROUTING = {
     "simple_chat":          (FAST,   FAST_MODEL,   0.7),
     "query_classification": (FAST,   FAST_MODEL,   0.0),
     "planning":             (FAST,   FAST_MODEL,   0.0),
+    "query_rewrite":        (FAST,   FAST_MODEL,   0.0),
+    "fact_extraction":      (FAST,   FAST_MODEL,   0.0),
     "answer_generation":    (STRONG, STRONG_MODEL, 0.3),
     "verification":         (STRONG, STRONG_MODEL, 0.0),
     "code_generation":      (STRONG, STRONG_MODEL, 0.2),
