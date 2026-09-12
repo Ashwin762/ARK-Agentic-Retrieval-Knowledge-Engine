@@ -6,7 +6,7 @@ from app.chat      import chat, clear_history
 from app.doc_mode  import process_document, ask_document, get_document_graph
 from app.web_mode  import ask_web
 from app.analytics import log_query, get_analytics, reset_analytics
-from app.knowledge_graph import get_graph_stats, render_graph_png, get_citation_stats
+from app.knowledge_graph import get_graph_stats, render_graph_png, get_citation_stats, MAX_CHUNKS_FOR_GRAPH
 from app.mcp_client import run_filesystem_demo, SANDBOX_DIR
 from app.code_analysis import run_codebase_analysis
 from app.image_mode import describe_image
@@ -19,6 +19,7 @@ from app.memory_store import (
     load_semantic_facts, clear_semantic_facts,
 )
 from app.trace_store import save_trace, list_traces, load_trace, new_trace_id
+from app.source_explorer import get_document_chunks, get_chunk_full_text, get_entities_for_chunk
 
 MAX_FACTS_IN_ROUTING_CONTEXT = 3  # leaves room for real recent turns within orchestrator's HISTORY_MESSAGE_CAP
 
@@ -253,6 +254,57 @@ with st.expander("📊 Trace Viewer", expanded=False):
                     st.markdown(f"<p class='{cls}'>{icon} Confidence Score: {conf:.0%}</p>", unsafe_allow_html=True)
             else:
                 st.json(final_result)
+
+# ════════════════════════════════════════════════════════════════════
+# SOURCE EXPLORER — browse a processed document's chunks and, where
+# tracked, which knowledge-graph entities came from each one.
+# ════════════════════════════════════════════════════════════════════
+with st.expander("🔍 Source Explorer", expanded=False):
+    st.markdown("### 🔍 Source Explorer")
+    st.caption(
+        "Read-only view into the currently processed document's internals — "
+        "its chunks, and (where tracked) which knowledge-graph entities came "
+        "from each one."
+    )
+
+    explorer_chunks = get_document_chunks()
+    if not explorer_chunks:
+        st.info(
+            "No document chunks loaded yet — process a document first "
+            "(upload one in the chat below, or in the Documents tab under Advanced)."
+        )
+    else:
+        st.caption(f"{len(explorer_chunks)} chunk(s) loaded")
+        st.dataframe(
+            [{"Index": c["index"], "Chars": c["char_count"], "Preview": c["preview"]} for c in explorer_chunks],
+            use_container_width=True,
+            height=min(300, 40 + 35 * len(explorer_chunks)),
+            hide_index=True,
+        )
+
+        selected_index = st.number_input(
+            "Chunk index to inspect",
+            min_value=0, max_value=len(explorer_chunks) - 1, value=0, step=1,
+            key="source_explorer_chunk_index",
+        )
+
+        st.markdown("#### Full Text")
+        st.markdown(f"""
+        <div class='source-box'>{get_chunk_full_text(selected_index)}</div>
+        """, unsafe_allow_html=True)
+
+        st.markdown("#### Entities From This Chunk")
+        entity_info = get_entities_for_chunk(selected_index)
+        if not entity_info["tracked"]:
+            st.warning(f"⚠️ {entity_info['reason']}")
+        elif entity_info["entities"]:
+            st.markdown(" ".join(f"`{e}`" for e in entity_info["entities"]))
+        else:
+            note = ""
+            if selected_index >= MAX_CHUNKS_FOR_GRAPH:
+                note = (f" (this chunk is beyond the first {MAX_CHUNKS_FOR_GRAPH} chunks the "
+                        f"knowledge graph is built from, so this is expected)")
+            st.caption(f"No graph entities were extracted from this chunk.{note}")
 
 # ════════════════════════════════════════════════════════════════════
 # ARK — the unified entry point. This is the whole app: one chat,

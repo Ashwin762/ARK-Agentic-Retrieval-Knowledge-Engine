@@ -112,12 +112,30 @@ If there are no clear entities or relations, respond with {{"entities": [], "rel
     }
 
 
+def _record_chunk_index(graph: nx.Graph, node_name: str, chunk_index: int) -> None:
+    """
+    Adds chunk_index to node_name's "chunk_indices" attribute (a sorted
+    list of every chunk position -- 0-based into the `chunks` list the
+    caller passed in -- that entity was extracted from), creating the
+    node if needed. An entity seen across multiple chunks accumulates
+    all of them rather than only keeping the most recent one.
+    """
+    existing = set(graph.nodes[node_name]["chunk_indices"]) if graph.has_node(node_name) else set()
+    existing.add(chunk_index)
+    graph.add_node(node_name, chunk_indices=sorted(existing))
+
+
 def build_graph(chunks: list) -> nx.Graph:
     """
     Builds a knowledge graph from document chunks. Runs one LLM call per
     chunk (capped at MAX_CHUNKS_FOR_GRAPH to control API cost) to extract
     entities + relations, then merges them into a single graph, folding
     duplicate entity names together case-insensitively.
+
+    Each node also carries a "chunk_indices" attribute -- see
+    _record_chunk_index -- so chunk-to-entity provenance survives past
+    this function instead of being discarded once extraction is done
+    (see app/source_explorer.py, which reads it back out).
     """
     graph = nx.Graph()
     name_map = {}  # lowercase name -> canonical display name
@@ -128,12 +146,12 @@ def build_graph(chunks: list) -> nx.Graph:
             name_map[key] = name.strip()
         return name_map[key]
 
-    for chunk in chunks[:MAX_CHUNKS_FOR_GRAPH]:
+    for chunk_index, chunk in enumerate(chunks[:MAX_CHUNKS_FOR_GRAPH]):
         extracted = _extract_entities_relations(chunk)
 
         for entity in extracted["entities"]:
             if isinstance(entity, str) and entity.strip():
-                graph.add_node(canonical(entity))
+                _record_chunk_index(graph, canonical(entity), chunk_index)
 
         for rel in extracted["relations"]:
             if not isinstance(rel, dict):
@@ -142,8 +160,11 @@ def build_graph(chunks: list) -> nx.Graph:
             target = rel.get("target")
             if not source or not target:
                 continue
-            graph.add_edge(canonical(str(source)), canonical(str(target)),
-                            type=rel.get("type", "related_to"))
+            src_name = canonical(str(source))
+            tgt_name = canonical(str(target))
+            _record_chunk_index(graph, src_name, chunk_index)
+            _record_chunk_index(graph, tgt_name, chunk_index)
+            graph.add_edge(src_name, tgt_name, type=rel.get("type", "related_to"))
 
     return graph
 
@@ -348,7 +369,9 @@ def build_citation_graph(chunks: list, max_chunks: int = MAX_CHUNKS_FOR_GRAPH) -
     """
     Builds a citation and authorship knowledge graph from document chunks.
     Runs one LLM call per chunk to extract citation relations ("cites",
-    "authored-by", "derived-from") and folds duplicate entities together case-insensitively.
+    "authored-by", "derived-from") and folds duplicate entities together
+    case-insensitively. Nodes carry a "chunk_indices" attribute -- see
+    _record_chunk_index -- same as build_graph().
     """
     graph = nx.Graph()
     if not chunks:
@@ -362,12 +385,12 @@ def build_citation_graph(chunks: list, max_chunks: int = MAX_CHUNKS_FOR_GRAPH) -
             name_map[key] = name.strip()
         return name_map[key]
 
-    for chunk in chunks[:max_chunks]:
+    for chunk_index, chunk in enumerate(chunks[:max_chunks]):
         extracted = _extract_citation_relations(chunk)
 
         for entity in extracted["entities"]:
             if isinstance(entity, str) and entity.strip():
-                graph.add_node(canonical(entity))
+                _record_chunk_index(graph, canonical(entity), chunk_index)
 
         for rel in extracted["relations"]:
             if not isinstance(rel, dict):
@@ -378,6 +401,8 @@ def build_citation_graph(chunks: list, max_chunks: int = MAX_CHUNKS_FOR_GRAPH) -
                 continue
             src_canon = canonical(str(source))
             tgt_canon = canonical(str(target))
+            _record_chunk_index(graph, src_canon, chunk_index)
+            _record_chunk_index(graph, tgt_canon, chunk_index)
             graph.add_edge(
                 src_canon,
                 tgt_canon,
