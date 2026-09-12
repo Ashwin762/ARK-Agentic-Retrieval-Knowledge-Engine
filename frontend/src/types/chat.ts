@@ -1,16 +1,30 @@
 export type MessageRole = 'user' | 'assistant';
 
-export interface SourceItem {
-  title?: string;
-  url?: string;
-  snippet?: string;
-  text?: string;
-}
-
 export interface TraceEvent {
   stage: string;
   detail?: string;
   elapsed?: number;
+}
+
+export interface EvidenceItem {
+  source_type: 'document' | 'web' | string;
+  title?: string | null;
+  url?: string | null;
+  snippet?: string | null;
+  chunk_index?: number | null;
+}
+
+export interface VerificationMetrics {
+  confidence?: number | null;
+  faithfulness?: number | null;
+  relevance?: number | null;
+  completeness?: number | null;
+  passed?: boolean | null;
+}
+
+export interface KnowledgeGapInfo {
+  detected: boolean;
+  message?: string | null;
 }
 
 export interface ChatMessage {
@@ -18,12 +32,13 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   category?: string | null;
-  confidence?: number | null;
   routingReason?: string | null;
-  sources?: Array<string | SourceItem>;
-  knowledgeGap?: boolean;
-  gapMessage?: string;
+  confidence?: number | null;
+  evidence?: EvidenceItem[];
+  verification?: VerificationMetrics | null;
+  knowledgeGap?: KnowledgeGapInfo | null;
   generatedFiles?: string[];
+  metadata?: Record<string, any>;
   trace?: TraceEvent[];
   timestamp: string;
   isStreaming?: boolean;
@@ -47,18 +62,10 @@ export interface ChatApiResponse {
   category?: string | null;
   routing_reason?: string | null;
   confidence?: number | null;
-  metadata?: {
-    sources?: Array<string | SourceItem>;
-    knowledge_gap?: boolean;
-    gap_message?: string;
-    sub_questions?: string[];
-    transcript?: string;
-    duration?: number;
-    language?: string;
-    generated_files?: string[];
-    final_code?: string;
-    attempts?: number;
-  };
+  evidence?: EvidenceItem[];
+  verification?: VerificationMetrics | null;
+  knowledge_gap?: KnowledgeGapInfo | null;
+  metadata?: Record<string, any>;
   trace?: TraceEvent[];
   error?: string | null;
 }

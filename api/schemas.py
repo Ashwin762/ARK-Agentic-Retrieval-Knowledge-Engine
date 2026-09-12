@@ -22,12 +22,36 @@ class TraceEvent(BaseModel):
     elapsed: Optional[float] = None
 
 
+class EvidenceItem(BaseModel):
+    source_type: str = Field("document", description="'document' or 'web'")
+    title: Optional[str] = None
+    url: Optional[str] = None
+    snippet: Optional[str] = None
+    chunk_index: Optional[int] = None
+
+
+class VerificationMetrics(BaseModel):
+    confidence: Optional[float] = None
+    faithfulness: Optional[float] = None
+    relevance: Optional[float] = None
+    completeness: Optional[float] = None
+    passed: Optional[bool] = None
+
+
+class KnowledgeGapInfo(BaseModel):
+    detected: bool = False
+    message: Optional[str] = None
+
+
 class ChatResponse(BaseModel):
     success: bool = True
     message: str
     category: Optional[str] = None
     routing_reason: Optional[str] = None
     confidence: Optional[float] = None
+    evidence: List[EvidenceItem] = Field(default_factory=list)
+    verification: Optional[VerificationMetrics] = None
+    knowledge_gap: Optional[KnowledgeGapInfo] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     trace: List[TraceEvent] = Field(default_factory=list)
     error: Optional[str] = None

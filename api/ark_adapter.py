@@ -2,7 +2,7 @@
 ARK Engine Adapter.
 A thin adapter connecting the FastAPI layer to the existing ARK orchestrator.
 Does NOT implement or duplicate any retrieval, reasoning, or execution logic.
-Supports both synchronous request/response and real-time Server-Sent Events (SSE) streaming.
+Supports synchronous request/response, Server-Sent Events (SSE) streaming, and structured Evidence/Verification extraction.
 """
 
 import json
@@ -61,8 +61,8 @@ class ARKEngineAdapter:
         trace_start: float,
     ) -> Dict[str, Any]:
         """
-        Formats raw orchestrator result into standard response shape and triggers
-        best-effort persistence (analytics, memory facts, trace store).
+        Formats raw orchestrator result into standard response shape with structured
+        evidence, verification, and knowledge gap details, and triggers best-effort persistence.
         """
         category = routed.get("category", "general_chat")
         routing_reason = routed.get("routing_reason", "")
@@ -70,18 +70,112 @@ class ARKEngineAdapter:
 
         final_answer = ""
         confidence = None
+        evidence: List[Dict[str, Any]] = []
+        verification: Optional[Dict[str, Any]] = None
+        knowledge_gap: Optional[Dict[str, Any]] = None
         metadata: Dict[str, Any] = {}
 
-        if category in ("document_qa", "web_search"):
+        if category == "document_qa":
             if isinstance(raw_result, dict):
                 final_answer = raw_result.get("answer", "")
                 confidence = raw_result.get("confidence")
-                metadata["sources"] = raw_result.get("sources", [])
-                metadata["knowledge_gap"] = raw_result.get("knowledge_gap", False)
-                if raw_result.get("gap_message"):
-                    metadata["gap_message"] = raw_result.get("gap_message")
+                raw_sources = raw_result.get("sources", [])
+
+                # Map document chunk sources into typed EvidenceItem structures
+                for i, src in enumerate(raw_sources):
+                    if isinstance(src, str):
+                        evidence.append({
+                            "source_type": "document",
+                            "title": f"Document Chunk #{i + 1}",
+                            "url": None,
+                            "snippet": src,
+                            "chunk_index": i + 1,
+                        })
+                    elif isinstance(src, dict):
+                        evidence.append({
+                            "source_type": "document",
+                            "title": src.get("title", f"Document Chunk #{i + 1}"),
+                            "url": src.get("url"),
+                            "snippet": src.get("snippet") or src.get("text"),
+                            "chunk_index": src.get("chunk_index", i + 1),
+                        })
+
+                # Verification metrics from evaluator if present or top-level confidence
+                eval_data = raw_result.get("evaluation") or {}
+                eval_scores = eval_data.get("scores") or {}
+                if confidence is not None or eval_scores:
+                    verification = {
+                        "confidence": confidence,
+                        "faithfulness": eval_scores.get("faithfulness"),
+                        "relevance": eval_scores.get("relevance"),
+                        "completeness": eval_scores.get("completeness"),
+                        "passed": eval_data.get("passed", (confidence is not None and confidence >= 0.6)),
+                    }
+
+                # Knowledge gap info
+                is_gap = bool(raw_result.get("knowledge_gap", False))
+                gap_msg = raw_result.get("gap_message")
+                if is_gap or gap_msg:
+                    knowledge_gap = {
+                        "detected": is_gap,
+                        "message": gap_msg or "ARK detected limited evidence for this topic in the active document.",
+                    }
+
+                metadata["sources"] = raw_sources
+                metadata["knowledge_gap"] = is_gap
+                if gap_msg:
+                    metadata["gap_message"] = gap_msg
                 if raw_result.get("sub_questions"):
                     metadata["sub_questions"] = raw_result.get("sub_questions")
+                if raw_result.get("query_type"):
+                    metadata["query_type"] = raw_result.get("query_type")
+            else:
+                final_answer = str(raw_result)
+
+        elif category == "web_search":
+            if isinstance(raw_result, dict):
+                final_answer = raw_result.get("answer", "")
+                confidence = raw_result.get("confidence")
+                raw_sources = raw_result.get("sources", [])
+
+                # Map web search sources into typed EvidenceItem structures
+                for src in raw_sources:
+                    if isinstance(src, dict):
+                        evidence.append({
+                            "source_type": "web",
+                            "title": src.get("title") or "Web Result",
+                            "url": src.get("url") or src.get("link"),
+                            "snippet": src.get("snippet", ""),
+                            "chunk_index": None,
+                        })
+                    elif isinstance(src, str):
+                        evidence.append({
+                            "source_type": "web",
+                            "title": "Web Source",
+                            "url": None,
+                            "snippet": src,
+                            "chunk_index": None,
+                        })
+
+                if confidence is not None:
+                    verification = {
+                        "confidence": confidence,
+                        "faithfulness": None,
+                        "relevance": None,
+                        "completeness": None,
+                        "passed": confidence >= 0.6,
+                    }
+
+                is_gap = bool(raw_result.get("knowledge_gap", False))
+                gap_msg = raw_result.get("gap_message")
+                if is_gap or gap_msg:
+                    knowledge_gap = {
+                        "detected": is_gap,
+                        "message": gap_msg or "Limited search results available.",
+                    }
+
+                metadata["sources"] = raw_sources
+                metadata["knowledge_gap"] = is_gap
             else:
                 final_answer = str(raw_result)
 
@@ -121,7 +215,7 @@ class ARKEngineAdapter:
                 mode=category,
                 query=message,
                 confidence=confidence if confidence is not None else 0.8,
-                knowledge_gap=metadata.get("knowledge_gap", False),
+                knowledge_gap=bool(knowledge_gap and knowledge_gap.get("detected")),
             )
         except Exception as e:
             logger.warning(f"Failed to log query analytics: {e}")
@@ -150,6 +244,9 @@ class ARKEngineAdapter:
             "category": category,
             "routing_reason": routing_reason,
             "confidence": confidence,
+            "evidence": evidence,
+            "verification": verification,
+            "knowledge_gap": knowledge_gap,
             "metadata": metadata,
             "trace": trace_events,
             "error": None,

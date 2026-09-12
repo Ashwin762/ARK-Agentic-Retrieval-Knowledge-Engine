@@ -1,6 +1,7 @@
 """
 Unit tests for the FastAPI API layer (api/main.py, api/ark_adapter.py).
-Fast, zero-API-cost tests verifying synchronous and SSE streaming contracts and error handling.
+Fast, zero-API-cost tests verifying synchronous and SSE streaming contracts,
+evidence items, verification metrics, knowledge gap indicators, and error handling.
 """
 
 import json
@@ -42,16 +43,27 @@ def test_chat_endpoint_success():
         assert data["message"] == "Hello! I am ARK, your AI assistant."
         assert data["category"] == "general_chat"
         assert data["routing_reason"] == "Casual greeting"
+        assert data["evidence"] == []
+        assert data["verification"] is None
+        assert data["knowledge_gap"] is None
 
 
-def test_chat_endpoint_document_qa_shape():
+def test_chat_endpoint_document_qa_evidence_and_verification():
     mock_routed = {
         "category": "document_qa",
         "routing_reason": "Question about document",
         "result": {
-            "answer": "The transformer architecture uses self-attention.",
+            "answer": "The transformer architecture uses self-attention mechanisms.",
             "confidence": 0.92,
-            "sources": ["Chunk 1 text..."],
+            "sources": ["Chunk 1: Attention mechanisms...", "Chunk 2: Multi-head attention..."],
+            "evaluation": {
+                "passed": True,
+                "scores": {
+                    "faithfulness": 0.95,
+                    "relevance": 0.90,
+                    "completeness": 0.88,
+                }
+            },
             "knowledge_gap": False,
         },
     }
@@ -65,10 +77,90 @@ def test_chat_endpoint_document_qa_shape():
         assert response.status_code == 200
         data = response.json()
         assert data["success"] is True
-        assert data["message"] == "The transformer architecture uses self-attention."
+        assert data["message"] == "The transformer architecture uses self-attention mechanisms."
         assert data["category"] == "document_qa"
         assert data["confidence"] == 0.92
-        assert len(data["metadata"]["sources"]) == 1
+
+        # Evidence checks
+        assert len(data["evidence"]) == 2
+        assert data["evidence"][0]["source_type"] == "document"
+        assert data["evidence"][0]["title"] == "Document Chunk #1"
+        assert data["evidence"][0]["snippet"] == "Chunk 1: Attention mechanisms..."
+        assert data["evidence"][0]["chunk_index"] == 1
+
+        # Verification checks
+        assert data["verification"] is not None
+        assert data["verification"]["confidence"] == 0.92
+        assert data["verification"]["faithfulness"] == 0.95
+        assert data["verification"]["relevance"] == 0.90
+        assert data["verification"]["completeness"] == 0.88
+        assert data["verification"]["passed"] is True
+
+        # Knowledge gap checks
+        assert data["knowledge_gap"] is None  # No gap detected
+
+
+def test_chat_endpoint_web_search_evidence():
+    mock_routed = {
+        "category": "web_search",
+        "routing_reason": "Query requiring real-time web search",
+        "result": {
+            "answer": "Python 3.14 includes significant performance optimizations.",
+            "confidence": 0.88,
+            "sources": [
+                {
+                    "title": "Python 3.14 Release Notes",
+                    "url": "https://docs.python.org/3.14/whatsnew",
+                    "snippet": "Python 3.14 introduces new features including faster execution."
+                }
+            ],
+            "knowledge_gap": False,
+        },
+    }
+
+    with patch("api.ark_adapter.route_and_execute", return_value=mock_routed):
+        payload = {
+            "message": "What is new in Python 3.14?",
+            "conversation_history": []
+        }
+        response = client.post("/api/v1/chat", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["category"] == "web_search"
+        assert len(data["evidence"]) == 1
+        assert data["evidence"][0]["source_type"] == "web"
+        assert data["evidence"][0]["title"] == "Python 3.14 Release Notes"
+        assert data["evidence"][0]["url"] == "https://docs.python.org/3.14/whatsnew"
+        assert "faster execution" in data["evidence"][0]["snippet"]
+
+
+def test_chat_endpoint_knowledge_gap_detected():
+    mock_routed = {
+        "category": "document_qa",
+        "routing_reason": "Question about document",
+        "result": {
+            "answer": "The provided document does not mention quarterly financial projections.",
+            "confidence": 0.25,
+            "sources": [],
+            "knowledge_gap": True,
+            "gap_message": "ARK could not find relevant passages in the document.",
+        },
+    }
+
+    with patch("api.ark_adapter.route_and_execute", return_value=mock_routed):
+        payload = {
+            "message": "What are the Q4 revenue projections?",
+            "conversation_history": []
+        }
+        response = client.post("/api/v1/chat", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["confidence"] == 0.25
+        assert data["knowledge_gap"] is not None
+        assert data["knowledge_gap"]["detected"] is True
+        assert data["knowledge_gap"]["message"] == "ARK could not find relevant passages in the document."
 
 
 def test_chat_endpoint_error_handling():
@@ -142,6 +234,8 @@ def test_chat_stream_endpoint_emits_progress_and_complete_events():
         assert complete_data["category"] == "document_qa"
         assert complete_data["confidence"] == 0.95
         assert len(complete_data["trace"]) == 4
+        assert len(complete_data["evidence"]) == 1
+        assert complete_data["evidence"][0]["source_type"] == "document"
 
 
 def test_chat_stream_endpoint_emits_error_event_on_failure():

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { ChatMessage, SourceItem } from '../types/chat';
+import React from 'react';
+import { ChatMessage } from '../types/chat';
 import { ExecutionTrace } from './ExecutionTrace';
+import { EvidencePanel } from './EvidencePanel';
+import { VerificationPanel } from './VerificationPanel';
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -8,128 +10,97 @@ interface MessageBubbleProps {
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const isUser = message.role === 'user';
-  const [sourcesOpen, setSourcesOpen] = useState(false);
 
-  const getConfidenceBadge = (confidence: number) => {
-    const pct = Math.round(confidence * 100);
-    let colorClass = 'conf-low';
-    let icon = '❌';
-
-    if (confidence >= 0.7) {
-      colorClass = 'conf-high';
-      icon = '✅';
-    } else if (confidence >= 0.4) {
-      colorClass = 'conf-med';
-      icon = '⚠️';
-    }
-
-    return (
-      <span className={`confidence-badge ${colorClass}`}>
-        {icon} Confidence: {pct}%
-      </span>
-    );
+  const formatCategory = (cat: string) => {
+    return cat.replace(/_/g, ' ');
   };
 
   return (
     <div className={`message-row ${isUser ? 'user-row' : 'assistant-row'}`}>
       <div className="message-container">
+        {/* Message Header */}
         <div className="message-header">
-          <span className="sender-tag">
-            {isUser ? '👤 You' : '🧠 ARK'}
-          </span>
-          <span className="timestamp">{message.timestamp}</span>
+          <div className="sender-group">
+            <span className="sender-tag">
+              {isUser ? '👤 You' : '🧠 ARK Engine'}
+            </span>
+            <span className="timestamp">{message.timestamp}</span>
+          </div>
+
+          {!isUser && message.category && (
+            <div className="header-meta">
+              <span className="category-pill" title={message.routingReason || undefined}>
+                {formatCategory(message.category)}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className={`message-bubble ${isUser ? 'user-bubble' : 'assistant-bubble'} ${message.isError ? 'error-bubble' : ''}`}>
-          {/* Real-time Execution Trace */}
+        {/* Message Content Bubble */}
+        <div
+          className={`message-bubble ${
+            isUser ? 'user-bubble' : 'assistant-bubble'
+          } ${message.isError ? 'error-bubble' : ''}`}
+        >
+          {/* Phase 2: Real-time Execution Trace */}
           {!isUser && message.trace && message.trace.length > 0 && (
             <ExecutionTrace trace={message.trace} isStreaming={message.isStreaming} />
           )}
 
-          {/* Assistant Answer text or streaming placeholder */}
+          {/* Assistant Answer or Streaming indicator */}
           {message.content ? (
             <div className="message-text">{message.content}</div>
           ) : (
-            !isUser && message.isStreaming && (
+            !isUser &&
+            message.isStreaming && (
               <div className="streaming-placeholder">
                 <span className="spinner-inline"></span>
-                <span>ARK is reasoning...</span>
+                <span>ARK is reasoning and retrieving...</span>
               </div>
             )
           )}
 
-          {!isUser && !message.isStreaming && (
-            <div className="message-meta-section">
-              {message.category && (
-                <div className="meta-item">
-                  <span className="meta-label">Routed:</span>
-                  <span className="category-pill">{message.category.replace('_', ' ')}</span>
-                  {message.routingReason && (
-                    <span className="routing-reason">({message.routingReason})</span>
-                  )}
+          {/* Phase 3: Post-Execution Knowledge Intelligence (only when response is complete) */}
+          {!isUser && !message.isStreaming && !message.isError && (
+            <div className="message-intelligence-section">
+              {/* Knowledge Gap Alert */}
+              {message.knowledgeGap && message.knowledgeGap.detected && (
+                <div className="knowledge-gap-alert">
+                  <div className="gap-alert-header">
+                    <span className="gap-icon">⚠️</span>
+                    <strong className="gap-title">Knowledge Gap Detected</strong>
+                  </div>
+                  <p className="gap-message">
+                    {message.knowledgeGap.message ||
+                      'ARK could not find sufficient grounded evidence to answer this query with full confidence.'}
+                  </p>
                 </div>
               )}
 
-              {typeof message.confidence === 'number' && getConfidenceBadge(message.confidence)}
-
-              {message.knowledgeGap && (
-                <div className="gap-alert">
-                  <strong>⚠️ Knowledge Gap Detected</strong>
-                  {message.gapMessage && <p>{message.gapMessage}</p>}
-                </div>
+              {/* Verification & Confidence Metrics */}
+              {(message.verification || message.confidence != null) && (
+                <VerificationPanel
+                  verification={message.verification}
+                  confidence={message.confidence}
+                />
               )}
 
+              {/* Grounded Evidence Sources */}
+              {message.evidence && message.evidence.length > 0 && (
+                <EvidencePanel evidence={message.evidence} />
+              )}
+
+              {/* Generated Files & Artifacts */}
               {message.generatedFiles && message.generatedFiles.length > 0 && (
-                <div className="files-section">
-                  <span className="meta-label">Generated Artifacts:</span>
-                  <div className="file-pills">
-                    {message.generatedFiles.map((f, i) => (
-                      <span key={i} className="file-pill">📁 {f}</span>
+                <div className="artifacts-section">
+                  <span className="artifacts-label">Generated Files:</span>
+                  <div className="artifact-pills">
+                    {message.generatedFiles.map((file, idx) => (
+                      <span key={idx} className="artifact-pill">
+                        📊 {file}
+                      </span>
                     ))}
                   </div>
-                </div>
-              )}
-
-              {message.sources && message.sources.length > 0 && (
-                <div className="sources-section">
-                  <button
-                    type="button"
-                    className="sources-toggle"
-                    onClick={() => setSourcesOpen(!sourcesOpen)}
-                  >
-                    📚 {sourcesOpen ? 'Hide Sources' : `View Sources (${message.sources.length})`}
-                  </button>
-
-                  {sourcesOpen && (
-                    <div className="sources-list">
-                      {message.sources.map((src, i) => {
-                        if (typeof src === 'string') {
-                          return (
-                            <div key={i} className="source-item string-source">
-                              <span className="source-num">#{i + 1}</span> {src}
-                            </div>
-                          );
-                        }
-                        const item = src as SourceItem;
-                        return (
-                          <div key={i} className="source-item obj-source">
-                            {item.title && (
-                              <div className="source-title">
-                                {item.url ? (
-                                  <a href={item.url} target="_blank" rel="noreferrer">
-                                    {item.title}
-                                  </a>
-                                ) : (
-                                  <strong>{item.title}</strong>
-                                )}
-                              </div>
-                            )}
-                            {item.snippet && <div className="source-snippet">{item.snippet}</div>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               )}
             </div>
