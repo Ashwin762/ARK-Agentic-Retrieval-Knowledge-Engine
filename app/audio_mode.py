@@ -1,23 +1,14 @@
 """
-Audio understanding: real transcription via Groq's Whisper API, plus
-question-answering grounded in the transcript.
+Audio understanding: transcription via Groq's Whisper API, plus
+question-answering grounded in the transcript via Model Gateway.
 
-Isolated from the rest of ARK, same spirit as image_mode.py: nothing
-here is imported by retriever.py, evaluator.py, doc_mode.py, or
-knowledge_graph.py, and nothing in those files is imported here.
+Isolated from the rest of ARK: nothing here is imported by retriever.py,
+evaluator.py, doc_mode.py, or knowledge_graph.py.
 Transcripts are returned to the caller only -- not embedded or indexed.
-
-Whisper API shape differs from the chat completions endpoint used
-everywhere else in ARK: it's a real multipart file upload
-(client.audio.transcriptions.create(model=..., file=..., ...)), not a
-JSON messages array, and it returns a Transcription object rather than
-a chat completion.
 """
 
 import os
-
 from dotenv import load_dotenv
-from groq import Groq
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.model_gateway import get_llm
@@ -25,18 +16,23 @@ from app.model_gateway import get_llm
 load_dotenv()
 
 # whisper-large-v3-turbo: Groq's fast Whisper variant, purpose-built for
-# low-latency transcription (per Groq's own docs, ~8x faster real-time
-# throughput than whisper-large-v3 for a small accuracy tradeoff). Live
-# on this key (confirmed via the models endpoint alongside whisper-large-v3).
-# Picked over whisper-large-v3 because this is a real-time "upload and
-# transcribe" UI flow, not an offline batch job where the extra accuracy
-# would be worth the added latency.
+# low-latency transcription.
 WHISPER_MODEL = "whisper-large-v3-turbo"
 
 # Formats Groq's Whisper endpoint documents support.
 SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".webm", ".mp4", ".mpeg", ".mpga"}
 
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+client = None  # allows test patching if needed
+
+
+def _get_groq_client():
+    if client is not None:
+        return client
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return None
+    from groq import Groq
+    return Groq(api_key=api_key)
 
 
 def transcribe_audio(audio_path: str) -> dict:
@@ -61,10 +57,14 @@ def transcribe_audio(audio_path: str) -> dict:
                          f"{', '.join(sorted(SUPPORTED_EXTENSIONS))}",
             }
 
+        groq_client = _get_groq_client()
+        if groq_client is None:
+            return {"success": False, "error": "GROQ_API_KEY is not set. Audio transcription requires a Groq API key."}
+
         with open(audio_path, "rb") as f:
             file_bytes = f.read()
 
-        result = client.audio.transcriptions.create(
+        result = groq_client.audio.transcriptions.create(
             model=WHISPER_MODEL,
             file=(os.path.basename(audio_path), file_bytes),
             response_format="verbose_json",
@@ -83,16 +83,10 @@ def transcribe_audio(audio_path: str) -> dict:
 
 def ask_about_audio(question: str, transcript: str) -> dict:
     """
-    Answers a question grounded in an audio transcript -- same spirit as
-    doc_mode's context-grounded generation, but simpler: no retrieval,
-    the transcript is passed directly since it's typically short enough
-    to fit in one prompt. Uses model_gateway's STRONG tier
-    ("answer_generation"), since this is final, user-facing output like
-    chat/document answers.
+    Answers a question grounded in an audio transcript using Model Gateway.
 
     Returns {"answer": str}. Never raises -- a failed LLM call degrades
-    to an "answer" string explaining the error, same as the transcript
-    guard for an empty/missing transcript.
+    to an "answer" string explaining the error.
     """
     if not transcript or not transcript.strip():
         return {"answer": "There's no transcript to answer from yet — transcribe the audio first."}

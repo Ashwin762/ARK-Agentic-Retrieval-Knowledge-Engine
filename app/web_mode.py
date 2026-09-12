@@ -1,17 +1,11 @@
 import requests
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.evaluator import evaluate_answer
+from app.model_gateway import get_llm
 from dotenv import load_dotenv
 import os
 
 load_dotenv()
-
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.3
-)
 
 def web_search(query: str, num_results: int = 5) -> list:
     """
@@ -94,6 +88,7 @@ and mention the sources used:"""
         HumanMessage(content=user_prompt)
     ]
     
+    llm = get_llm("answer_generation", text_length=len(context) + len(question), temperature=0.3)
     response = llm.invoke(messages)
 
     # Score the answer for real using ARK's evaluator (faithfulness/relevance/completeness)

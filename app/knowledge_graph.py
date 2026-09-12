@@ -5,20 +5,16 @@ import networkx as nx
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
+
+from app.model_gateway import get_llm
 
 load_dotenv()
 
 MAX_CHUNKS_FOR_GRAPH = 15
 
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.0,
-    max_tokens=2048  # give extraction JSON enough room to close out cleanly
-)
+llm = None  # allows test patching if needed, defaults to Model Gateway
 
 
 def _salvage_truncated_json(raw: str):
@@ -78,7 +74,8 @@ List at most 8 entities and at most 10 relations — only the most important one
 If there are no clear entities or relations, respond with {{"entities": [], "relations": []}}."""
 
     try:
-        response = llm.invoke([HumanMessage(content=prompt)])
+        active_llm = llm or get_llm("planning", text_length=len(prompt), temperature=0.0, max_tokens=2048)
+        response = active_llm.invoke([HumanMessage(content=prompt)])
     except Exception as e:
         print(f"[knowledge_graph] LLM call failed, skipping chunk: {e}")
         return {"entities": [], "relations": []}
@@ -311,7 +308,8 @@ List at most 8 entities and at most 10 relations — only the most important one
 If there are no citation or authorship relations, respond with {{"entities": [], "relations": []}}."""
 
     try:
-        response = llm.invoke([HumanMessage(content=prompt)])
+        active_llm = llm or get_llm("planning", text_length=len(prompt), temperature=0.0, max_tokens=2048)
+        response = active_llm.invoke([HumanMessage(content=prompt)])
     except Exception as e:
         print(f"[knowledge_graph] Citation extraction LLM call failed, skipping chunk: {e}")
         return {"entities": [], "relations": []}

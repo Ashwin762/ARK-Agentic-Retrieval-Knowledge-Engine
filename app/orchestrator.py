@@ -14,7 +14,6 @@ import asyncio
 import json
 import os
 
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
 
@@ -26,6 +25,7 @@ from app.audio_mode import transcribe_audio, ask_about_audio
 from app.code_analysis import run_codebase_analysis
 from app.supervisor import run_supervisor_task
 from app.mcp_client import SANDBOX_DIR
+from app.model_gateway import get_llm
 
 load_dotenv()
 
@@ -36,12 +36,7 @@ VALID_CATEGORIES = {
 
 HISTORY_MESSAGE_CAP = 6  # cap on recent conversation_history messages used, to control token cost
 
-# Same ChatGroq instantiation pattern used in doc_mode.py / knowledge_graph.py / supervisor.py
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.0
-)
+llm = None  # allows test patching if needed, defaults to Model Gateway
 
 
 def _notify(on_progress, stage: str, detail: str = "") -> None:
@@ -131,7 +126,8 @@ Respond with ONLY valid JSON, no other text, in exactly this format:
 {{"category": "general_chat", "reason": "one short sentence explaining why"}}"""
 
     try:
-        response = llm.invoke([HumanMessage(content=prompt)])
+        active_llm = llm or get_llm("query_classification", text_length=len(prompt), temperature=0.0)
+        response = active_llm.invoke([HumanMessage(content=prompt)])
         raw = response.content.strip()
         if raw.startswith("```"):
             raw = raw.strip("`")

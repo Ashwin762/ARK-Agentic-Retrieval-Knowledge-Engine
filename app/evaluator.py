@@ -1,15 +1,10 @@
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from dotenv import load_dotenv
 import os
 
-load_dotenv()
+from app.model_gateway import get_llm
 
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.0  # Zero temperature for consistent scoring
-)
+load_dotenv()
 
 def evaluate_answer(question: str, answer: str, context: str) -> dict:
     """
@@ -43,6 +38,7 @@ FEEDBACK: [one sentence explanation]"""
     ]
     
     try:
+        llm = get_llm("verification", text_length=len(eval_prompt), temperature=0.0)
         response = llm.invoke(messages)
         lines = response.content.strip().split('\n')
         

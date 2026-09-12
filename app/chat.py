@@ -1,16 +1,10 @@
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from dotenv import load_dotenv
 import os
 
-load_dotenv()
+from app.model_gateway import get_llm
 
-# Initialize the LLM
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.7
-)
+load_dotenv()
 
 # This stores conversation history
 chat_history = []
@@ -39,7 +33,8 @@ def chat(user_message: str) -> str:
     # Add current user message
     messages.append(HumanMessage(content=user_message))
     
-    # Get response from LLM
+    # Get response from LLM via Model Gateway
+    llm = get_llm("simple_chat", text_length=len(user_message), temperature=0.7)
     response = llm.invoke(messages)
     assistant_reply = response.content
     

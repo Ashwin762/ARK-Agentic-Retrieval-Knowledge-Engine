@@ -35,11 +35,11 @@ import shutil
 import uuid
 from datetime import datetime
 
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
 
 from app.code_executor import execute_python_code
+from app.model_gateway import get_llm
 
 load_dotenv()
 
@@ -50,13 +50,6 @@ EXECUTION_TIMEOUT = 15
 def _make_run_id() -> str:
     """Timestamp + short uuid suffix — sorts chronologically in a file browser and can't collide."""
     return f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-
-# Same ChatGroq instantiation pattern used in doc_mode.py / knowledge_graph.py
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.2
-)
 
 
 def _notify(on_progress, stage: str, detail: str = "") -> None:
@@ -98,6 +91,7 @@ Requirements:
 
 Respond with ONLY the Python code in a single ```python code block, no other text."""
 
+    llm = get_llm("code_generation", text_length=len(prompt), temperature=0.2)
     response = llm.invoke([HumanMessage(content=prompt)])
     return _extract_code(response.content)
 
@@ -167,6 +161,7 @@ instead of one large multi-line f-string or triple-quoted block.
 
 Respond with ONLY the corrected Python code in a single ```python code block, no other text."""
 
+    llm = get_llm("code_generation", text_length=len(prompt), temperature=0.2)
     response = llm.invoke([HumanMessage(content=prompt)])
     return _extract_code(response.content)
 
@@ -198,6 +193,7 @@ directory when this script runs. Prefer the most basic, safest constructs:
 
 Respond with ONLY the Python code in a single ```python code block, no other text."""
 
+    llm = get_llm("code_generation", text_length=len(prompt), temperature=0.2)
     response = llm.invoke([HumanMessage(content=prompt)])
     return _extract_code(response.content)
 
@@ -230,6 +226,7 @@ relative filenames in the current working directory.
 
 Respond with ONLY the corrected Python code in a single ```python code block, no other text."""
 
+    llm = get_llm("code_generation", text_length=len(prompt), temperature=0.2)
     response = llm.invoke([HumanMessage(content=prompt)])
     return _extract_code(response.content)
 

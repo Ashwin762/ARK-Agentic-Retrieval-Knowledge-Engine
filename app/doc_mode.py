@@ -1,6 +1,5 @@
 # pyrefly: ignore [missing-import]
 from pypdf import PdfReader
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
@@ -29,12 +28,6 @@ DEFAULT_ROUTING = {"type": "factual", "candidate_pool": 15, "final_k": 5}  # tod
 document_graph = None
 
 load_dotenv()
-
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.3  # Lower temperature for factual answers
-)
 
 def load_pdf(file_path: str) -> str:
     """Extract all text from a PDF file"""
@@ -259,6 +252,7 @@ Answer based strictly on the document context above:"""
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt)
     ]
+    llm = get_llm("answer_generation", text_length=len(context) + len(question), temperature=0.3)
     return llm.invoke(messages)
 
 

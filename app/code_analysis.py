@@ -11,24 +11,17 @@ demonstration for now, same LLM/connection pattern, different domain.
 
 import os
 
-from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage, SystemMessage
 from dotenv import load_dotenv
 
 from app.mcp_client import call_tool, connect_filesystem_server, close_connection
+from app.model_gateway import get_llm
 
 load_dotenv()
 
 MAX_FILES_TO_ANALYZE = 10
 MAX_FILE_CHARS = 4000    # guard against one huge file blowing up the prompt
 MAX_TOTAL_CHARS = 20000  # guard against many small files adding up past the model's TPM limit
-
-# Same ChatGroq instantiation pattern used in doc_mode.py / knowledge_graph.py
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model_name="openai/gpt-oss-120b",
-    temperature=0.2
-)
 
 
 async def analyze_codebase(session, target_dir: str, focus: str) -> str:
@@ -95,6 +88,7 @@ Provide a clear, specific analysis based strictly on the code above."""
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ]
+        llm = get_llm("code_generation", text_length=len(source_bundle), temperature=0.2)
         response = llm.invoke(messages)
         return response.content.strip() if response.content else "The model returned an empty response."
 
