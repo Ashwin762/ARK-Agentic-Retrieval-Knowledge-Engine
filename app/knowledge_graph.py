@@ -432,6 +432,19 @@ def merge_citation_graph(base_graph: nx.Graph, citation_graph: nx.Graph) -> nx.G
         for node, data in citation_graph.nodes(data=True):
             if not merged.has_node(node):
                 merged.add_node(node, **data)
+            else:
+                # When node already exists in both graphs:
+                # 1. Combine chunk_indices from both sources into a sorted, deduplicated union
+                if "chunk_indices" in merged.nodes[node] or "chunk_indices" in data:
+                    base_chunks = merged.nodes[node].get("chunk_indices") or []
+                    cite_chunks = data.get("chunk_indices") or []
+                    merged.nodes[node]["chunk_indices"] = sorted(set(base_chunks) | set(cite_chunks))
+
+                # 2. Preserve any citation-specific attributes without clobbering existing base attributes
+                for k, v in data.items():
+                    if k != "chunk_indices" and k not in merged.nodes[node]:
+                        merged.nodes[node][k] = v
+
         for u, v, data in citation_graph.edges(data=True):
             if merged.has_edge(u, v):
                 merged[u][v].update(data)

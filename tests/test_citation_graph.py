@@ -187,6 +187,36 @@ class TestCitationGraphOperations:
         assert merge_citation_graph(None, g).number_of_nodes() == 1
         assert merge_citation_graph(None, None).number_of_nodes() == 0
 
+    def test_merge_citation_graph_combines_chunk_indices_union(self):
+        """
+        When the same entity exists in both base and citation graphs, its
+        chunk_indices must be combined into a sorted deduplicated union, and
+        citation-specific attributes preserved without clobbering base attributes.
+        """
+        base_graph = nx.Graph()
+        base_graph.add_node("Transformer", chunk_indices=[0, 2], base_attr="base_val", label="arch")
+        base_graph.add_node("Attention", chunk_indices=[0])
+
+        citation_graph = nx.Graph()
+        citation_graph.add_node("Transformer", chunk_indices=[1, 2, 4], cite_attr="cite_val", label="paper")
+        citation_graph.add_node("Vaswani et al.", chunk_indices=[1])
+
+        merged = merge_citation_graph(base_graph, citation_graph)
+
+        # Entity in both graphs: chunk_indices is the sorted union of [0, 2] and [1, 2, 4] -> [0, 1, 2, 4]
+        assert merged.nodes["Transformer"]["chunk_indices"] == [0, 1, 2, 4]
+        # Base attributes must not be clobbered
+        assert merged.nodes["Transformer"]["base_attr"] == "base_val"
+        assert merged.nodes["Transformer"]["label"] == "arch"
+        # Citation-specific attributes not on base node must be preserved
+        assert merged.nodes["Transformer"]["cite_attr"] == "cite_val"
+
+        # Entity only in base graph
+        assert merged.nodes["Attention"]["chunk_indices"] == [0]
+
+        # Entity only in citation graph
+        assert merged.nodes["Vaswani et al."]["chunk_indices"] == [1]
+
     def test_get_citation_lineage(self):
         graph = nx.Graph()
         graph.add_edge("RoBERTa", "Liu et al.", type="authored-by", source="RoBERTa", target="Liu et al.")

@@ -30,15 +30,13 @@ reads that attribute back out. Graphs persisted before that change
 reports that honestly via "tracked": False rather than returning an
 empty list indistinguishable from "genuinely zero entities here."
 
-Known limitation, found while checking this (not fixed here -- it would
-mean touching a third function, merge_citation_graph(), beyond the
-"minimal addition" scope of this task): merge_citation_graph() only
-copies a citation-graph node's attributes in when that node doesn't
-already exist in the base graph. If the same entity appears in both
-the general graph and the citation graph, the citation graph's
-chunk_indices for that node are silently dropped in the merge -- so an
-entity's chunk attribution can be incomplete for entities that show up
-in both extraction passes. Confirmed live, not guessed.
+Citation graph merging:
+When merge_citation_graph() combines the base extraction graph and
+the citation extraction graph, any entity appearing in both graphs has
+its chunk_indices merged into a sorted, deduplicated union (accumulating
+chunk positions across both extraction passes rather than dropping or
+overwriting either side's provenance). Any citation-specific node
+attributes are likewise preserved without clobbering base attributes.
 """
 
 import os
