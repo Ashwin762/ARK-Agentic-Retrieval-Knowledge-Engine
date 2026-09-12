@@ -1,15 +1,16 @@
 """
 FastAPI application for ARK (Agentic Retrieval & Knowledge Engine).
 Thin API boundary over existing orchestrator logic.
+Supports both synchronous request/response and Server-Sent Events (SSE) streaming.
 """
 
 import os
 import json
 import logging
 from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.schemas import ChatRequest, ChatResponse
 from api.ark_adapter import ARKEngineAdapter
@@ -52,7 +53,7 @@ def health_check():
 @app.post("/api/v1/chat", response_model=ChatResponse)
 def chat_endpoint(request: ChatRequest):
     """
-    Unified chat endpoint. Receives user message and conversation history,
+    Synchronous unified chat endpoint. Receives user message and conversation history,
     delegates to existing ARK orchestrator, and returns structured answer.
     """
     try:
@@ -73,6 +74,48 @@ def chat_endpoint(request: ChatRequest):
             content={
                 "success": False,
                 "message": "ARK execution failed.",
+                "category": None,
+                "confidence": None,
+                "metadata": {},
+                "trace": [],
+                "error": str(e),
+            },
+        )
+
+
+@app.post("/api/v1/chat/stream")
+def chat_stream_endpoint(request: ChatRequest):
+    """
+    Streaming chat endpoint using Server-Sent Events (SSE).
+    Emits real-time execution progress events from the ARK orchestrator on_progress callback,
+    followed by the complete final response.
+    """
+    try:
+        history_dicts = [
+            {"role": msg.role, "content": msg.content, "category": msg.category}
+            for msg in (request.conversation_history or [])
+        ]
+        stream_generator = adapter.chat_stream(
+            message=request.message,
+            conversation_history=history_dicts,
+            uploaded_file_path=None,
+        )
+        return StreamingResponse(
+            stream_generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    except Exception as e:
+        logger.exception(f"Error initializing chat stream: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": "ARK streaming execution failed.",
                 "category": None,
                 "confidence": None,
                 "metadata": {},
