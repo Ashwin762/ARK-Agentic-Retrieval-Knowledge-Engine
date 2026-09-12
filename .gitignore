@@ -8,3 +8,5 @@ uploads/
 supervisor_workdir/
 *.faiss
 *.pkl
+node_modules/
+dist/
