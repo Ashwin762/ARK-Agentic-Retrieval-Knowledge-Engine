@@ -1,0 +1,676 @@
+"""
+ARK Tool Registry — provider-independent, execution-agnostic tool infrastructure.
+
+Provides a formal abstraction to define, register, discover, validate, and invoke
+tools (both native Python callables and external MCP tools) in a uniform manner.
+
+Serves as the foundation for the future autonomous agent runtime.
+"""
+
+from enum import Enum
+import inspect
+import asyncio
+import time
+from typing import Any, Callable, Dict, List, Optional, Union
+
+
+# =============================================================================
+# 1. Risk Levels & Capabilities
+# =============================================================================
+
+class RiskLevel(str, Enum):
+    """
+    Informational risk classification for tools.
+    Metadata only in Phase 0.2 — consumed by future Permission Engine (Phase 0.3).
+    """
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class Capabilities:
+    """
+    Stable ARK capability identifiers.
+    Capabilities are extensible strings; custom and MCP-defined capabilities
+    are permitted as valid non-empty strings.
+    """
+    FILESYSTEM_READ = "filesystem.read"
+    FILESYSTEM_WRITE = "filesystem.write"
+    FILESYSTEM_SEARCH = "filesystem.search"
+    FILESYSTEM_LIST = "filesystem.list"
+    CODE_ANALYZE = "code.analyze"
+    PYTHON_EXECUTE = "python.execute"
+    MCP_INVOKE = "mcp.invoke"
+    KNOWLEDGE_GRAPH_READ = "knowledge_graph.read"
+
+
+# Known tool mappings for default risk classification in MCP discovery
+_KNOWN_READ_ONLY_TOOLS = {
+    "list_directory", "read_file", "read_text_file", "read_multiple_files",
+    "list_entities", "get_entity_neighbors", "search_entities",
+    "get_citation_stats", "get_graph_summary", "directory_list",
+}
+_KNOWN_MUTATION_TOOLS = {
+    "write_file", "write_text_file", "create_directory", "move_file", "copy_file", "edit_file",
+}
+_KNOWN_DESTRUCTIVE_TOOLS = {
+    "delete_file", "remove_directory", "delete_directory",
+}
+
+
+# =============================================================================
+# 2. Error Hierarchy
+# =============================================================================
+
+class ToolRegistryError(Exception):
+    """Base exception for all tool registry operations."""
+    pass
+
+
+class ToolNotFoundError(ToolRegistryError):
+    """Raised when looking up or attempting to invoke an unregistered tool."""
+    pass
+
+
+class ToolRegistrationError(ToolRegistryError):
+    """Raised when registering an invalid tool definition or duplicate tool without overwrite."""
+    pass
+
+
+class ToolValidationError(ToolRegistryError):
+    """Raised when tool arguments fail validation BEFORE handler execution."""
+    pass
+
+
+class ToolInvocationError(ToolRegistryError):
+    """Raised when an unexpected infrastructure/dispatch failure occurs."""
+    pass
+
+
+# =============================================================================
+# 3. Argument Validation Engine
+# =============================================================================
+
+def validate_arguments(schema: Dict[str, Any], arguments: Dict[str, Any], tool_name: str = "tool") -> Dict[str, Any]:
+    """
+    Validates arguments against a JSON-Schema-like dictionary BEFORE handler execution.
+    Raises ToolValidationError on any mismatch, preventing handler execution on invalid input.
+    """
+    if not isinstance(arguments, dict):
+        raise ToolValidationError(f"Arguments for tool '{tool_name}' must be a dictionary, got {type(arguments).__name__}.")
+
+    if not schema:
+        return arguments
+
+    properties = schema.get("properties", {})
+    required = schema.get("required", [])
+    additional_properties = schema.get("additionalProperties", True)
+
+    # 1. Check required fields
+    for req_field in required:
+        if req_field not in arguments:
+            raise ToolValidationError(
+                f"Missing required parameter '{req_field}' for tool '{tool_name}'."
+            )
+
+    # 2. Check unexpected extra fields if additionalProperties is False
+    if additional_properties is False:
+        extra_keys = set(arguments.keys()) - set(properties.keys())
+        if extra_keys:
+            raise ToolValidationError(
+                f"Unexpected parameter(s) {sorted(list(extra_keys))} for tool '{tool_name}'."
+            )
+
+    # 3. Type check provided fields
+    type_map = {
+        "string": (str,),
+        "integer": (int,),
+        "number": (int, float),
+        "boolean": (bool,),
+        "array": (list, tuple),
+        "object": (dict,),
+    }
+
+    for key, val in arguments.items():
+        if key in properties:
+            prop_def = properties[key]
+            expected_type_str = prop_def.get("type")
+
+            # Handle boolean vs int in Python (bool is subclass of int)
+            if expected_type_str == "integer" and isinstance(val, bool):
+                raise ToolValidationError(
+                    f"Parameter '{key}' for tool '{tool_name}' expected type 'integer', got 'bool'."
+                )
+            if expected_type_str == "number" and isinstance(val, bool):
+                raise ToolValidationError(
+                    f"Parameter '{key}' for tool '{tool_name}' expected type 'number', got 'bool'."
+                )
+
+            if expected_type_str and expected_type_str in type_map:
+                expected_types = type_map[expected_type_str]
+                if not isinstance(val, expected_types):
+                    raise ToolValidationError(
+                        f"Parameter '{key}' for tool '{tool_name}' expected type '{expected_type_str}', got '{type(val).__name__}'."
+                    )
+
+            # Check enum constraint if present
+            if "enum" in prop_def and isinstance(prop_def["enum"], list):
+                if val not in prop_def["enum"]:
+                    raise ToolValidationError(
+                        f"Parameter '{key}' value {val!r} is not in allowed enum {prop_def['enum']} for tool '{tool_name}'."
+                    )
+
+    return arguments
+
+
+# =============================================================================
+# 4. Tool Definition & Result Models
+# =============================================================================
+
+class ToolDefinition:
+    """
+    Machine-readable, serializable definition of a tool.
+    Carries name, description, schemas, capability, and risk metadata.
+    """
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        input_schema: Dict[str, Any],
+        output_schema: Optional[Dict[str, Any]] = None,
+        capability: str = Capabilities.MCP_INVOKE,
+        risk_level: Union[RiskLevel, str] = RiskLevel.MEDIUM,
+    ):
+        if not isinstance(name, str) or not name.strip():
+            raise ToolRegistrationError("Tool name must be a non-empty string.")
+        if not isinstance(description, str) or not description.strip():
+            raise ToolRegistrationError("Tool description must be a non-empty string.")
+        if not isinstance(input_schema, dict):
+            raise ToolRegistrationError("Tool input_schema must be a dictionary.")
+        if output_schema is not None and not isinstance(output_schema, dict):
+            raise ToolRegistrationError("Tool output_schema must be a dictionary if provided.")
+        if not isinstance(capability, str) or not capability.strip():
+            raise ToolRegistrationError("Tool capability must be a non-empty string identifier.")
+
+        if isinstance(risk_level, str):
+            try:
+                risk_level = RiskLevel(risk_level.lower())
+            except ValueError:
+                valid = [r.value for r in RiskLevel]
+                raise ToolRegistrationError(f"Invalid risk_level '{risk_level}'. Must be one of {valid}.")
+        elif not isinstance(risk_level, RiskLevel):
+            raise ToolRegistrationError(f"Invalid risk_level: expected RiskLevel instance or valid string, got '{type(risk_level).__name__}'.")
+
+        self.name = name.strip()
+        self.description = description.strip()
+        self.input_schema = input_schema
+        self.output_schema = output_schema or {"type": "object"}
+        self.capability = capability.strip()
+        self.risk_level = risk_level
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes definition for agent discovery and inspection."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.input_schema,
+            "output_schema": self.output_schema,
+            "capability": self.capability,
+            "risk_level": self.risk_level.value if isinstance(self.risk_level, RiskLevel) else str(self.risk_level),
+        }
+
+    def __repr__(self) -> str:
+        return f"<ToolDefinition name='{self.name}' capability='{self.capability}' risk='{self.risk_level.value}'>"
+
+
+class ToolResult:
+    """
+    Normalized, structured execution result returned by all tools.
+    Preserves structured data types and sanitizes internal exceptions.
+    """
+    def __init__(
+        self,
+        success: bool,
+        tool_name: str,
+        output: Any = None,
+        error: Optional[Union[Dict[str, Any], str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        self.success = bool(success)
+        self.tool_name = str(tool_name)
+        self.output = output
+
+        if isinstance(error, str):
+            self.error: Optional[Dict[str, Any]] = {"message": error, "type": "ExecutionError"}
+        elif isinstance(error, dict):
+            self.error = error
+        else:
+            self.error = None
+
+        self.metadata = metadata or {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes result for agent consumption and logging."""
+        return {
+            "success": self.success,
+            "tool_name": self.tool_name,
+            "output": self.output,
+            "error": self.error,
+            "metadata": self.metadata,
+        }
+
+    def __repr__(self) -> str:
+        return f"<ToolResult tool='{self.tool_name}' success={self.success}>"
+
+
+# =============================================================================
+# 5. Tool Abstractions (Base, Native, MCP)
+# =============================================================================
+
+class BaseTool:
+    """Abstract base class for all tools in ARK."""
+    def __init__(self, definition: ToolDefinition):
+        self.definition = definition
+
+    @property
+    def name(self) -> str:
+        return self.definition.name
+
+    @property
+    def capability(self) -> str:
+        return self.definition.capability
+
+    @property
+    def risk_level(self) -> RiskLevel:
+        return self.definition.risk_level
+
+    def validate_input(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        return validate_arguments(self.definition.input_schema, arguments, tool_name=self.name)
+
+    def invoke(self, arguments: Dict[str, Any]) -> ToolResult:
+        """Synchronous tool invocation."""
+        raise NotImplementedError
+
+    async def invoke_async(self, arguments: Dict[str, Any]) -> ToolResult:
+        """Asynchronous tool invocation."""
+        raise NotImplementedError
+
+
+class NativeTool(BaseTool):
+    """
+    Adapter for local Python callables.
+    Supports both synchronous and asynchronous handlers with normalized output/error formatting.
+    """
+    def __init__(
+        self,
+        definition: ToolDefinition,
+        handler: Callable[..., Any],
+    ):
+        super().__init__(definition)
+        if not callable(handler):
+            raise ToolRegistrationError(f"Handler for native tool '{definition.name}' must be callable.")
+        self.handler = handler
+        self._is_async = inspect.iscoroutinefunction(handler)
+
+    def invoke(self, arguments: Dict[str, Any]) -> ToolResult:
+        self.validate_input(arguments)
+        start_time = time.perf_counter()
+        try:
+            if self._is_async:
+                # Safe bridge for async handler in sync context
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+
+                if loop and loop.is_running():
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        output = pool.submit(asyncio.run, self.handler(arguments)).result()
+                else:
+                    output = asyncio.run(self.handler(arguments))
+            else:
+                output = self.handler(arguments)
+
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=True,
+                tool_name=self.name,
+                output=output,
+                metadata={"execution_time_seconds": elapsed, "tool_type": "native"}
+            )
+        except Exception as e:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=False,
+                tool_name=self.name,
+                output=None,
+                error={"message": str(e), "type": type(e).__name__},
+                metadata={"execution_time_seconds": elapsed, "tool_type": "native"}
+            )
+
+    async def invoke_async(self, arguments: Dict[str, Any]) -> ToolResult:
+        self.validate_input(arguments)
+        start_time = time.perf_counter()
+        try:
+            if self._is_async:
+                output = await self.handler(arguments)
+            else:
+                output = self.handler(arguments)
+
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=True,
+                tool_name=self.name,
+                output=output,
+                metadata={"execution_time_seconds": elapsed, "tool_type": "native"}
+            )
+        except Exception as e:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=False,
+                tool_name=self.name,
+                output=None,
+                error={"message": str(e), "type": type(e).__name__},
+                metadata={"execution_time_seconds": elapsed, "tool_type": "native"}
+            )
+
+
+class MCPTool(BaseTool):
+    """
+    Adapter wrapping an MCP session/client tool invocation.
+    Leaves transport protocol handling to the MCP client layer.
+    """
+    def __init__(
+        self,
+        definition: ToolDefinition,
+        session: Any,
+        mcp_tool_name: Optional[str] = None,
+        caller_fn: Optional[Callable] = None,
+    ):
+        super().__init__(definition)
+        self.session = session
+        self.mcp_tool_name = mcp_tool_name or definition.name
+        self.caller_fn = caller_fn
+
+    async def _execute_mcp(self, arguments: Dict[str, Any]) -> Any:
+        if self.caller_fn:
+            res = await self.caller_fn(self.session, self.mcp_tool_name, arguments)
+            if isinstance(res, dict):
+                if not res.get("success", False):
+                    raise RuntimeError(res.get("error", f"MCP tool '{self.mcp_tool_name}' failed"))
+                return res.get("text", res)
+            return res
+        elif hasattr(self.session, "call_tool"):
+            result = await self.session.call_tool(self.mcp_tool_name, arguments)
+            text_parts = [
+                block.text for block in getattr(result, "content", [])
+                if getattr(block, "type", None) == "text"
+            ]
+            text = "\n".join(text_parts) if text_parts else str(result)
+            if getattr(result, "isError", False):
+                raise RuntimeError(text or f"MCP tool '{self.mcp_tool_name}' reported error")
+            return text
+        else:
+            raise ToolInvocationError(f"No valid invocation method found for MCP tool '{self.name}'.")
+
+    async def invoke_async(self, arguments: Dict[str, Any]) -> ToolResult:
+        self.validate_input(arguments)
+        start_time = time.perf_counter()
+        try:
+            output = await self._execute_mcp(arguments)
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=True,
+                tool_name=self.name,
+                output=output,
+                metadata={"execution_time_seconds": elapsed, "tool_type": "mcp"}
+            )
+        except Exception as e:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=False,
+                tool_name=self.name,
+                output=None,
+                error={"message": str(e), "type": type(e).__name__},
+                metadata={"execution_time_seconds": elapsed, "tool_type": "mcp"}
+            )
+
+    def invoke(self, arguments: Dict[str, Any]) -> ToolResult:
+        self.validate_input(arguments)
+        start_time = time.perf_counter()
+        try:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+
+            if loop and loop.is_running():
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    output = pool.submit(asyncio.run, self._execute_mcp(arguments)).result()
+            else:
+                output = asyncio.run(self._execute_mcp(arguments))
+
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=True,
+                tool_name=self.name,
+                output=output,
+                metadata={"execution_time_seconds": elapsed, "tool_type": "mcp"}
+            )
+        except Exception as e:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ToolResult(
+                success=False,
+                tool_name=self.name,
+                output=None,
+                error={"message": str(e), "type": type(e).__name__},
+                metadata={"execution_time_seconds": elapsed, "tool_type": "mcp"}
+            )
+
+
+# =============================================================================
+# 6. MCP Adapter & Discovery Helper
+# =============================================================================
+
+def mcp_tool_to_definition(mcp_tool_obj: Any, default_risk: RiskLevel = RiskLevel.MEDIUM) -> ToolDefinition:
+    """
+    Translates an MCP Tool object or dict into an ARK ToolDefinition.
+    
+    Risk classification priority:
+      1. Server-provided metadata if available.
+      2. Explicit ARK mappings for known safe/read-only operations.
+      3. Documented conservative default (RiskLevel.MEDIUM).
+    """
+    if isinstance(mcp_tool_obj, dict):
+        name = mcp_tool_obj.get("name", "")
+        description = mcp_tool_obj.get("description", "") or f"MCP tool '{name}'"
+        input_schema = mcp_tool_obj.get("inputSchema") or mcp_tool_obj.get("input_schema") or {}
+        server_risk = mcp_tool_obj.get("risk_level")
+        server_cap = mcp_tool_obj.get("capability")
+    else:
+        name = getattr(mcp_tool_obj, "name", "")
+        description = getattr(mcp_tool_obj, "description", "") or f"MCP tool '{name}'"
+        input_schema = getattr(mcp_tool_obj, "inputSchema", None) or getattr(mcp_tool_obj, "input_schema", None) or {}
+        server_risk = getattr(mcp_tool_obj, "risk_level", None)
+        server_cap = getattr(mcp_tool_obj, "capability", None)
+
+    # Convert Pydantic/custom schema objects to dict if needed
+    if hasattr(input_schema, "model_dump"):
+        input_schema = input_schema.model_dump()
+    elif hasattr(input_schema, "dict"):
+        input_schema = input_schema.dict()
+    elif not isinstance(input_schema, dict):
+        input_schema = {"type": "object"}
+
+    # 1. Determine Risk Level
+    assigned_risk = None
+    if server_risk:
+        try:
+            assigned_risk = RiskLevel(str(server_risk).lower())
+        except ValueError:
+            pass
+
+    if assigned_risk is None:
+        normalized_name = name.lower()
+        if normalized_name in _KNOWN_READ_ONLY_TOOLS:
+            assigned_risk = RiskLevel.LOW
+        elif normalized_name in _KNOWN_MUTATION_TOOLS:
+            assigned_risk = RiskLevel.MEDIUM
+        elif normalized_name in _KNOWN_DESTRUCTIVE_TOOLS:
+            assigned_risk = RiskLevel.HIGH
+        else:
+            assigned_risk = default_risk
+
+    # 2. Determine Capability
+    if server_cap and isinstance(server_cap, str) and server_cap.strip():
+        assigned_cap = server_cap.strip()
+    else:
+        normalized_name = name.lower()
+        if normalized_name in {"list_directory", "directory_list"}:
+            assigned_cap = Capabilities.FILESYSTEM_LIST
+        elif normalized_name in {"read_file", "read_text_file", "read_multiple_files"}:
+            assigned_cap = Capabilities.FILESYSTEM_READ
+        elif normalized_name in {"write_file", "write_text_file", "edit_file"}:
+            assigned_cap = Capabilities.FILESYSTEM_WRITE
+        elif normalized_name in {"search_files", "find_files"}:
+            assigned_cap = Capabilities.FILESYSTEM_SEARCH
+        elif normalized_name in {"list_entities", "get_entity_neighbors", "search_entities", "get_citation_stats", "get_graph_summary"}:
+            assigned_cap = Capabilities.KNOWLEDGE_GRAPH_READ
+        else:
+            assigned_cap = Capabilities.MCP_INVOKE
+
+    return ToolDefinition(
+        name=name,
+        description=description,
+        input_schema=input_schema,
+        capability=assigned_cap,
+        risk_level=assigned_risk,
+    )
+
+
+async def discover_mcp_tools(
+    session: Any,
+    caller_fn: Optional[Callable] = None,
+    default_risk: RiskLevel = RiskLevel.MEDIUM,
+) -> List[MCPTool]:
+    """
+    Discovers available tools from an active MCP session and wraps them as MCPTool instances.
+    """
+    discovered: List[MCPTool] = []
+
+    if hasattr(session, "list_tools"):
+        res = await session.list_tools()
+        tools_list = getattr(res, "tools", res if isinstance(res, list) else [])
+    elif isinstance(session, dict) and "tools" in session:
+        tools_list = session["tools"]
+    else:
+        # Fallback to calling list_available_tools if caller_fn is provided
+        from app.mcp_client import list_available_tools
+        listing = await list_available_tools(session)
+        if not listing.get("success", False):
+            raise ToolInvocationError(f"Failed to discover MCP tools: {listing.get('error')}")
+        tools_list = listing.get("tools", [])
+
+    for tool_item in tools_list:
+        defn = mcp_tool_to_definition(tool_item, default_risk=default_risk)
+        discovered.append(MCPTool(definition=defn, session=session, caller_fn=caller_fn))
+
+    return discovered
+
+
+# =============================================================================
+# 7. Tool Registry Engine
+# =============================================================================
+
+class ToolRegistry:
+    """
+    Central, deterministic registry for tool definition, discovery, lookup, and invocation.
+    """
+    def __init__(self):
+        self._tools: Dict[str, BaseTool] = {}
+
+    def register(self, tool: BaseTool, overwrite: bool = False) -> None:
+        """
+        Registers a BaseTool in the registry.
+        Raises ToolRegistrationError on duplicate unless overwrite=True.
+        """
+        if not isinstance(tool, BaseTool):
+            raise ToolRegistrationError(f"Expected BaseTool instance, got '{type(tool).__name__}'.")
+
+        name = tool.name
+        if not name:
+            raise ToolRegistrationError("Tool must have a valid non-empty name.")
+
+        if name in self._tools and not overwrite:
+            raise ToolRegistrationError(f"Tool '{name}' is already registered. Set overwrite=True to replace.")
+
+        self._tools[name] = tool
+
+    def unregister(self, name: str) -> BaseTool:
+        """
+        Unregisters and returns a tool by name.
+        Raises ToolNotFoundError if the tool is not registered.
+        """
+        if name not in self._tools:
+            raise ToolNotFoundError(f"Cannot unregister: Tool '{name}' is not registered.")
+        return self._tools.pop(name)
+
+    def get(self, name: str) -> BaseTool:
+        """
+        Retrieves a registered tool by name.
+        Raises ToolNotFoundError if the tool is not registered.
+        """
+        if name not in self._tools:
+            raise ToolNotFoundError(f"Tool '{name}' not found in registry.")
+        return self._tools[name]
+
+    def has(self, name: str) -> bool:
+        """Returns True if the tool is registered, False otherwise."""
+        return name in self._tools
+
+    def list_tools(self) -> List[Dict[str, Any]]:
+        """Returns serialized ToolDefinition dictionaries for all registered tools."""
+        return [tool.definition.to_dict() for tool in self._tools.values()]
+
+    def list_tool_names(self) -> List[str]:
+        """Returns a list of all registered tool names."""
+        return list(self._tools.keys())
+
+    def invoke(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> ToolResult:
+        """
+        Synchronously invokes a registered tool.
+        Validates arguments before execution.
+        Raises ToolNotFoundError if tool is missing; raises ToolValidationError if arguments are invalid.
+        """
+        if arguments is None:
+            arguments = {}
+        tool = self.get(name)  # Raises ToolNotFoundError
+        return tool.invoke(arguments)
+
+    async def invoke_async(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> ToolResult:
+        """
+        Asynchronously invokes a registered tool.
+        Validates arguments before execution.
+        Raises ToolNotFoundError if tool is missing; raises ToolValidationError if arguments are invalid.
+        """
+        if arguments is None:
+            arguments = {}
+        tool = self.get(name)  # Raises ToolNotFoundError
+        return await tool.invoke_async(arguments)
+
+    def register_mcp_tools(self, mcp_tools: List[BaseTool], overwrite: bool = False) -> None:
+        """Convenience method to batch-register discovered MCP tools."""
+        for tool in mcp_tools:
+            self.register(tool, overwrite=overwrite)
+
+
+# Global default registry instance
+_default_registry = ToolRegistry()
+
+
+def get_default_registry() -> ToolRegistry:
+    """Returns the default global ToolRegistry instance."""
+    return _default_registry
