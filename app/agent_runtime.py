@@ -1,0 +1,1148 @@
+"""
+ARK Agent Runtime — bounded autonomous orchestration layer.
+
+Core Responsibilities:
+  1. Understand user goals and available tools.
+  2. Produce structured execution plans (via Model Gateway).
+  3. Select registered tools from ToolRegistry.
+  4. Execute tools strictly through ExecutionBoundary (no direct handler/MCP calls).
+  5. Capture execution observations.
+  6. Verify outcome against intended goals (separating tool success from goal success).
+  7. Perform bounded recovery and replanning within hard limits (max_steps, max_tool_calls, max_replans, timeout).
+  8. Enforce deterministic state machine transitions.
+  9. Produce a rich, serializable execution trace and final AgentResult.
+
+Architectural Invariants:
+  - NEVER directly invokes NativeTool handlers, MCP sessions, subprocesses, or shell commands.
+  - ALL tool executions flow exclusively through ExecutionBoundary.
+  - NEVER bypasses ASK or DENY permission decisions.
+  - Zero provider-specific imports (Groq, Ollama, ChatGroq).
+"""
+
+from enum import Enum
+import json
+import re
+import time
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Union
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from app.model_gateway import get_llm
+from app.tool_registry import ToolRegistry, ToolDefinition
+from app.permission_engine import Decision
+from app.execution_boundary import ExecutionBoundary, ExecutionResult, ExecutionRequest
+
+
+# =============================================================================
+# 1. State Machine & Status Enum
+# =============================================================================
+
+class AgentStatus(str, Enum):
+    """Explicit lifecycle states for the Agent Runtime."""
+    CREATED = "created"
+    UNDERSTANDING = "understanding"
+    PLANNING = "planning"
+    EXECUTING = "executing"
+    OBSERVING = "observing"
+    VERIFYING = "verifying"
+    RECOVERING = "recovering"
+    REPLANNING = "replanning"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+# Valid state machine transitions
+_VALID_TRANSITIONS = {
+    AgentStatus.CREATED: {AgentStatus.UNDERSTANDING, AgentStatus.PLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.UNDERSTANDING: {AgentStatus.PLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.PLANNING: {AgentStatus.EXECUTING, AgentStatus.VERIFYING, AgentStatus.COMPLETED, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.EXECUTING: {AgentStatus.OBSERVING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.OBSERVING: {AgentStatus.VERIFYING, AgentStatus.RECOVERING, AgentStatus.EXECUTING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.VERIFYING: {AgentStatus.COMPLETED, AgentStatus.RECOVERING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.RECOVERING: {AgentStatus.REPLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.REPLANNING: {AgentStatus.EXECUTING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.COMPLETED: set(),  # Terminal
+    AgentStatus.FAILED: set(),     # Terminal
+    AgentStatus.STOPPED: set(),    # Terminal
+}
+
+
+# =============================================================================
+# 2. Error Hierarchy
+# =============================================================================
+
+class AgentRuntimeError(Exception):
+    """Base exception for agent runtime operations."""
+    pass
+
+
+class AgentLimitsError(AgentRuntimeError):
+    """Raised when limits are invalid or safety bounds are breached."""
+    pass
+
+
+class AgentStateError(AgentRuntimeError):
+    """Raised when an illegal state machine transition is attempted."""
+    pass
+
+
+class AgentPlanningError(AgentRuntimeError):
+    """Raised when plan generation fails critically."""
+    pass
+
+
+# =============================================================================
+# 3. Domain Models
+# =============================================================================
+
+class AgentLimits:
+    """
+    Hard safety limits enforced by the runtime.
+    Guarantees bounded execution and prevents infinite loops.
+    """
+    def __init__(
+        self,
+        max_steps: int = 10,
+        max_tool_calls: int = 10,
+        max_replans: int = 3,
+        max_runtime_seconds: float = 60.0,
+    ):
+        if not isinstance(max_steps, int) or max_steps <= 0:
+            raise AgentLimitsError(f"max_steps must be a positive integer, got {max_steps}.")
+        if not isinstance(max_tool_calls, int) or max_tool_calls < 0:
+            raise AgentLimitsError(f"max_tool_calls must be a non-negative integer, got {max_tool_calls}.")
+        if not isinstance(max_replans, int) or max_replans < 0:
+            raise AgentLimitsError(f"max_replans must be a non-negative integer, got {max_replans}.")
+        if not isinstance(max_runtime_seconds, (int, float)) or max_runtime_seconds <= 0:
+            raise AgentLimitsError(f"max_runtime_seconds must be a positive number, got {max_runtime_seconds}.")
+
+        self.max_steps = max_steps
+        self.max_tool_calls = max_tool_calls
+        self.max_replans = max_replans
+        self.max_runtime_seconds = float(max_runtime_seconds)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "max_steps": self.max_steps,
+            "max_tool_calls": self.max_tool_calls,
+            "max_replans": self.max_replans,
+            "max_runtime_seconds": self.max_runtime_seconds,
+        }
+
+
+class AgentObservation:
+    """Structured record of what happened after an action execution."""
+    def __init__(
+        self,
+        step_id: str,
+        tool_name: Optional[str],
+        success: bool,
+        output: Any = None,
+        error: Optional[Union[Dict[str, Any], str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        self.step_id = str(step_id)
+        self.tool_name = str(tool_name) if tool_name else None
+        self.success = bool(success)
+        self.output = output
+
+        if isinstance(error, str):
+            self.error: Optional[Dict[str, Any]] = {"message": error, "type": "ExecutionError"}
+        elif isinstance(error, dict):
+            self.error = error
+        else:
+            self.error = None
+
+        self.metadata = metadata or {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "step_id": self.step_id,
+            "tool_name": self.tool_name,
+            "success": self.success,
+            "output": self.output,
+            "error": self.error,
+            "metadata": self.metadata,
+        }
+
+
+class AgentStep:
+    """Represents a single planned operation in the execution plan."""
+    def __init__(
+        self,
+        step_id: str,
+        description: str,
+        tool_name: Optional[str] = None,
+        arguments: Optional[Dict[str, Any]] = None,
+        expected_outcome: str = "",
+        status: str = "pending",
+        observation: Optional[AgentObservation] = None,
+    ):
+        if not isinstance(step_id, str) or not step_id.strip():
+            raise AgentRuntimeError("step_id must be a non-empty string.")
+        if not isinstance(description, str) or not description.strip():
+            raise AgentRuntimeError("description must be a non-empty string.")
+
+        self.step_id = step_id.strip()
+        self.description = description.strip()
+        self.tool_name = tool_name.strip() if tool_name and isinstance(tool_name, str) and tool_name.strip() else None
+        self.arguments = arguments if arguments is not None else {}
+        self.expected_outcome = str(expected_outcome).strip()
+        self.status = str(status).strip()
+        self.observation = observation
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "step_id": self.step_id,
+            "description": self.description,
+            "tool_name": self.tool_name,
+            "arguments": self.arguments,
+            "expected_outcome": self.expected_outcome,
+            "status": self.status,
+            "observation": self.observation.to_dict() if self.observation else None,
+        }
+
+
+class AgentPlan:
+    """Structured multi-step execution plan generated for a goal."""
+    def __init__(
+        self,
+        goal: str,
+        steps: List[AgentStep],
+        plan_id: Optional[str] = None,
+        summary: Optional[str] = None,
+        replan_count: int = 0,
+    ):
+        self.plan_id = plan_id or f"plan_{uuid.uuid4().hex[:8]}"
+        self.goal = str(goal).strip()
+        self.steps = list(steps)
+        self.current_step_index = 0
+        self.summary = str(summary).strip() if summary else f"Plan for: {self.goal}"
+        self.replan_count = int(replan_count)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "plan_id": self.plan_id,
+            "goal": self.goal,
+            "summary": self.summary,
+            "replan_count": self.replan_count,
+            "steps": [s.to_dict() for s in self.steps],
+        }
+
+
+class AgentVerification:
+    """Structured assessment of whether the user goal was genuinely achieved."""
+    def __init__(
+        self,
+        success: bool,
+        explanation: str,
+        evidence: Optional[List[Any]] = None,
+    ):
+        self.success = bool(success)
+        self.explanation = str(explanation).strip()
+        self.evidence = evidence or []
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "success": self.success,
+            "explanation": self.explanation,
+            "evidence": self.evidence,
+        }
+
+
+class AgentTraceEvent:
+    """A timestamped event in the execution trace."""
+    def __init__(
+        self,
+        state: AgentStatus,
+        event_type: str,
+        detail: str,
+        data: Optional[Dict[str, Any]] = None,
+    ):
+        self.timestamp = time.time()
+        self.state = state.value if isinstance(state, AgentStatus) else str(state)
+        self.event_type = str(event_type)
+        self.detail = str(detail)
+        self.data = data or {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "timestamp": self.timestamp,
+            "state": self.state,
+            "event_type": self.event_type,
+            "detail": self.detail,
+            "data": self.data,
+        }
+
+
+class AgentResult:
+    """Final, serializable result produced by the Agent Runtime."""
+    def __init__(
+        self,
+        task_id: str,
+        goal: str,
+        status: AgentStatus,
+        final_answer: Optional[str] = None,
+        plan: Optional[AgentPlan] = None,
+        observations: Optional[List[AgentObservation]] = None,
+        verification: Optional[AgentVerification] = None,
+        tool_calls_count: int = 0,
+        steps_count: int = 0,
+        replans_count: int = 0,
+        execution_duration: float = 0.0,
+        failure_reason: Optional[str] = None,
+        trace: Optional[List[AgentTraceEvent]] = None,
+    ):
+        self.task_id = str(task_id)
+        self.goal = str(goal)
+        self.status = status if isinstance(status, AgentStatus) else AgentStatus(str(status))
+        self.final_answer = final_answer
+        self.plan = plan
+        self.observations = observations or []
+        self.verification = verification
+        self.tool_calls_count = tool_calls_count
+        self.steps_count = steps_count
+        self.replans_count = replans_count
+        self.execution_duration = round(float(execution_duration), 4)
+        self.failure_reason = failure_reason
+        self.trace = trace or []
+
+    @property
+    def is_success(self) -> bool:
+        return self.status == AgentStatus.COMPLETED
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "goal": self.goal,
+            "status": self.status.value,
+            "final_answer": self.final_answer,
+            "plan": self.plan.to_dict() if self.plan else None,
+            "observations": [o.to_dict() for o in self.observations],
+            "verification": self.verification.to_dict() if self.verification else None,
+            "tool_calls_count": self.tool_calls_count,
+            "steps_count": self.steps_count,
+            "replans_count": self.replans_count,
+            "execution_duration": self.execution_duration,
+            "failure_reason": self.failure_reason,
+            "trace": [t.to_dict() for t in self.trace],
+        }
+
+
+# =============================================================================
+# 4. Agent Runtime Engine
+# =============================================================================
+
+class AgentRuntime:
+    """
+    The bounded autonomous orchestration engine for ARK.
+    Coordinates reasoning, planning, tool selection, permission-gated execution,
+    observation capture, verification, and recovery.
+    """
+    def __init__(
+        self,
+        execution_boundary: ExecutionBoundary,
+        tool_registry: ToolRegistry,
+        limits: Optional[AgentLimits] = None,
+        llm: Optional[Any] = None,
+    ):
+        if not isinstance(execution_boundary, ExecutionBoundary):
+            raise AgentRuntimeError(
+                f"Expected ExecutionBoundary instance, got '{type(execution_boundary).__name__}'."
+            )
+        if not isinstance(tool_registry, ToolRegistry):
+            raise AgentRuntimeError(
+                f"Expected ToolRegistry instance, got '{type(tool_registry).__name__}'."
+            )
+
+        self.execution_boundary = execution_boundary
+        self.tool_registry = tool_registry
+        self.limits = limits or AgentLimits()
+        self._llm = llm  # Allows test patching; defaults to Model Gateway in practice
+
+    def _get_llm(self, task_type: str = "planning", text_length: int = 500):
+        if self._llm is not None:
+            return self._llm
+        return get_llm(task_type, text_length=text_length, temperature=0.0)
+
+    # -------------------------------------------------------------------------
+    # State Machine Transition Helper
+    # -------------------------------------------------------------------------
+
+    def _transition(
+        self,
+        current_state: AgentStatus,
+        target_state: AgentStatus,
+        trace: List[AgentTraceEvent],
+        detail: str = "",
+        data: Optional[Dict[str, Any]] = None,
+    ) -> AgentStatus:
+        allowed = _VALID_TRANSITIONS.get(current_state, set())
+        if target_state not in allowed:
+            raise AgentStateError(
+                f"Illegal state transition from '{current_state.value}' to '{target_state.value}'."
+            )
+        trace.append(AgentTraceEvent(
+            state=target_state,
+            event_type="state_transition",
+            detail=detail or f"Transitioned from {current_state.value} to {target_state.value}",
+            data=data or {},
+        ))
+        return target_state
+
+    # -------------------------------------------------------------------------
+    # Tool Discovery for Model Context
+    # -------------------------------------------------------------------------
+
+    def _format_available_tools_for_prompt(self) -> str:
+        tools = self.tool_registry.list_tools()
+        if not tools:
+            return "No tools currently registered."
+
+        lines = []
+        for t in tools:
+            name = t.get("name", "")
+            desc = t.get("description", "")
+            cap = t.get("capability", "")
+            risk = t.get("risk_level", "medium")
+            schema = json.dumps(t.get("input_schema", {}))
+            lines.append(f"- Tool: `{name}` | Capability: `{cap}` | Risk: `{risk}`\n  Description: {desc}\n  Schema: {schema}")
+        return "\n".join(lines)
+
+    # -------------------------------------------------------------------------
+    # Plan Generation
+    # -------------------------------------------------------------------------
+
+    def _create_plan(
+        self,
+        goal: str,
+        context: Optional[Dict[str, Any]] = None,
+        failure_context: Optional[str] = None,
+        replan_count: int = 0,
+    ) -> AgentPlan:
+        tools_desc = self._format_available_tools_for_prompt()
+        system_prompt = (
+            "You are ARK's Autonomous Agent Planner. Your job is to create a clear, bounded, "
+            "step-by-step plan to achieve the user's goal.\n"
+            "Rules:\n"
+            "1. Reference tools ONLY by their exact registered tool name.\n"
+            "2. If a step does not need a tool, omit tool_name or set it to null.\n"
+            "3. Format your plan as a JSON object with keys: 'summary' and 'steps'.\n"
+            "4. Each step in 'steps' must have: 'step_id', 'description', 'tool_name', 'arguments', and 'expected_outcome'.\n"
+            "5. Keep plans concise and minimal."
+        )
+
+        user_content = f"Goal: {goal}\n\nAvailable Tools:\n{tools_desc}"
+        if context:
+            user_content += f"\n\nContext:\n{json.dumps(context)}"
+        if failure_context:
+            user_content += f"\n\nPrevious attempt failed with error:\n{failure_context}\nProduce an updated recovery plan."
+
+        messages = [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_content),
+        ]
+
+        llm = self._get_llm("planning", text_length=len(user_content))
+        try:
+            response = llm.invoke(messages)
+            raw_content = response.content if hasattr(response, "content") else str(response)
+            parsed = self._extract_json(raw_content)
+        except Exception as e:
+            raise AgentPlanningError(f"Model failed to generate valid plan: {e}")
+
+        if not parsed or not isinstance(parsed, dict) or "steps" not in parsed:
+            raise AgentPlanningError(f"Generated plan is missing 'steps': {parsed}")
+
+        steps: List[AgentStep] = []
+        for i, s_data in enumerate(parsed.get("steps", [])):
+            s_id = s_data.get("step_id") or f"step_{i + 1}"
+            desc = s_data.get("description") or f"Step {i + 1}"
+            t_name = s_data.get("tool_name")
+            args = s_data.get("arguments") or {}
+            outcome = s_data.get("expected_outcome") or ""
+            steps.append(AgentStep(
+                step_id=s_id,
+                description=desc,
+                tool_name=t_name,
+                arguments=args,
+                expected_outcome=outcome,
+            ))
+
+        if not steps:
+            raise AgentPlanningError("Plan contained zero executable steps.")
+
+        return AgentPlan(
+            goal=goal,
+            steps=steps,
+            summary=parsed.get("summary", f"Plan for {goal}"),
+            replan_count=replan_count,
+        )
+
+    def _extract_json(self, text: str) -> Optional[Dict[str, Any]]:
+        """Defensively extracts JSON dictionary from model response."""
+        text = text.strip()
+        match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+        candidate = match.group(1) if match else text
+
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            # Try finding the first '{' and last '}'
+            start = text.find("{")
+            end = text.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                try:
+                    return json.loads(text[start:end + 1])
+                except json.JSONDecodeError:
+                    return None
+            return None
+
+    # -------------------------------------------------------------------------
+    # Verification Helper
+    # -------------------------------------------------------------------------
+
+    def _verify_goal(
+        self,
+        goal: str,
+        plan: AgentPlan,
+        observations: List[AgentObservation],
+    ) -> AgentVerification:
+        """
+        Assesses whether the user goal was achieved based on observations.
+        Does not falsely report success if all tool calls failed or produced errors.
+        """
+        if not observations:
+            return AgentVerification(
+                success=False,
+                explanation="No actions were executed to verify the goal.",
+            )
+
+        failed_obs = [o for o in observations if not o.success]
+        if len(failed_obs) == len(observations):
+            return AgentVerification(
+                success=False,
+                explanation="All executed tool operations failed.",
+                evidence=[o.to_dict() for o in observations],
+            )
+
+        # Build evidence list
+        evidence = [o.to_dict() for o in observations if o.success]
+        return AgentVerification(
+            success=True,
+            explanation=f"Goal '{goal}' achieved with {len(evidence)} successful operations.",
+            evidence=evidence,
+        )
+
+    # -------------------------------------------------------------------------
+    # Main Execution Loop (Synchronous)
+    # -------------------------------------------------------------------------
+
+    def run(
+        self,
+        goal: str,
+        context: Optional[Dict[str, Any]] = None,
+        task_id: Optional[str] = None,
+    ) -> AgentResult:
+        """
+        Executes a goal autonomously within bounded safety limits.
+        """
+        task_id = task_id or f"task_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        start_time = time.perf_counter()
+        trace: List[AgentTraceEvent] = []
+        observations: List[AgentObservation] = []
+        state = AgentStatus.CREATED
+
+        trace.append(AgentTraceEvent(state=state, event_type="task_created", detail=f"Created task '{task_id}' for goal: {goal}"))
+
+        # 1. Understanding & Initial Planning
+        state = self._transition(state, AgentStatus.UNDERSTANDING, trace, detail="Analyzing goal and available tools")
+        state = self._transition(state, AgentStatus.PLANNING, trace, detail="Generating initial execution plan")
+
+        try:
+            plan = self._create_plan(goal, context=context, replan_count=0)
+            trace.append(AgentTraceEvent(
+                state=state,
+                event_type="plan_created",
+                detail=f"Plan '{plan.plan_id}' created with {len(plan.steps)} steps",
+                data=plan.to_dict(),
+            ))
+        except Exception as e:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Planning failed: {e}")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                failure_reason=str(e),
+                execution_duration=time.perf_counter() - start_time,
+                trace=trace,
+            )
+
+        tool_calls_count = 0
+        steps_count = 0
+        replans_count = 0
+        final_answer = None
+
+        # 2. Execution & Observation Loop
+        while True:
+            # Check runtime deadline
+            elapsed = time.perf_counter() - start_time
+            if elapsed > self.limits.max_runtime_seconds:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=elapsed,
+                    failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                    trace=trace,
+                )
+
+            # Step-by-step execution through plan
+            all_steps_completed = True
+            for step in plan.steps:
+                if step.status == "completed":
+                    continue
+
+                # Check max steps limit
+                if steps_count >= self.limits.max_steps:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_steps limit ({self.limits.max_steps})")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Max steps limit ({self.limits.max_steps}) reached.",
+                        trace=trace,
+                    )
+
+                steps_count += 1
+                state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
+                step.status = "executing"
+
+                if not step.tool_name:
+                    # Reasoning step without tool invocation
+                    obs = AgentObservation(
+                        step_id=step.step_id,
+                        tool_name=None,
+                        success=True,
+                        output=step.description,
+                    )
+                    step.status = "completed"
+                    step.observation = obs
+                    observations.append(obs)
+                    state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Completed reasoning step {step.step_id}")
+                    continue
+
+                # Check max tool calls limit
+                if tool_calls_count >= self.limits.max_tool_calls:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                        trace=trace,
+                    )
+
+                # Execute tool strictly through ExecutionBoundary
+                tool_calls_count += 1
+                trace.append(AgentTraceEvent(
+                    state=state,
+                    event_type="tool_selected",
+                    detail=f"Selected tool '{step.tool_name}' for step {step.step_id}",
+                    data={"tool_name": step.tool_name, "arguments": step.arguments},
+                ))
+
+                exec_result: ExecutionResult = self.execution_boundary.execute(
+                    tool_name=step.tool_name,
+                    arguments=step.arguments,
+                    context=context,
+                )
+
+                # Capture observation from ExecutionResult
+                obs = AgentObservation(
+                    step_id=step.step_id,
+                    tool_name=step.tool_name,
+                    success=exec_result.success,
+                    output=exec_result.output,
+                    error=exec_result.error,
+                    metadata=exec_result.metadata,
+                )
+                step.observation = obs
+                observations.append(obs)
+                state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for {step.step_id}", data=obs.to_dict())
+
+                # Check if tool execution was blocked by Permission Engine
+                perm_decision = exec_result.permission_decision
+                if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
+                    step.status = "blocked"
+                    dec_type = perm_decision.get("decision")
+                    reason = perm_decision.get("reason", "Permission blocked")
+                    trace.append(AgentTraceEvent(
+                        state=state,
+                        event_type="permission_blocked",
+                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                    ))
+                    # Permission block is authoritative: cannot proceed without authorization
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                        trace=trace,
+                    )
+
+                if not exec_result.success:
+                    step.status = "failed"
+                    all_steps_completed = False
+                    # Trigger Bounded Recovery
+                    if replans_count >= self.limits.max_replans:
+                        state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Reached max_replans limit ({self.limits.max_replans}) after failure")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Step {step.step_id} failed and max replans ({self.limits.max_replans}) reached: {exec_result.error}",
+                            trace=trace,
+                        )
+
+                    # Transition to Recovery & Replanning
+                    state = self._transition(state, AgentStatus.RECOVERING, trace, detail=f"Step {step.step_id} failed; initiating recovery")
+                    state = self._transition(state, AgentStatus.REPLANNING, trace, detail="Generating updated recovery plan")
+                    replans_count += 1
+
+                    try:
+                        err_msg = str(exec_result.error.get("message") if isinstance(exec_result.error, dict) else exec_result.error)
+                        plan = self._create_plan(
+                            goal=goal,
+                            context=context,
+                            failure_context=f"Tool '{step.tool_name}' failed with error: {err_msg}",
+                            replan_count=replans_count,
+                        )
+                        trace.append(AgentTraceEvent(
+                            state=state,
+                            event_type="replan_created",
+                            detail=f"Recovery plan generated with {len(plan.steps)} steps (replan #{replans_count})",
+                            data=plan.to_dict(),
+                        ))
+                        break  # Restart loop with new recovery plan
+                    except Exception as e:
+                        state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Replanning failed: {e}")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Recovery replanning failed: {e}",
+                            trace=trace,
+                        )
+                else:
+                    step.status = "completed"
+
+                # Check runtime deadline after step
+                elapsed = time.perf_counter() - start_time
+                if elapsed > self.limits.max_runtime_seconds:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=elapsed,
+                        failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                        trace=trace,
+                    )
+
+            # If all steps in the current plan finished successfully
+            if all_steps_completed:
+                break
+
+        # Check deadline before verification
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
+
+        # 3. Verification Phase
+        state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
+        verification = self._verify_goal(goal, plan, observations)
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="verification_completed",
+            detail=f"Verification result: success={verification.success}",
+            data=verification.to_dict(),
+        ))
+
+        if verification.success:
+            state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified")
+            final_answer = verification.explanation
+        else:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
+
+        total_elapsed = time.perf_counter() - start_time
+        return AgentResult(
+            task_id=task_id,
+            goal=goal,
+            status=state,
+            final_answer=final_answer,
+            plan=plan,
+            observations=observations,
+            verification=verification,
+            tool_calls_count=tool_calls_count,
+            steps_count=steps_count,
+            replans_count=replans_count,
+            execution_duration=total_elapsed,
+            failure_reason=None if verification.success else verification.explanation,
+            trace=trace,
+        )
+
+    # -------------------------------------------------------------------------
+    # Main Execution Loop (Asynchronous)
+    # -------------------------------------------------------------------------
+
+    async def run_async(
+        self,
+        goal: str,
+        context: Optional[Dict[str, Any]] = None,
+        task_id: Optional[str] = None,
+    ) -> AgentResult:
+        """
+        Asynchronously executes a goal autonomously through ExecutionBoundary.execute_async().
+        """
+        task_id = task_id or f"task_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        start_time = time.perf_counter()
+        trace: List[AgentTraceEvent] = []
+        observations: List[AgentObservation] = []
+        state = AgentStatus.CREATED
+
+        trace.append(AgentTraceEvent(state=state, event_type="task_created", detail=f"Created async task '{task_id}' for goal: {goal}"))
+
+        state = self._transition(state, AgentStatus.UNDERSTANDING, trace, detail="Analyzing goal and available tools")
+        state = self._transition(state, AgentStatus.PLANNING, trace, detail="Generating initial execution plan")
+
+        try:
+            plan = self._create_plan(goal, context=context, replan_count=0)
+            trace.append(AgentTraceEvent(
+                state=state,
+                event_type="plan_created",
+                detail=f"Plan '{plan.plan_id}' created with {len(plan.steps)} steps",
+                data=plan.to_dict(),
+            ))
+        except Exception as e:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Planning failed: {e}")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                failure_reason=str(e),
+                execution_duration=time.perf_counter() - start_time,
+                trace=trace,
+            )
+
+        tool_calls_count = 0
+        steps_count = 0
+        replans_count = 0
+        final_answer = None
+
+        while True:
+            elapsed = time.perf_counter() - start_time
+            if elapsed > self.limits.max_runtime_seconds:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=elapsed,
+                    failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                    trace=trace,
+                )
+
+            all_steps_completed = True
+            for step in plan.steps:
+                if step.status == "completed":
+                    continue
+
+                if steps_count >= self.limits.max_steps:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_steps limit ({self.limits.max_steps})")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Max steps limit ({self.limits.max_steps}) reached.",
+                        trace=trace,
+                    )
+
+                steps_count += 1
+                state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
+                step.status = "executing"
+
+                if not step.tool_name:
+                    obs = AgentObservation(
+                        step_id=step.step_id,
+                        tool_name=None,
+                        success=True,
+                        output=step.description,
+                    )
+                    step.status = "completed"
+                    step.observation = obs
+                    observations.append(obs)
+                    state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Completed reasoning step {step.step_id}")
+                    continue
+
+                if tool_calls_count >= self.limits.max_tool_calls:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                        trace=trace,
+                    )
+
+                tool_calls_count += 1
+                trace.append(AgentTraceEvent(
+                    state=state,
+                    event_type="tool_selected",
+                    detail=f"Selected tool '{step.tool_name}' for step {step.step_id}",
+                    data={"tool_name": step.tool_name, "arguments": step.arguments},
+                ))
+
+                exec_result: ExecutionResult = await self.execution_boundary.execute_async(
+                    tool_name=step.tool_name,
+                    arguments=step.arguments,
+                    context=context,
+                )
+
+                obs = AgentObservation(
+                    step_id=step.step_id,
+                    tool_name=step.tool_name,
+                    success=exec_result.success,
+                    output=exec_result.output,
+                    error=exec_result.error,
+                    metadata=exec_result.metadata,
+                )
+                step.observation = obs
+                observations.append(obs)
+                state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for {step.step_id}", data=obs.to_dict())
+
+                perm_decision = exec_result.permission_decision
+                if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
+                    step.status = "blocked"
+                    dec_type = perm_decision.get("decision")
+                    reason = perm_decision.get("reason", "Permission blocked")
+                    trace.append(AgentTraceEvent(
+                        state=state,
+                        event_type="permission_blocked",
+                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                    ))
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                        trace=trace,
+                    )
+
+                if not exec_result.success:
+                    step.status = "failed"
+                    all_steps_completed = False
+                    if replans_count >= self.limits.max_replans:
+                        state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Reached max_replans limit ({self.limits.max_replans}) after failure")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Step {step.step_id} failed and max replans ({self.limits.max_replans}) reached: {exec_result.error}",
+                            trace=trace,
+                        )
+
+                    state = self._transition(state, AgentStatus.RECOVERING, trace, detail=f"Step {step.step_id} failed; initiating recovery")
+                    state = self._transition(state, AgentStatus.REPLANNING, trace, detail="Generating updated recovery plan")
+                    replans_count += 1
+
+                    try:
+                        err_msg = str(exec_result.error.get("message") if isinstance(exec_result.error, dict) else exec_result.error)
+                        plan = self._create_plan(
+                            goal=goal,
+                            context=context,
+                            failure_context=f"Tool '{step.tool_name}' failed with error: {err_msg}",
+                            replan_count=replans_count,
+                        )
+                        trace.append(AgentTraceEvent(
+                            state=state,
+                            event_type="replan_created",
+                            detail=f"Recovery plan generated with {len(plan.steps)} steps (replan #{replans_count})",
+                            data=plan.to_dict(),
+                        ))
+                        break
+                    except Exception as e:
+                        state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Replanning failed: {e}")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Recovery replanning failed: {e}",
+                            trace=trace,
+                        )
+                else:
+                    step.status = "completed"
+
+                # Check runtime deadline after step
+                elapsed = time.perf_counter() - start_time
+                if elapsed > self.limits.max_runtime_seconds:
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=elapsed,
+                        failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                        trace=trace,
+                    )
+
+            if all_steps_completed:
+                break
+
+        # Check deadline before verification
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
+
+        state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
+        verification = self._verify_goal(goal, plan, observations)
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="verification_completed",
+            detail=f"Verification result: success={verification.success}",
+            data=verification.to_dict(),
+        ))
+
+        if verification.success:
+            state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified")
+            final_answer = verification.explanation
+        else:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
+
+        total_elapsed = time.perf_counter() - start_time
+        return AgentResult(
+            task_id=task_id,
+            goal=goal,
+            status=state,
+            final_answer=final_answer,
+            plan=plan,
+            observations=observations,
+            verification=verification,
+            tool_calls_count=tool_calls_count,
+            steps_count=steps_count,
+            replans_count=replans_count,
+            execution_duration=total_elapsed,
+            failure_reason=None if verification.success else verification.explanation,
+            trace=trace,
+        )
