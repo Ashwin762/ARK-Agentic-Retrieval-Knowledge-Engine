@@ -170,6 +170,7 @@ class ExecutionBoundary:
         registry: ToolRegistry,
         permission_engine: PermissionEngine,
         timeout: Optional[float] = None,
+        approval_manager: Optional[Any] = None,
     ):
         if not isinstance(registry, ToolRegistry):
             raise ExecutionInfrastructureError(
@@ -183,6 +184,7 @@ class ExecutionBoundary:
         self._registry = registry
         self._permission_engine = permission_engine
         self._timeout = timeout
+        self._approval_manager = approval_manager
 
     @property
     def registry(self) -> ToolRegistry:
@@ -191,6 +193,10 @@ class ExecutionBoundary:
     @property
     def permission_engine(self) -> PermissionEngine:
         return self._permission_engine
+
+    @property
+    def approval_manager(self) -> Optional[Any]:
+        return self._approval_manager
 
     def execute_request(self, request: ExecutionRequest) -> ExecutionResult:
         """Executes a validated ExecutionRequest synchronously."""
@@ -287,7 +293,33 @@ class ExecutionBoundary:
                 },
             )
 
-        # Step 4: Execute through Tool Registry abstraction ONLY
+        # Step 4: Atomic Approval Consumption (if approval token was used)
+        if request.context and isinstance(request.context, dict):
+            approval_id = request.context.get("approval_id")
+            task_id = request.context.get("task_id", "")
+            appr_mgr = self._approval_manager or getattr(self._permission_engine, "approval_manager", None)
+            if approval_id and appr_mgr is not None:
+                consumed, consume_reason = appr_mgr.consume_approval(
+                    approval_id=str(approval_id),
+                    task_id=str(task_id),
+                    tool_name=request.tool_name,
+                    capability=tool_definition.capability,
+                    risk_level=tool_definition.risk_level,
+                    arguments=request.arguments,
+                )
+                if not consumed:
+                    elapsed = round(time.perf_counter() - start_time, 4)
+                    return ExecutionResult(
+                        success=False,
+                        tool_name=request.tool_name,
+                        request_id=request.request_id,
+                        output=None,
+                        error={"message": f"Approval consumption failed: {consume_reason}", "type": "ApprovalConsumptionError"},
+                        permission_decision=decision,
+                        metadata={"execution_time_seconds": elapsed, "status": "approval_consumption_failed"},
+                    )
+
+        # Step 5: Execute through Tool Registry abstraction ONLY
         try:
             tool_result = self._registry.invoke(request.tool_name, request.arguments)
         except ToolValidationError as e:
@@ -376,7 +408,33 @@ class ExecutionBoundary:
                 },
             )
 
-        # Step 4: Execute through Tool Registry abstraction ONLY
+        # Step 4: Atomic Approval Consumption (if approval token was used)
+        if request.context and isinstance(request.context, dict):
+            approval_id = request.context.get("approval_id")
+            task_id = request.context.get("task_id", "")
+            appr_mgr = self._approval_manager or getattr(self._permission_engine, "approval_manager", None)
+            if approval_id and appr_mgr is not None:
+                consumed, consume_reason = appr_mgr.consume_approval(
+                    approval_id=str(approval_id),
+                    task_id=str(task_id),
+                    tool_name=request.tool_name,
+                    capability=tool_definition.capability,
+                    risk_level=tool_definition.risk_level,
+                    arguments=request.arguments,
+                )
+                if not consumed:
+                    elapsed = round(time.perf_counter() - start_time, 4)
+                    return ExecutionResult(
+                        success=False,
+                        tool_name=request.tool_name,
+                        request_id=request.request_id,
+                        output=None,
+                        error={"message": f"Approval consumption failed: {consume_reason}", "type": "ApprovalConsumptionError"},
+                        permission_decision=decision,
+                        metadata={"execution_time_seconds": elapsed, "status": "approval_consumption_failed"},
+                    )
+
+        # Step 5: Execute through Tool Registry abstraction ONLY
         try:
             tool_result = await self._registry.invoke_async(request.tool_name, request.arguments)
         except ToolValidationError as e:

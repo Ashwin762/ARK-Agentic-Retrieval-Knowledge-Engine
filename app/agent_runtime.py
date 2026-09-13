@@ -48,6 +48,7 @@ class AgentStatus(str, Enum):
     VERIFYING = "verifying"
     RECOVERING = "recovering"
     REPLANNING = "replanning"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
     COMPLETED = "completed"
     FAILED = "failed"
     STOPPED = "stopped"
@@ -58,11 +59,12 @@ _VALID_TRANSITIONS = {
     AgentStatus.CREATED: {AgentStatus.UNDERSTANDING, AgentStatus.PLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.UNDERSTANDING: {AgentStatus.PLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.PLANNING: {AgentStatus.EXECUTING, AgentStatus.VERIFYING, AgentStatus.COMPLETED, AgentStatus.STOPPED, AgentStatus.FAILED},
-    AgentStatus.EXECUTING: {AgentStatus.OBSERVING, AgentStatus.STOPPED, AgentStatus.FAILED},
-    AgentStatus.OBSERVING: {AgentStatus.VERIFYING, AgentStatus.RECOVERING, AgentStatus.EXECUTING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.EXECUTING: {AgentStatus.OBSERVING, AgentStatus.WAITING_FOR_APPROVAL, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.OBSERVING: {AgentStatus.VERIFYING, AgentStatus.RECOVERING, AgentStatus.EXECUTING, AgentStatus.WAITING_FOR_APPROVAL, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.VERIFYING: {AgentStatus.COMPLETED, AgentStatus.RECOVERING, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.RECOVERING: {AgentStatus.REPLANNING, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.REPLANNING: {AgentStatus.EXECUTING, AgentStatus.STOPPED, AgentStatus.FAILED},
+    AgentStatus.WAITING_FOR_APPROVAL: {AgentStatus.EXECUTING, AgentStatus.STOPPED, AgentStatus.FAILED},
     AgentStatus.COMPLETED: set(),  # Terminal
     AgentStatus.FAILED: set(),     # Terminal
     AgentStatus.STOPPED: set(),    # Terminal
@@ -347,6 +349,7 @@ class AgentRuntime:
         tool_registry: ToolRegistry,
         limits: Optional[AgentLimits] = None,
         llm: Optional[Any] = None,
+        approval_manager: Optional[Any] = None,
     ):
         if not isinstance(execution_boundary, ExecutionBoundary):
             raise AgentRuntimeError(
@@ -361,6 +364,7 @@ class AgentRuntime:
         self.tool_registry = tool_registry
         self.limits = limits or AgentLimits()
         self._llm = llm  # Allows test patching; defaults to Model Gateway in practice
+        self.approval_manager = approval_manager or getattr(execution_boundary, "approval_manager", None)
 
     def _get_llm(self, task_type: str = "planning", text_length: int = 500):
         if self._llm is not None:
@@ -694,29 +698,61 @@ class AgentRuntime:
                 # Check if tool execution was blocked by Permission Engine
                 perm_decision = exec_result.permission_decision
                 if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
-                    step.status = "blocked"
                     dec_type = perm_decision.get("decision")
                     reason = perm_decision.get("reason", "Permission blocked")
-                    trace.append(AgentTraceEvent(
-                        state=state,
-                        event_type="permission_blocked",
-                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
-                    ))
-                    # Permission block is authoritative: cannot proceed without authorization
-                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
-                    return AgentResult(
-                        task_id=task_id,
-                        goal=goal,
-                        status=state,
-                        plan=plan,
-                        observations=observations,
-                        tool_calls_count=tool_calls_count,
-                        steps_count=steps_count,
-                        replans_count=replans_count,
-                        execution_duration=time.perf_counter() - start_time,
-                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
-                        trace=trace,
-                    )
+
+                    if dec_type == "ask" and self.approval_manager is not None:
+                        # Create ApprovalRequest for human consent
+                        approval = self.approval_manager.create_request(
+                            task_id=task_id,
+                            tool_name=step.tool_name,
+                            capability=perm_decision.get("capability", "unknown"),
+                            risk_level=perm_decision.get("risk_level", "medium"),
+                            arguments=step.arguments,
+                            reason=reason,
+                        )
+                        step.status = "waiting_for_approval"
+                        trace.append(AgentTraceEvent(
+                            state=AgentStatus.WAITING_FOR_APPROVAL,
+                            event_type="approval_requested",
+                            detail=f"Human approval requested for step {step.step_id} ({step.tool_name}): {reason}",
+                            data={"approval_id": approval.approval_id, "action_hash": approval.action_hash, "approval": approval.to_dict()},
+                        ))
+                        state = self._transition(state, AgentStatus.WAITING_FOR_APPROVAL, trace, detail=f"Suspended awaiting human approval '{approval.approval_id}'")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Awaiting human approval for '{step.tool_name}'.",
+                            trace=trace,
+                        )
+                    else:
+                        step.status = "blocked"
+                        trace.append(AgentTraceEvent(
+                            state=state,
+                            event_type="permission_blocked",
+                            detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                        ))
+                        state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                            trace=trace,
+                        )
 
                 if not exec_result.success:
                     step.status = "failed"
@@ -997,28 +1033,60 @@ class AgentRuntime:
 
                 perm_decision = exec_result.permission_decision
                 if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
-                    step.status = "blocked"
                     dec_type = perm_decision.get("decision")
                     reason = perm_decision.get("reason", "Permission blocked")
-                    trace.append(AgentTraceEvent(
-                        state=state,
-                        event_type="permission_blocked",
-                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
-                    ))
-                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
-                    return AgentResult(
-                        task_id=task_id,
-                        goal=goal,
-                        status=state,
-                        plan=plan,
-                        observations=observations,
-                        tool_calls_count=tool_calls_count,
-                        steps_count=steps_count,
-                        replans_count=replans_count,
-                        execution_duration=time.perf_counter() - start_time,
-                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
-                        trace=trace,
-                    )
+
+                    if dec_type == "ask" and self.approval_manager is not None:
+                        approval = self.approval_manager.create_request(
+                            task_id=task_id,
+                            tool_name=step.tool_name,
+                            capability=perm_decision.get("capability", "unknown"),
+                            risk_level=perm_decision.get("risk_level", "medium"),
+                            arguments=step.arguments,
+                            reason=reason,
+                        )
+                        step.status = "waiting_for_approval"
+                        trace.append(AgentTraceEvent(
+                            state=AgentStatus.WAITING_FOR_APPROVAL,
+                            event_type="approval_requested",
+                            detail=f"Human approval requested for step {step.step_id} ({step.tool_name}): {reason}",
+                            data={"approval_id": approval.approval_id, "action_hash": approval.action_hash, "approval": approval.to_dict()},
+                        ))
+                        state = self._transition(state, AgentStatus.WAITING_FOR_APPROVAL, trace, detail=f"Suspended awaiting human approval '{approval.approval_id}'")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Awaiting human approval for '{step.tool_name}'.",
+                            trace=trace,
+                        )
+                    else:
+                        step.status = "blocked"
+                        trace.append(AgentTraceEvent(
+                            state=state,
+                            event_type="permission_blocked",
+                            detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                        ))
+                        state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                        return AgentResult(
+                            task_id=task_id,
+                            goal=goal,
+                            status=state,
+                            plan=plan,
+                            observations=observations,
+                            tool_calls_count=tool_calls_count,
+                            steps_count=steps_count,
+                            replans_count=replans_count,
+                            execution_duration=time.perf_counter() - start_time,
+                            failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                            trace=trace,
+                        )
 
                 if not exec_result.success:
                     step.status = "failed"
@@ -1129,6 +1197,589 @@ class AgentRuntime:
             final_answer = verification.explanation
         else:
             state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
+
+        total_elapsed = time.perf_counter() - start_time
+        return AgentResult(
+            task_id=task_id,
+            goal=goal,
+            status=state,
+            final_answer=final_answer,
+            plan=plan,
+            observations=observations,
+            verification=verification,
+            tool_calls_count=tool_calls_count,
+            steps_count=steps_count,
+            replans_count=replans_count,
+            execution_duration=total_elapsed,
+            failure_reason=None if verification.success else verification.explanation,
+            trace=trace,
+        )
+
+    # -------------------------------------------------------------------------
+    # Resume Suspended Task Execution (Synchronous)
+    # -------------------------------------------------------------------------
+
+    def resume(
+        self,
+        task_id: str,
+        approval_id: str,
+        goal: str,
+        plan: Optional[AgentPlan] = None,
+        context: Optional[Dict[str, Any]] = None,
+        observations: Optional[List[AgentObservation]] = None,
+        trace: Optional[List[AgentTraceEvent]] = None,
+        tool_calls_count: int = 0,
+        steps_count: int = 0,
+        replans_count: int = 0,
+    ) -> AgentResult:
+        """
+        Resumes execution of a plan that was suspended in WAITING_FOR_APPROVAL status
+        with an approved consent request.
+        """
+        start_time = time.perf_counter()
+        trace = list(trace or [])
+        observations = list(observations or [])
+        state = AgentStatus.WAITING_FOR_APPROVAL
+
+        if not plan or not plan.steps:
+            raise AgentRuntimeError(f"Cannot resume task '{task_id}': No active plan found.")
+
+        # Find the suspended step
+        pending_step = None
+        for step in plan.steps:
+            if step.status == "waiting_for_approval":
+                pending_step = step
+                break
+
+        if not pending_step:
+            for step in plan.steps:
+                if step.status != "completed":
+                    pending_step = step
+                    break
+
+        if not pending_step:
+            raise AgentRuntimeError(f"Cannot resume task '{task_id}': No pending steps waiting for execution.")
+
+        step_context = dict(context or {})
+        step_context["approval_id"] = approval_id
+        step_context["task_id"] = task_id
+
+        # Transition from WAITING_FOR_APPROVAL -> EXECUTING
+        state = self._transition(
+            state,
+            AgentStatus.EXECUTING,
+            trace,
+            detail=f"Resumed execution for step {pending_step.step_id} with approval '{approval_id}'",
+            data={"approval_id": approval_id, "step_id": pending_step.step_id},
+        )
+        pending_step.status = "executing"
+
+        tool_calls_count += 1
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="tool_selected",
+            detail=f"Executing resumed tool '{pending_step.tool_name}' for step {pending_step.step_id}",
+            data={"tool_name": pending_step.tool_name, "arguments": pending_step.arguments, "approval_id": approval_id},
+        ))
+
+        exec_result: ExecutionResult = self.execution_boundary.execute(
+            tool_name=pending_step.tool_name,
+            arguments=pending_step.arguments,
+            context=step_context,
+        )
+
+        obs = AgentObservation(
+            step_id=pending_step.step_id,
+            tool_name=pending_step.tool_name,
+            success=exec_result.success,
+            output=exec_result.output,
+            error=exec_result.error,
+            metadata=exec_result.metadata,
+        )
+        pending_step.observation = obs
+        observations.append(obs)
+        state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for resumed {pending_step.step_id}", data=obs.to_dict())
+
+        if not exec_result.success:
+            pending_step.status = "failed"
+            state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Resumed execution of step {pending_step.step_id} failed: {exec_result.error}")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=time.perf_counter() - start_time,
+                failure_reason=f"Resumed step {pending_step.step_id} failed: {exec_result.error}",
+                trace=trace,
+            )
+
+        pending_step.status = "completed"
+
+        # Continue through any remaining steps in the plan
+        for step in plan.steps:
+            if step.status == "completed":
+                continue
+
+            if steps_count >= self.limits.max_steps:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_steps limit ({self.limits.max_steps})")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Max steps limit ({self.limits.max_steps}) reached.",
+                    trace=trace,
+                )
+
+            steps_count += 1
+            state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
+            step.status = "executing"
+
+            if not step.tool_name:
+                obs = AgentObservation(
+                    step_id=step.step_id,
+                    tool_name=None,
+                    success=True,
+                    output=step.description,
+                )
+                step.status = "completed"
+                step.observation = obs
+                observations.append(obs)
+                state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Completed reasoning step {step.step_id}")
+                continue
+
+            if tool_calls_count >= self.limits.max_tool_calls:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                    trace=trace,
+                )
+
+            tool_calls_count += 1
+            trace.append(AgentTraceEvent(
+                state=state,
+                event_type="tool_selected",
+                detail=f"Selected tool '{step.tool_name}' for step {step.step_id}",
+                data={"tool_name": step.tool_name, "arguments": step.arguments},
+            ))
+
+            exec_result = self.execution_boundary.execute(
+                tool_name=step.tool_name,
+                arguments=step.arguments,
+                context=context,
+            )
+
+            obs = AgentObservation(
+                step_id=step.step_id,
+                tool_name=step.tool_name,
+                success=exec_result.success,
+                output=exec_result.output,
+                error=exec_result.error,
+                metadata=exec_result.metadata,
+            )
+            step.observation = obs
+            observations.append(obs)
+            state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for {step.step_id}", data=obs.to_dict())
+
+            perm_decision = exec_result.permission_decision
+            if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
+                dec_type = perm_decision.get("decision")
+                reason = perm_decision.get("reason", "Permission blocked")
+
+                if dec_type == "ask" and self.approval_manager is not None:
+                    approval = self.approval_manager.create_request(
+                        task_id=task_id,
+                        tool_name=step.tool_name,
+                        capability=perm_decision.get("capability", "unknown"),
+                        risk_level=perm_decision.get("risk_level", "medium"),
+                        arguments=step.arguments,
+                        reason=reason,
+                    )
+                    step.status = "waiting_for_approval"
+                    trace.append(AgentTraceEvent(
+                        state=AgentStatus.WAITING_FOR_APPROVAL,
+                        event_type="approval_requested",
+                        detail=f"Human approval requested for step {step.step_id} ({step.tool_name}): {reason}",
+                        data={"approval_id": approval.approval_id, "action_hash": approval.action_hash, "approval": approval.to_dict()},
+                    ))
+                    state = self._transition(state, AgentStatus.WAITING_FOR_APPROVAL, trace, detail=f"Suspended awaiting human approval '{approval.approval_id}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Awaiting human approval for '{step.tool_name}'.",
+                        trace=trace,
+                    )
+                else:
+                    step.status = "blocked"
+                    trace.append(AgentTraceEvent(
+                        state=state,
+                        event_type="permission_blocked",
+                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                    ))
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                        trace=trace,
+                    )
+
+            if not exec_result.success:
+                step.status = "failed"
+                state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Step {step.step_id} failed during resumed execution")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Step {step.step_id} failed: {exec_result.error}",
+                    trace=trace,
+                )
+            else:
+                step.status = "completed"
+
+        state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
+        verification = self._verify_goal(goal, plan, observations)
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="verification_completed",
+            detail=f"Verification result: success={verification.success}",
+            data=verification.to_dict(),
+        ))
+
+        if verification.success:
+            state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified after approval")
+            final_answer = verification.explanation
+        else:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
+            final_answer = None
+
+        total_elapsed = time.perf_counter() - start_time
+        return AgentResult(
+            task_id=task_id,
+            goal=goal,
+            status=state,
+            final_answer=final_answer,
+            plan=plan,
+            observations=observations,
+            verification=verification,
+            tool_calls_count=tool_calls_count,
+            steps_count=steps_count,
+            replans_count=replans_count,
+            execution_duration=total_elapsed,
+            failure_reason=None if verification.success else verification.explanation,
+            trace=trace,
+        )
+
+    # -------------------------------------------------------------------------
+    # Resume Suspended Task Execution (Asynchronous)
+    # -------------------------------------------------------------------------
+
+    async def resume_async(
+        self,
+        task_id: str,
+        approval_id: str,
+        goal: str,
+        plan: Optional[AgentPlan] = None,
+        context: Optional[Dict[str, Any]] = None,
+        observations: Optional[List[AgentObservation]] = None,
+        trace: Optional[List[AgentTraceEvent]] = None,
+        tool_calls_count: int = 0,
+        steps_count: int = 0,
+        replans_count: int = 0,
+    ) -> AgentResult:
+        """
+        Asynchronously resumes execution of a plan that was suspended in WAITING_FOR_APPROVAL status.
+        """
+        start_time = time.perf_counter()
+        trace = list(trace or [])
+        observations = list(observations or [])
+        state = AgentStatus.WAITING_FOR_APPROVAL
+
+        if not plan or not plan.steps:
+            raise AgentRuntimeError(f"Cannot resume task '{task_id}': No active plan found.")
+
+        pending_step = None
+        for step in plan.steps:
+            if step.status == "waiting_for_approval":
+                pending_step = step
+                break
+
+        if not pending_step:
+            for step in plan.steps:
+                if step.status != "completed":
+                    pending_step = step
+                    break
+
+        if not pending_step:
+            raise AgentRuntimeError(f"Cannot resume task '{task_id}': No pending steps waiting for execution.")
+
+        step_context = dict(context or {})
+        step_context["approval_id"] = approval_id
+        step_context["task_id"] = task_id
+
+        state = self._transition(
+            state,
+            AgentStatus.EXECUTING,
+            trace,
+            detail=f"Async resumed execution for step {pending_step.step_id} with approval '{approval_id}'",
+            data={"approval_id": approval_id, "step_id": pending_step.step_id},
+        )
+        pending_step.status = "executing"
+
+        tool_calls_count += 1
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="tool_selected",
+            detail=f"Executing resumed tool '{pending_step.tool_name}' for step {pending_step.step_id}",
+            data={"tool_name": pending_step.tool_name, "arguments": pending_step.arguments, "approval_id": approval_id},
+        ))
+
+        exec_result: ExecutionResult = await self.execution_boundary.execute_async(
+            tool_name=pending_step.tool_name,
+            arguments=pending_step.arguments,
+            context=step_context,
+        )
+
+        obs = AgentObservation(
+            step_id=pending_step.step_id,
+            tool_name=pending_step.tool_name,
+            success=exec_result.success,
+            output=exec_result.output,
+            error=exec_result.error,
+            metadata=exec_result.metadata,
+        )
+        pending_step.observation = obs
+        observations.append(obs)
+        state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for resumed {pending_step.step_id}", data=obs.to_dict())
+
+        if not exec_result.success:
+            pending_step.status = "failed"
+            state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Async resumed execution of step {pending_step.step_id} failed: {exec_result.error}")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=time.perf_counter() - start_time,
+                failure_reason=f"Resumed step {pending_step.step_id} failed: {exec_result.error}",
+                trace=trace,
+            )
+
+        pending_step.status = "completed"
+
+        # Continue through any remaining steps in the plan
+        for step in plan.steps:
+            if step.status == "completed":
+                continue
+
+            if steps_count >= self.limits.max_steps:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_steps limit ({self.limits.max_steps})")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Max steps limit ({self.limits.max_steps}) reached.",
+                    trace=trace,
+                )
+
+            steps_count += 1
+            state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
+            step.status = "executing"
+
+            if not step.tool_name:
+                obs = AgentObservation(
+                    step_id=step.step_id,
+                    tool_name=None,
+                    success=True,
+                    output=step.description,
+                )
+                step.status = "completed"
+                step.observation = obs
+                observations.append(obs)
+                state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Completed reasoning step {step.step_id}")
+                continue
+
+            if tool_calls_count >= self.limits.max_tool_calls:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                    trace=trace,
+                )
+
+            tool_calls_count += 1
+            trace.append(AgentTraceEvent(
+                state=state,
+                event_type="tool_selected",
+                detail=f"Selected tool '{step.tool_name}' for step {step.step_id}",
+                data={"tool_name": step.tool_name, "arguments": step.arguments},
+            ))
+
+            exec_result = await self.execution_boundary.execute_async(
+                tool_name=step.tool_name,
+                arguments=step.arguments,
+                context=context,
+            )
+
+            obs = AgentObservation(
+                step_id=step.step_id,
+                tool_name=step.tool_name,
+                success=exec_result.success,
+                output=exec_result.output,
+                error=exec_result.error,
+                metadata=exec_result.metadata,
+            )
+            step.observation = obs
+            observations.append(obs)
+            state = self._transition(state, AgentStatus.OBSERVING, trace, detail=f"Recorded observation for {step.step_id}", data=obs.to_dict())
+
+            perm_decision = exec_result.permission_decision
+            if perm_decision and perm_decision.get("decision") in ("ask", "deny"):
+                dec_type = perm_decision.get("decision")
+                reason = perm_decision.get("reason", "Permission blocked")
+
+                if dec_type == "ask" and self.approval_manager is not None:
+                    approval = self.approval_manager.create_request(
+                        task_id=task_id,
+                        tool_name=step.tool_name,
+                        capability=perm_decision.get("capability", "unknown"),
+                        risk_level=perm_decision.get("risk_level", "medium"),
+                        arguments=step.arguments,
+                        reason=reason,
+                    )
+                    step.status = "waiting_for_approval"
+                    trace.append(AgentTraceEvent(
+                        state=AgentStatus.WAITING_FOR_APPROVAL,
+                        event_type="approval_requested",
+                        detail=f"Human approval requested for step {step.step_id} ({step.tool_name}): {reason}",
+                        data={"approval_id": approval.approval_id, "action_hash": approval.action_hash, "approval": approval.to_dict()},
+                    ))
+                    state = self._transition(state, AgentStatus.WAITING_FOR_APPROVAL, trace, detail=f"Suspended awaiting human approval '{approval.approval_id}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Awaiting human approval for '{step.tool_name}'.",
+                        trace=trace,
+                    )
+                else:
+                    step.status = "blocked"
+                    trace.append(AgentTraceEvent(
+                        state=state,
+                        event_type="permission_blocked",
+                        detail=f"Step {step.step_id} blocked by permission ({dec_type.upper()}): {reason}",
+                    ))
+                    state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Halted due to required permission approval / denial for '{step.tool_name}'")
+                    return AgentResult(
+                        task_id=task_id,
+                        goal=goal,
+                        status=state,
+                        plan=plan,
+                        observations=observations,
+                        tool_calls_count=tool_calls_count,
+                        steps_count=steps_count,
+                        replans_count=replans_count,
+                        execution_duration=time.perf_counter() - start_time,
+                        failure_reason=f"Action blocked by policy ({dec_type.upper()}): {reason}",
+                        trace=trace,
+                    )
+
+            if not exec_result.success:
+                step.status = "failed"
+                state = self._transition(state, AgentStatus.FAILED, trace, detail=f"Step {step.step_id} failed during resumed execution")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=time.perf_counter() - start_time,
+                    failure_reason=f"Step {step.step_id} failed: {exec_result.error}",
+                    trace=trace,
+                )
+            else:
+                step.status = "completed"
+
+        state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
+        verification = self._verify_goal(goal, plan, observations)
+        trace.append(AgentTraceEvent(
+            state=state,
+            event_type="verification_completed",
+            detail=f"Verification result: success={verification.success}",
+            data=verification.to_dict(),
+        ))
+
+        if verification.success:
+            state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified after approval")
+            final_answer = verification.explanation
+        else:
+            state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
+            final_answer = None
 
         total_elapsed = time.perf_counter() - start_time
         return AgentResult(

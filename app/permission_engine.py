@@ -278,15 +278,74 @@ class PermissionEngine:
     Evaluates tool invocation authorization against a PermissionPolicy.
     Evaluation is completely local, deterministic, and does NOT execute tools.
     """
-    def __init__(self, policy: Optional[PermissionPolicy] = None):
+    def __init__(
+        self,
+        policy: Optional[PermissionPolicy] = None,
+        approval_manager: Optional[Any] = None,
+    ):
         self._policy = copy.deepcopy(policy) if policy is not None else PermissionPolicy.default()
+        self._approval_manager = approval_manager
 
     @property
     def policy(self) -> PermissionPolicy:
         """Returns a defensive copy of the current policy."""
         return copy.deepcopy(self._policy)
 
+    @property
+    def approval_manager(self) -> Optional[Any]:
+        return self._approval_manager
+
     def evaluate(
+        self,
+        tool_definition: ToolDefinition,
+        arguments: Optional[Dict[str, Any]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> PermissionDecision:
+        """
+        Evaluates authorization for a requested tool invocation.
+        If the policy decision is ASK and a valid, unexpired approval artifact matching
+        the exact action identity is provided in context, the decision transitions to ALLOW.
+        Policy DENY decisions can NEVER be overridden by approval.
+        """
+        base_decision = self._evaluate_policy(tool_definition=tool_definition, arguments=arguments, context=context)
+
+        # Approvals only satisfy ASK decisions; they NEVER override DENY
+        if base_decision.decision == Decision.ASK and context and isinstance(context, dict):
+            approval_id = context.get("approval_id")
+            task_id = context.get("task_id", "")
+            if approval_id and self._approval_manager is not None:
+                is_valid, validation_reason = self._approval_manager.validate_approval(
+                    approval_id=str(approval_id),
+                    task_id=str(task_id),
+                    tool_name=tool_definition.name,
+                    capability=tool_definition.capability,
+                    risk_level=tool_definition.risk_level,
+                    arguments=arguments,
+                )
+                if is_valid:
+                    return PermissionDecision(
+                        decision=Decision.ALLOW,
+                        reason=f"Explicit user approval verified for approval '{approval_id}'.",
+                        capability=tool_definition.capability,
+                        tool_name=tool_definition.name,
+                        risk_level=tool_definition.risk_level,
+                        requires_user_approval=False,
+                        metadata={"approval_id": approval_id, "approved_by_user": True},
+                    )
+                else:
+                    return PermissionDecision(
+                        decision=Decision.ASK,
+                        reason=f"{base_decision.reason} (Provided approval invalid: {validation_reason})",
+                        capability=tool_definition.capability,
+                        tool_name=tool_definition.name,
+                        risk_level=tool_definition.risk_level,
+                        requires_user_approval=True,
+                        metadata={"approval_id": approval_id, "approval_validation_error": validation_reason},
+                    )
+
+        return base_decision
+
+    def _evaluate_policy(
         self,
         tool_definition: ToolDefinition,
         arguments: Optional[Dict[str, Any]] = None,

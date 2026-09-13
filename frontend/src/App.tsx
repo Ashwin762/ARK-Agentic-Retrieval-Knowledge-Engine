@@ -1,13 +1,67 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ChatMessage, HistoryTurn, TraceEvent } from './types/chat';
+import { ApprovalRequestInfo } from './types/approval';
 import { ChatWindow } from './components/ChatWindow';
 import { ChatInput } from './components/ChatInput';
-import { streamChatMessage } from './services/api';
+import { ApprovalCard } from './components/ApprovalCard';
+import {
+  streamChatMessage,
+  listApprovals,
+  approveRequest,
+  denyRequest,
+  resumeTask,
+  cancelTask,
+} from './services/api';
 
 export const App: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalRequestInfo[]>([]);
+
+  // Periodically check for pending approvals from the Local Agent Host
+  const refreshApprovals = async () => {
+    try {
+      const pending = await listApprovals('pending');
+      setApprovals(pending);
+    } catch {
+      // Backend may be offline or not exposing host endpoint in chat-only mode
+    }
+  };
+
+  useEffect(() => {
+    refreshApprovals();
+    const interval = setInterval(refreshApprovals, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleApprove = async (approvalId: string, reason?: string) => {
+    try {
+      const req = await approveRequest(approvalId, reason);
+      // Resume the corresponding task
+      if (req.task_id) {
+        await resumeTask(req.task_id, approvalId);
+      }
+      await refreshApprovals();
+    } catch (err: any) {
+      setGlobalError(`Approval error: ${err.message || String(err)}`);
+      throw err;
+    }
+  };
+
+  const handleDeny = async (approvalId: string, reason?: string) => {
+    try {
+      const req = await denyRequest(approvalId, reason);
+      // Cancel the corresponding task if desired
+      if (req.task_id) {
+        await cancelTask(req.task_id, reason || 'Denied by user');
+      }
+      await refreshApprovals();
+    } catch (err: any) {
+      setGlobalError(`Denial error: ${err.message || String(err)}`);
+      throw err;
+    }
+  };
 
   const handleSendMessage = async (text: string, file?: File | null) => {
     setGlobalError(null);
@@ -80,6 +134,7 @@ export const App: React.FC = () => {
           )
         );
         setIsLoading(false);
+        refreshApprovals();
       },
       // On error
       (err) => {
@@ -98,6 +153,7 @@ export const App: React.FC = () => {
         );
         setGlobalError(err.message || 'ARK server communication error.');
         setIsLoading(false);
+        refreshApprovals();
       },
       file
     );
@@ -117,6 +173,11 @@ export const App: React.FC = () => {
             <p className="brand-subtitle">Agentic Retrieval &amp; Knowledge Engine</p>
           </div>
           <div className="header-actions">
+            {approvals.length > 0 && (
+              <span className="pending-approvals-badge">
+                ⚠️ {approvals.length} Approval{approvals.length > 1 ? 's' : ''} Pending
+              </span>
+            )}
             {messages.length > 0 && (
               <button type="button" className="clear-btn" onClick={handleClear}>
                 🗑️ Clear Chat
@@ -131,6 +192,25 @@ export const App: React.FC = () => {
           <span>⚠️ {globalError}</span>
           <button type="button" onClick={() => setGlobalError(null)}>×</button>
         </div>
+      )}
+
+      {/* Pending Approvals Section */}
+      {approvals.length > 0 && (
+        <section className="approvals-container">
+          <div className="approvals-header">
+            <h3 className="approvals-section-title">Pending Human Consent Requests</h3>
+          </div>
+          <div className="approvals-list">
+            {approvals.map((req) => (
+              <ApprovalCard
+                key={req.approval_id}
+                approval={req}
+                onApprove={handleApprove}
+                onDeny={handleDeny}
+              />
+            ))}
+          </div>
+        </section>
       )}
 
       <main className="chat-main-area">

@@ -47,6 +47,7 @@ class LocalTaskStatus(str, Enum):
     """Status of tasks managed by the Local Agent Host."""
     PENDING = "pending"
     RUNNING = "running"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
     COMPLETED = "completed"
     FAILED = "failed"
     STOPPED = "stopped"
@@ -61,6 +62,12 @@ class HostEventType(str, Enum):
     TASK_FAILED = "task_failed"
     TASK_STOPPED = "task_stopped"
     RUNTIME_TRACE_EVENT = "runtime_trace_event"
+    APPROVAL_REQUESTED = "approval_requested"
+    APPROVAL_APPROVED = "approval_approved"
+    APPROVAL_DENIED = "approval_denied"
+    APPROVAL_EXPIRED = "approval_expired"
+    APPROVAL_CANCELLED = "approval_cancelled"
+    APPROVAL_CONSUMED = "approval_consumed"
 
 
 # Valid state transitions for the host lifecycle
@@ -208,6 +215,7 @@ class LocalAgentTask:
         result: Optional[Union[AgentResult, Dict[str, Any]]] = None,
         error: Optional[str] = None,
         context: Optional[Dict[str, Any]] = None,
+        pending_approval_id: Optional[str] = None,
     ):
         if not isinstance(task_id, str) or not task_id.strip():
             raise InvalidTaskError("task_id must be a non-empty string.")
@@ -223,6 +231,7 @@ class LocalAgentTask:
         self.result = result
         self.error = error
         self.context = context or {}
+        self.pending_approval_id = pending_approval_id
 
     @property
     def is_terminal(self) -> bool:
@@ -248,6 +257,7 @@ class LocalAgentTask:
             "result": result_dict,
             "error": self.error,
             "context": self.context,
+            "pending_approval_id": self.pending_approval_id,
         }
 
 
@@ -265,6 +275,7 @@ class LocalAgentHost:
         self,
         agent_runtime: AgentRuntime,
         config: Optional[HostConfig] = None,
+        approval_manager: Optional[Any] = None,
     ):
         if not isinstance(agent_runtime, AgentRuntime):
             # Allow duck typing for testing/fakes while verifying presence of core execution methods
@@ -276,6 +287,7 @@ class LocalAgentHost:
 
         self.agent_runtime = agent_runtime
         self.config = config or HostConfig()
+        self.approval_manager = approval_manager or getattr(agent_runtime, "approval_manager", None)
         self._status = HostStatus.STOPPED
         self._tasks: Dict[str, LocalAgentTask] = {}
         self._events: List[HostEvent] = []
@@ -502,6 +514,20 @@ class LocalAgentHost:
                     task_id=task.task_id,
                     data={"final_answer": result.final_answer},
                 )
+            elif result.status == AgentStatus.WAITING_FOR_APPROVAL:
+                task.status = LocalTaskStatus.WAITING_FOR_APPROVAL
+                task.error = result.failure_reason or "Awaiting user approval."
+                # Extract approval_id from trace events if present
+                for evt in reversed(result.trace):
+                    if getattr(evt, "event_type", "") == "approval_requested" and getattr(evt, "data", None):
+                        task.pending_approval_id = evt.data.get("approval_id")
+                        break
+                self._emit_event(
+                    event_type=HostEventType.APPROVAL_REQUESTED,
+                    detail=f"Task '{task.task_id}' is waiting for user consent (approval: {task.pending_approval_id})",
+                    task_id=task.task_id,
+                    data={"approval_id": task.pending_approval_id},
+                )
             elif result.status == AgentStatus.STOPPED:
                 task.status = LocalTaskStatus.STOPPED
                 task.error = result.failure_reason or "Task execution was stopped."
@@ -571,6 +597,19 @@ class LocalAgentHost:
                     task_id=task.task_id,
                     data={"final_answer": result.final_answer},
                 )
+            elif result.status == AgentStatus.WAITING_FOR_APPROVAL:
+                task.status = LocalTaskStatus.WAITING_FOR_APPROVAL
+                task.error = result.failure_reason or "Awaiting user approval."
+                for evt in reversed(result.trace):
+                    if getattr(evt, "event_type", "") == "approval_requested" and getattr(evt, "data", None):
+                        task.pending_approval_id = evt.data.get("approval_id")
+                        break
+                self._emit_event(
+                    event_type=HostEventType.APPROVAL_REQUESTED,
+                    detail=f"Task '{task.task_id}' is waiting for user consent (approval: {task.pending_approval_id})",
+                    task_id=task.task_id,
+                    data={"approval_id": task.pending_approval_id},
+                )
             elif result.status == AgentStatus.STOPPED:
                 task.status = LocalTaskStatus.STOPPED
                 task.error = result.failure_reason or "Task execution was stopped."
@@ -600,6 +639,211 @@ class LocalAgentHost:
                 data={"error": str(e)},
             )
 
+        return task
+
+    def resume_task(self, task_id: str, approval_id: str) -> LocalAgentTask:
+        """
+        Resumes a task that was suspended in WAITING_FOR_APPROVAL status with a validated approval.
+        """
+        if not self.is_running:
+            raise HostNotRunningError(f"Cannot resume task; host is in '{self._status.value}' state.")
+        if task_id not in self._tasks:
+            raise TaskNotFoundError(f"Task with ID '{task_id}' was not found.")
+
+        task = self._tasks[task_id]
+        if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL:
+            raise LocalAgentError(
+                f"Cannot resume task '{task_id}' in state '{task.status.value}'. Must be 'waiting_for_approval'."
+            )
+
+        task.status = LocalTaskStatus.RUNNING
+        self._emit_event(
+            event_type=HostEventType.TASK_STARTED,
+            detail=f"Resumed execution for task '{task_id}' with approval '{approval_id}'",
+            task_id=task_id,
+            data={"approval_id": approval_id},
+        )
+
+        try:
+            plan = task.result.plan if task.result else None
+            obs = task.result.observations if task.result else None
+            trace = task.result.trace if task.result else None
+            t_calls = task.result.tool_calls_count if task.result else 0
+            steps = task.result.steps_count if task.result else 0
+            replans = task.result.replans_count if task.result else 0
+
+            result = self.agent_runtime.resume(
+                task_id=task_id,
+                approval_id=approval_id,
+                goal=task.goal,
+                plan=plan,
+                context=task.context,
+                observations=obs,
+                trace=trace,
+                tool_calls_count=t_calls,
+                steps_count=steps,
+                replans_count=replans,
+            )
+            task.result = result
+            task.completed_at = time.time()
+            self._ingest_runtime_trace(task.task_id, result)
+
+            if result.status == AgentStatus.COMPLETED:
+                task.status = LocalTaskStatus.COMPLETED
+                task.pending_approval_id = None
+                self._emit_event(
+                    event_type=HostEventType.TASK_COMPLETED,
+                    detail=f"Task '{task.task_id}' completed successfully after approval",
+                    task_id=task.task_id,
+                    data={"final_answer": result.final_answer},
+                )
+            elif result.status == AgentStatus.STOPPED:
+                task.status = LocalTaskStatus.STOPPED
+                task.error = result.failure_reason or "Task execution was stopped."
+                self._emit_event(
+                    event_type=HostEventType.TASK_STOPPED,
+                    detail=f"Task '{task.task_id}' was stopped: {task.error}",
+                    task_id=task.task_id,
+                    data={"reason": task.error},
+                )
+            else:
+                task.status = LocalTaskStatus.FAILED
+                task.error = result.failure_reason or "Task execution failed."
+                self._emit_event(
+                    event_type=HostEventType.TASK_FAILED,
+                    detail=f"Task '{task.task_id}' failed: {task.error}",
+                    task_id=task.task_id,
+                    data={"error": task.error},
+                )
+        except Exception as e:
+            task.status = LocalTaskStatus.FAILED
+            task.completed_at = time.time()
+            task.error = str(e)
+            self._emit_event(
+                event_type=HostEventType.TASK_FAILED,
+                detail=f"Task '{task.task_id}' resume raised error: {e}",
+                task_id=task.task_id,
+                data={"error": str(e)},
+            )
+
+        return task
+
+    async def resume_task_async(self, task_id: str, approval_id: str) -> LocalAgentTask:
+        """
+        Asynchronously resumes a task in WAITING_FOR_APPROVAL status.
+        """
+        if not self.is_running:
+            raise HostNotRunningError(f"Cannot resume task; host is in '{self._status.value}' state.")
+        if task_id not in self._tasks:
+            raise TaskNotFoundError(f"Task with ID '{task_id}' was not found.")
+
+        task = self._tasks[task_id]
+        if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL:
+            raise LocalAgentError(
+                f"Cannot resume task '{task_id}' in state '{task.status.value}'. Must be 'waiting_for_approval'."
+            )
+
+        task.status = LocalTaskStatus.RUNNING
+        self._emit_event(
+            event_type=HostEventType.TASK_STARTED,
+            detail=f"Async resumed execution for task '{task_id}' with approval '{approval_id}'",
+            task_id=task_id,
+            data={"approval_id": approval_id},
+        )
+
+        try:
+            plan = task.result.plan if task.result else None
+            obs = task.result.observations if task.result else None
+            trace = task.result.trace if task.result else None
+            t_calls = task.result.tool_calls_count if task.result else 0
+            steps = task.result.steps_count if task.result else 0
+            replans = task.result.replans_count if task.result else 0
+
+            result = await self.agent_runtime.resume_async(
+                task_id=task_id,
+                approval_id=approval_id,
+                goal=task.goal,
+                plan=plan,
+                context=task.context,
+                observations=obs,
+                trace=trace,
+                tool_calls_count=t_calls,
+                steps_count=steps,
+                replans_count=replans,
+            )
+            task.result = result
+            task.completed_at = time.time()
+            self._ingest_runtime_trace(task.task_id, result)
+
+            if result.status == AgentStatus.COMPLETED:
+                task.status = LocalTaskStatus.COMPLETED
+                task.pending_approval_id = None
+                self._emit_event(
+                    event_type=HostEventType.TASK_COMPLETED,
+                    detail=f"Task '{task.task_id}' completed successfully after approval",
+                    task_id=task.task_id,
+                    data={"final_answer": result.final_answer},
+                )
+            elif result.status == AgentStatus.STOPPED:
+                task.status = LocalTaskStatus.STOPPED
+                task.error = result.failure_reason or "Task execution was stopped."
+                self._emit_event(
+                    event_type=HostEventType.TASK_STOPPED,
+                    detail=f"Task '{task.task_id}' was stopped: {task.error}",
+                    task_id=task.task_id,
+                    data={"reason": task.error},
+                )
+            else:
+                task.status = LocalTaskStatus.FAILED
+                task.error = result.failure_reason or "Task execution failed."
+                self._emit_event(
+                    event_type=HostEventType.TASK_FAILED,
+                    detail=f"Task '{task.task_id}' failed: {task.error}",
+                    task_id=task.task_id,
+                    data={"error": task.error},
+                )
+        except Exception as e:
+            task.status = LocalTaskStatus.FAILED
+            task.completed_at = time.time()
+            task.error = str(e)
+            self._emit_event(
+                event_type=HostEventType.TASK_FAILED,
+                detail=f"Task '{task.task_id}' async resume raised error: {e}",
+                task_id=task.task_id,
+                data={"error": str(e)},
+            )
+
+        return task
+
+    def cancel_task(self, task_id: str, reason: str = "") -> LocalAgentTask:
+        """
+        Cancels an active or waiting task. If an approval request is pending, cancels it directly.
+        """
+        if task_id not in self._tasks:
+            raise TaskNotFoundError(f"Task with ID '{task_id}' was not found.")
+        task = self._tasks[task_id]
+
+        if task.status == LocalTaskStatus.WAITING_FOR_APPROVAL and task.pending_approval_id and self.approval_manager:
+            try:
+                self.approval_manager.cancel(task.pending_approval_id, reason=reason or "Task cancelled by user.")
+                self._emit_event(
+                    event_type=HostEventType.APPROVAL_CANCELLED,
+                    detail=f"Approval '{task.pending_approval_id}' cancelled with task '{task_id}'",
+                    task_id=task_id,
+                )
+            except Exception:
+                pass
+
+        task.status = LocalTaskStatus.STOPPED
+        task.completed_at = time.time()
+        task.error = reason or "Task cancelled by user."
+        task.pending_approval_id = None
+        self._emit_event(
+            event_type=HostEventType.TASK_STOPPED,
+            detail=f"Task '{task_id}' was cancelled: {task.error}",
+            task_id=task_id,
+            data={"reason": task.error},
+        )
         return task
 
     def get_task(self, task_id: str) -> LocalAgentTask:

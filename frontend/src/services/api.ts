@@ -1,4 +1,5 @@
 import { ChatApiRequest, ChatApiResponse, HistoryTurn, TraceEvent } from '../types/chat';
+import { ApprovalRequestInfo } from '../types/approval';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -135,4 +136,110 @@ export async function streamChatMessage(
   } catch (err: any) {
     onError(err instanceof Error ? err : new Error(String(err)));
   }
+}
+
+// =============================================================================
+// Phase 0.8: Agent Approvals & Control Plane API
+// =============================================================================
+
+export async function listApprovals(
+  status?: string,
+  taskId?: string
+): Promise<ApprovalRequestInfo[]> {
+  const params = new URLSearchParams();
+  if (status) params.append('status', status);
+  if (taskId) params.append('task_id', taskId);
+
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/approvals${query}`);
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function getApproval(approvalId: string): Promise<ApprovalRequestInfo> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/approvals/${approvalId}`);
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function approveRequest(
+  approvalId: string,
+  reason?: string
+): Promise<ApprovalRequestInfo> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/approvals/${approvalId}/approve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ reason }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function denyRequest(
+  approvalId: string,
+  reason?: string
+): Promise<ApprovalRequestInfo> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/approvals/${approvalId}/deny`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ reason }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function resumeTask(taskId: string, approvalId: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${taskId}/resume`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ approval_id: approvalId }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function cancelTask(taskId: string, reason?: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${taskId}/cancel`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ reason }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
 }

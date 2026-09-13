@@ -1,5 +1,5 @@
 """
-ARK Secure Control Plane ↔ Local Agent Communication — Phase 0.7.
+ARK Secure Control Plane ↔ Local Agent Communication — Phase 0.7 & 0.8.
 
 Provides the secure communication and transport adapter layer connecting
 the ARK Control Plane (Web App) to the ARK Execution Plane (LocalAgentHost).
@@ -12,6 +12,7 @@ Core Responsibilities:
   5. Strict local loopback enforcement (rejecting external / WAN connections).
   6. Constant-time secure local token authentication when configured.
   7. Forwarding bounded host and runtime trace events without unmanaged loops.
+  8. Exposing secure human approval endpoints (GET, approve, deny, resume, cancel) for ASK decisions.
 
 Architectural Invariants:
   - The communication layer is NOT an execution layer.
@@ -47,6 +48,14 @@ from app.local_agent import (
     InvalidTaskError,
     TaskNotFoundError as HostTaskNotFoundError,
     HostConfigError,
+)
+from app.approval_manager import (
+    ApprovalManager,
+    ApprovalRequest,
+    ApprovalStatus,
+    ApprovalNotFoundError,
+    ApprovalStateError,
+    ActionBindingError,
 )
 
 
@@ -138,6 +147,46 @@ class ControlPlaneClient(ABC):
         """Retrieves recorded host and runtime events."""
         pass
 
+    @abstractmethod
+    def list_approvals(
+        self,
+        status: Optional[str] = None,
+        task_id: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Lists pending or resolved approval requests."""
+        pass
+
+    @abstractmethod
+    def get_approval(self, approval_id: str) -> Dict[str, Any]:
+        """Retrieves an approval request by approval_id."""
+        pass
+
+    @abstractmethod
+    def approve(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        """Grants user approval for a pending consent request."""
+        pass
+
+    @abstractmethod
+    def deny(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        """Rejects user consent for a pending request."""
+        pass
+
+    @abstractmethod
+    def resume_task(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        """Resumes execution of a task suspended in WAITING_FOR_APPROVAL."""
+        pass
+
+    @abstractmethod
+    async def resume_task_async(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        """Asynchronously resumes execution of a task in WAITING_FOR_APPROVAL."""
+        pass
+
+    @abstractmethod
+    def cancel_task(self, task_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        """Cancels an active or waiting task."""
+        pass
+
 
 # =============================================================================
 # 3. Direct In-Process Adapter
@@ -214,6 +263,87 @@ class DirectAgentClient(ControlPlaneClient):
     ) -> List[Dict[str, Any]]:
         return [e.to_dict() for e in self.host.get_events(task_id=task_id, limit=limit)]
 
+    def list_approvals(
+        self,
+        status: Optional[str] = None,
+        task_id: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        if not self.host.approval_manager:
+            return []
+        reqs = self.host.approval_manager.list_requests(task_id=task_id, status=status, limit=limit)
+        return [r.to_dict() for r in reqs]
+
+    def get_approval(self, approval_id: str) -> Dict[str, Any]:
+        if not self.host.approval_manager:
+            raise TaskTransportError("Approval manager not configured on host.")
+        try:
+            req = self.host.approval_manager.get_request(approval_id)
+            return req.to_dict()
+        except ApprovalNotFoundError as e:
+            raise TaskTransportError(str(e))
+
+    def approve(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        if not self.host.approval_manager:
+            raise TaskTransportError("Approval manager not configured on host.")
+        try:
+            req = self.host.approval_manager.approve(approval_id, reason=reason or "")
+            self.host._emit_event(
+                event_type=HostEventType.APPROVAL_APPROVED,
+                detail=f"Approval '{approval_id}' approved by user",
+                task_id=req.task_id,
+                data={"approval_id": approval_id},
+            )
+            return req.to_dict()
+        except Exception as e:
+            raise TaskTransportError(f"Approval failed: {e}")
+
+    def deny(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        if not self.host.approval_manager:
+            raise TaskTransportError("Approval manager not configured on host.")
+        try:
+            req = self.host.approval_manager.deny(approval_id, reason=reason or "")
+            self.host._emit_event(
+                event_type=HostEventType.APPROVAL_DENIED,
+                detail=f"Approval '{approval_id}' denied by user: {reason or 'No reason given'}",
+                task_id=req.task_id,
+                data={"approval_id": approval_id, "reason": reason},
+            )
+            return req.to_dict()
+        except Exception as e:
+            raise TaskTransportError(f"Denial failed: {e}")
+
+    def resume_task(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        try:
+            task = self.host.resume_task(task_id, approval_id)
+            return task.to_dict()
+        except HostNotRunningError as e:
+            raise HostUnavailableError(str(e))
+        except HostTaskNotFoundError as e:
+            raise TaskTransportError(str(e))
+        except Exception as e:
+            raise TaskTransportError(f"Task resume failed: {e}")
+
+    async def resume_task_async(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        try:
+            task = await self.host.resume_task_async(task_id, approval_id)
+            return task.to_dict()
+        except HostNotRunningError as e:
+            raise HostUnavailableError(str(e))
+        except HostTaskNotFoundError as e:
+            raise TaskTransportError(str(e))
+        except Exception as e:
+            raise TaskTransportError(f"Async task resume failed: {e}")
+
+    def cancel_task(self, task_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        try:
+            task = self.host.cancel_task(task_id, reason=reason or "")
+            return task.to_dict()
+        except HostTaskNotFoundError as e:
+            raise TaskTransportError(str(e))
+        except Exception as e:
+            raise TaskTransportError(f"Task cancellation failed: {e}")
+
 
 # =============================================================================
 # 4. HTTP / REST & SSE Transport Adapter (FastAPI Router)
@@ -226,6 +356,22 @@ class TaskSubmitRequest(BaseModel):
     task_id: Optional[str] = Field(default=None, description="Optional custom task identifier.")
 
 
+class ApprovalDecisionRequest(BaseModel):
+    """Request schema for approving or denying an approval request."""
+    reason: Optional[str] = Field(default=None, description="Optional human rationale for decision.")
+    approved_by: Optional[str] = Field(default=None, description="Optional approver identity.")
+
+
+class TaskResumeRequest(BaseModel):
+    """Request schema for resuming an approval-suspended task."""
+    approval_id: str = Field(..., description="The ID of the approved consent request.")
+
+
+class TaskCancelRequest(BaseModel):
+    """Request schema for cancelling a task."""
+    reason: Optional[str] = Field(default=None, description="Optional cancellation reason.")
+
+
 ALLOWED_LOOPBACK_ORIGINS = {"127.0.0.1", "localhost", "::1", "testclient"}
 
 
@@ -235,7 +381,7 @@ def create_agent_api_router(
 ) -> APIRouter:
     """
     Creates a FastAPI APIRouter exposing safe, loopback-only Control Plane endpoints.
-    Exposes only agent/task-level operations; zero tool execution routes.
+    Exposes only agent/task-level operations and approval management; zero tool execution routes.
     """
     router = APIRouter(prefix=prefix, tags=["Agent Control Plane"])
 
@@ -331,6 +477,163 @@ def create_agent_api_router(
         tasks = host.list_tasks(limit=limit)
         return [t.to_dict() for t in tasks]
 
+    @router.post("/tasks/{task_id}/resume")
+    def resume_task(
+        task_id: str,
+        payload: TaskResumeRequest,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Resumes execution of a task that is waiting for approval."""
+        if not host.is_running:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Local Agent Host is not running (status: {host.status.value}).",
+            )
+        try:
+            task = host.resume_task(task_id=task_id, approval_id=payload.approval_id)
+            return task.to_dict()
+        except HostTaskNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Task '{task_id}' not found.",
+            )
+        except HostNotRunningError as e:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    @router.post("/tasks/{task_id}/cancel")
+    def cancel_task(
+        task_id: str,
+        payload: Optional[TaskCancelRequest] = None,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Cancels an active or waiting task."""
+        try:
+            reason = payload.reason if payload else ""
+            task = host.cancel_task(task_id=task_id, reason=reason or "")
+            return task.to_dict()
+        except HostTaskNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Task '{task_id}' not found.",
+            )
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    @router.get("/approvals")
+    def list_approvals(
+        status_filter: Optional[str] = Query(None, alias="status"),
+        task_id: Optional[str] = Query(None),
+        limit: Optional[int] = Query(None, ge=1, le=500),
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Lists pending or resolved approval requests."""
+        if not host.approval_manager:
+            return []
+        reqs = host.approval_manager.list_requests(
+            task_id=task_id,
+            status=status_filter,
+            limit=limit,
+        )
+        return [r.to_dict() for r in reqs]
+
+    @router.get("/approvals/{approval_id}")
+    def get_approval(
+        approval_id: str,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Retrieves a single approval request by approval_id."""
+        if not host.approval_manager:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Approval manager not configured on host.",
+            )
+        try:
+            req = host.approval_manager.get_request(approval_id)
+            return req.to_dict()
+        except ApprovalNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Approval request '{approval_id}' not found.",
+            )
+
+    @router.post("/approvals/{approval_id}/approve")
+    def approve_request(
+        approval_id: str,
+        payload: Optional[ApprovalDecisionRequest] = None,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Grants human approval for a pending consent request."""
+        if not host.approval_manager:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Approval manager not configured on host.",
+            )
+        reason = payload.reason if payload else ""
+        try:
+            req = host.approval_manager.approve(approval_id=approval_id, reason=reason or "")
+            host._emit_event(
+                event_type=HostEventType.APPROVAL_APPROVED,
+                detail=f"Approval '{approval_id}' approved by user",
+                task_id=req.task_id,
+                data={"approval_id": approval_id, "reason": reason},
+            )
+            return req.to_dict()
+        except ApprovalNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Approval request '{approval_id}' not found.",
+            )
+        except ApprovalStateError as e:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(e),
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e),
+            )
+
+    @router.post("/approvals/{approval_id}/deny")
+    def deny_request(
+        approval_id: str,
+        payload: Optional[ApprovalDecisionRequest] = None,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Denies human approval for a pending consent request."""
+        if not host.approval_manager:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Approval manager not configured on host.",
+            )
+        reason = payload.reason if payload else ""
+        try:
+            req = host.approval_manager.deny(approval_id=approval_id, reason=reason or "")
+            host._emit_event(
+                event_type=HostEventType.APPROVAL_DENIED,
+                detail=f"Approval '{approval_id}' denied by user: {reason or 'No reason given'}",
+                task_id=req.task_id,
+                data={"approval_id": approval_id, "reason": reason},
+            )
+            return req.to_dict()
+        except ApprovalNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Approval request '{approval_id}' not found.",
+            )
+        except ApprovalStateError as e:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(e),
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e),
+            )
+
     @router.get("/events")
     def get_events(
         task_id: Optional[str] = Query(None),
@@ -351,7 +654,6 @@ def create_agent_api_router(
         Forwards bounded host events cleanly without unmanaged execution loops.
         """
         async def event_generator() -> AsyncGenerator[str, None]:
-            # Send initial snapshot of existing events for this task
             existing = host.get_events(task_id=task_id)
             for evt in existing:
                 yield f"event: {evt.event_type}\ndata: {json.dumps(evt.to_dict())}\n\n"
@@ -429,6 +731,8 @@ class HttpAgentClient(ControlPlaneClient):
             raise TaskTransportError(f"Resource not found: {resp.text}")
         if resp.status_code == 400:
             raise MalformedRequestError(f"Bad request: {resp.text}")
+        if resp.status_code == 409:
+            raise TaskTransportError(f"Conflict: {resp.text}")
         if resp.status_code == 503:
             raise HostUnavailableError(f"Host unavailable: {resp.text}")
         if resp.status_code >= 400:
@@ -454,7 +758,6 @@ class HttpAgentClient(ControlPlaneClient):
         context: Optional[Dict[str, Any]] = None,
         task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        # Synchronously dispatches over HTTP transport in current phase
         return self.submit_task(goal=goal, context=context, task_id=task_id)
 
     def get_task(self, task_id: str) -> Dict[str, Any]:
@@ -476,3 +779,41 @@ class HttpAgentClient(ControlPlaneClient):
             params.append(f"limit={limit}")
         endpoint = "/api/v1/agent/events" + (f"?{'&'.join(params)}" if params else "")
         return self._request("GET", endpoint)
+
+    def list_approvals(
+        self,
+        status: Optional[str] = None,
+        task_id: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        params = []
+        if status:
+            params.append(f"status={status}")
+        if task_id:
+            params.append(f"task_id={task_id}")
+        if limit:
+            params.append(f"limit={limit}")
+        endpoint = "/api/v1/agent/approvals" + (f"?{'&'.join(params)}" if params else "")
+        return self._request("GET", endpoint)
+
+    def get_approval(self, approval_id: str) -> Dict[str, Any]:
+        return self._request("GET", f"/api/v1/agent/approvals/{approval_id}")
+
+    def approve(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        payload = {"reason": reason}
+        return self._request("POST", f"/api/v1/agent/approvals/{approval_id}/approve", json_data=payload)
+
+    def deny(self, approval_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        payload = {"reason": reason}
+        return self._request("POST", f"/api/v1/agent/approvals/{approval_id}/deny", json_data=payload)
+
+    def resume_task(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        payload = {"approval_id": approval_id}
+        return self._request("POST", f"/api/v1/agent/tasks/{task_id}/resume", json_data=payload)
+
+    async def resume_task_async(self, task_id: str, approval_id: str) -> Dict[str, Any]:
+        return self.resume_task(task_id=task_id, approval_id=approval_id)
+
+    def cancel_task(self, task_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+        payload = {"reason": reason}
+        return self._request("POST", f"/api/v1/agent/tasks/{task_id}/cancel", json_data=payload)
