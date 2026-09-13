@@ -1,0 +1,532 @@
+"""
+ARK Permission Engine — provider-independent authorization and policy evaluation layer.
+
+Evaluates whether requested tool invocations are ALLOWED, REQUIRE USER APPROVAL (ASK),
+or are DENIED based on capability allowlists, risk thresholds, and tool overrides.
+
+Architectural Boundary:
+- Evaluates authorization ONLY.
+- Does NOT execute tools.
+- Does NOT prompt the user or handle interactive consent UI.
+- Does NOT trust arbitrary context flags.
+"""
+
+from enum import Enum
+from typing import Any, Dict, List, Optional, Set, Union
+import copy
+
+from app.tool_registry import Capabilities, RiskLevel, ToolDefinition
+
+
+# =============================================================================
+# 1. Decision Enum & Risk Ranking
+# =============================================================================
+
+class Decision(str, Enum):
+    """Permission evaluation decision outcomes."""
+    ALLOW = "allow"
+    ASK = "ask"
+    DENY = "deny"
+
+
+# Numeric ordering of risk levels for strict threshold comparison
+_RISK_RANK: Dict[RiskLevel, int] = {
+    RiskLevel.LOW: 1,
+    RiskLevel.MEDIUM: 2,
+    RiskLevel.HIGH: 3,
+    RiskLevel.CRITICAL: 4,
+}
+
+
+def _get_risk_rank(risk: Union[RiskLevel, str]) -> int:
+    """Returns the numeric rank of a risk level (higher = more dangerous)."""
+    if isinstance(risk, str):
+        try:
+            risk = RiskLevel(risk.lower())
+        except ValueError:
+            return 3  # Treat unrecognized risk strings conservatively as HIGH
+    return _RISK_RANK.get(risk, 3)
+
+
+# =============================================================================
+# 2. Error Hierarchy
+# =============================================================================
+
+class PermissionEngineError(Exception):
+    """Base exception for permission engine operations."""
+    pass
+
+
+class PermissionPolicyError(PermissionEngineError):
+    """Raised when a permission policy is misconfigured or invalid."""
+    pass
+
+
+class PermissionEvaluationError(PermissionEngineError):
+    """Raised when evaluation inputs are invalid."""
+    pass
+
+
+# =============================================================================
+# 3. Decision Model
+# =============================================================================
+
+class PermissionDecision:
+    """
+    Structured, serializable authorization decision returned by the Permission Engine.
+    """
+    def __init__(
+        self,
+        decision: Union[Decision, str],
+        reason: str,
+        capability: str,
+        tool_name: str,
+        risk_level: Union[RiskLevel, str],
+        requires_user_approval: Optional[bool] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        if isinstance(decision, str):
+            try:
+                self.decision = Decision(decision.lower())
+            except ValueError:
+                valid = [d.value for d in Decision]
+                raise PermissionEvaluationError(f"Invalid decision '{decision}'. Must be one of {valid}.")
+        elif isinstance(decision, Decision):
+            self.decision = decision
+        else:
+            raise PermissionEvaluationError(f"Decision must be Decision enum or str, got '{type(decision).__name__}'.")
+
+        self.reason = str(reason).strip()
+        self.capability = str(capability).strip()
+        self.tool_name = str(tool_name).strip()
+        self.risk_level = risk_level.value if isinstance(risk_level, RiskLevel) else str(risk_level).lower()
+
+        # By default, decision == ASK implies requires_user_approval = True
+        if requires_user_approval is not None:
+            self.requires_user_approval = bool(requires_user_approval)
+        else:
+            self.requires_user_approval = (self.decision == Decision.ASK)
+
+        self.metadata = metadata or {}
+
+    @property
+    def is_allowed(self) -> bool:
+        """Convenience check: True if tool invocation is directly allowed."""
+        return self.decision == Decision.ALLOW
+
+    @property
+    def is_denied(self) -> bool:
+        """Convenience check: True if tool invocation is denied."""
+        return self.decision == Decision.DENY
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes decision for logging, audit, and agent consumption."""
+        return {
+            "decision": self.decision.value,
+            "reason": self.reason,
+            "capability": self.capability,
+            "tool_name": self.tool_name,
+            "risk_level": self.risk_level,
+            "requires_user_approval": self.requires_user_approval,
+            "metadata": self.metadata,
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"<PermissionDecision decision='{self.decision.value}' "
+            f"tool='{self.tool_name}' capability='{self.capability}' "
+            f"risk='{self.risk_level}' approval={self.requires_user_approval}>"
+        )
+
+
+# =============================================================================
+# 4. Policy Model
+# =============================================================================
+
+class PermissionPolicy:
+    """
+    Configurable authorization policy defining capability sets, risk thresholds,
+    and per-tool overrides. Implements defensive copies to prevent mutation during evaluation.
+    """
+    def __init__(
+        self,
+        allowed_capabilities: Optional[Union[Set[str], List[str]]] = None,
+        approval_required_capabilities: Optional[Union[Set[str], List[str]]] = None,
+        denied_capabilities: Optional[Union[Set[str], List[str]]] = None,
+        max_auto_allow_risk: Union[RiskLevel, str] = RiskLevel.LOW,
+        unknown_capability_requires_approval: bool = True,
+        unknown_tool_requires_approval: bool = True,
+        tool_overrides: Optional[Dict[str, Union[Decision, str]]] = None,
+        default_decision: Union[Decision, str] = Decision.ASK,
+    ):
+        # Defensive set copies
+        self.allowed_capabilities: Set[str] = set(allowed_capabilities) if allowed_capabilities else set()
+        self.approval_required_capabilities: Set[str] = (
+            set(approval_required_capabilities) if approval_required_capabilities else set()
+        )
+        self.denied_capabilities: Set[str] = set(denied_capabilities) if denied_capabilities else set()
+
+        # Risk threshold validation
+        if isinstance(max_auto_allow_risk, str):
+            try:
+                self.max_auto_allow_risk = RiskLevel(max_auto_allow_risk.lower())
+            except ValueError:
+                valid = [r.value for r in RiskLevel]
+                raise PermissionPolicyError(f"Invalid max_auto_allow_risk '{max_auto_allow_risk}'. Must be one of {valid}.")
+        elif isinstance(max_auto_allow_risk, RiskLevel):
+            self.max_auto_allow_risk = max_auto_allow_risk
+        else:
+            raise PermissionPolicyError("max_auto_allow_risk must be a RiskLevel instance or string.")
+
+        self.unknown_capability_requires_approval = bool(unknown_capability_requires_approval)
+        self.unknown_tool_requires_approval = bool(unknown_tool_requires_approval)
+
+        # Tool overrides validation and defensive copy
+        self.tool_overrides: Dict[str, Decision] = {}
+        if tool_overrides:
+            if not isinstance(tool_overrides, dict):
+                raise PermissionPolicyError("tool_overrides must be a dictionary of {tool_name: decision}.")
+            for t_name, override_val in tool_overrides.items():
+                if not isinstance(t_name, str) or not t_name.strip():
+                    raise PermissionPolicyError("Tool override name must be a non-empty string.")
+                if isinstance(override_val, str):
+                    try:
+                        self.tool_overrides[t_name.strip()] = Decision(override_val.lower())
+                    except ValueError:
+                        valid = [d.value for d in Decision]
+                        raise PermissionPolicyError(
+                            f"Invalid override decision '{override_val}' for tool '{t_name}'. Must be one of {valid}."
+                        )
+                elif isinstance(override_val, Decision):
+                    self.tool_overrides[t_name.strip()] = override_val
+                else:
+                    raise PermissionPolicyError(f"Invalid override value for tool '{t_name}'.")
+
+        # Default decision validation
+        if isinstance(default_decision, str):
+            try:
+                self.default_decision = Decision(default_decision.lower())
+            except ValueError:
+                valid = [d.value for d in Decision]
+                raise PermissionPolicyError(f"Invalid default_decision '{default_decision}'. Must be one of {valid}.")
+        elif isinstance(default_decision, Decision):
+            self.default_decision = default_decision
+        else:
+            raise PermissionPolicyError("default_decision must be a Decision instance or string.")
+
+    @classmethod
+    def default(cls) -> "PermissionPolicy":
+        """
+        Constructs the standard secure default ARK permission policy:
+        - Read-only filesystem and graph capabilities are automatically allowed (up to LOW risk).
+        - Mutations, code execution, and MCP invocations require user approval.
+        - Destructive system actions are explicitly denied.
+        - Unknown capabilities require approval.
+        """
+        return cls(
+            allowed_capabilities={
+                Capabilities.FILESYSTEM_READ,
+                Capabilities.FILESYSTEM_SEARCH,
+                Capabilities.FILESYSTEM_LIST,
+                Capabilities.KNOWLEDGE_GRAPH_READ,
+            },
+            approval_required_capabilities={
+                Capabilities.FILESYSTEM_WRITE,
+                Capabilities.PYTHON_EXECUTE,
+                Capabilities.CODE_ANALYZE,
+                Capabilities.MCP_INVOKE,
+            },
+            denied_capabilities={
+                "system.shutdown",
+                "system.reboot",
+                "system.format",
+            },
+            max_auto_allow_risk=RiskLevel.LOW,
+            unknown_capability_requires_approval=True,
+            unknown_tool_requires_approval=True,
+            default_decision=Decision.ASK,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Returns JSON-serializable dictionary representation of policy configuration."""
+        return {
+            "allowed_capabilities": sorted(list(self.allowed_capabilities)),
+            "approval_required_capabilities": sorted(list(self.approval_required_capabilities)),
+            "denied_capabilities": sorted(list(self.denied_capabilities)),
+            "max_auto_allow_risk": self.max_auto_allow_risk.value,
+            "unknown_capability_requires_approval": self.unknown_capability_requires_approval,
+            "unknown_tool_requires_approval": self.unknown_tool_requires_approval,
+            "tool_overrides": {k: v.value for k, v in self.tool_overrides.items()},
+            "default_decision": self.default_decision.value,
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"<PermissionPolicy allowed={len(self.allowed_capabilities)} "
+            f"approval={len(self.approval_required_capabilities)} "
+            f"denied={len(self.denied_capabilities)} "
+            f"max_risk='{self.max_auto_allow_risk.value}'>"
+        )
+
+
+# =============================================================================
+# 5. Permission Engine
+# =============================================================================
+
+class PermissionEngine:
+    """
+    Evaluates tool invocation authorization against a PermissionPolicy.
+    Evaluation is completely local, deterministic, and does NOT execute tools.
+    """
+    def __init__(self, policy: Optional[PermissionPolicy] = None):
+        self._policy = copy.deepcopy(policy) if policy is not None else PermissionPolicy.default()
+
+    @property
+    def policy(self) -> PermissionPolicy:
+        """Returns a defensive copy of the current policy."""
+        return copy.deepcopy(self._policy)
+
+    def evaluate(
+        self,
+        tool_definition: ToolDefinition,
+        arguments: Optional[Dict[str, Any]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> PermissionDecision:
+        """
+        Evaluates authorization for a requested tool invocation.
+        Precedence:
+          1. Explicit tool DENY override
+          2. Explicit capability DENY
+          3. CRITICAL risk protection (never automatically allowed)
+          4. Explicit tool ASK override
+          5. Explicit capability ASK / approval requirement
+          6. Explicit tool ALLOW override (checked against risk ceiling)
+          7. Allowed capability (checked against risk ceiling)
+          8. Unknown capability policy (ASK or DENY)
+          9. Default policy decision
+        """
+        if not isinstance(tool_definition, ToolDefinition):
+            raise PermissionEvaluationError(
+                f"Expected ToolDefinition instance, got '{type(tool_definition).__name__}'."
+            )
+
+        tool_name = tool_definition.name
+        capability = tool_definition.capability
+        risk_level = tool_definition.risk_level
+        tool_risk_rank = _get_risk_rank(risk_level)
+        max_allow_rank = _get_risk_rank(self._policy.max_auto_allow_risk)
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 1: Explicit tool DENY override
+        # ---------------------------------------------------------------------
+        if tool_name in self._policy.tool_overrides:
+            override = self._policy.tool_overrides[tool_name]
+            if override == Decision.DENY:
+                return PermissionDecision(
+                    decision=Decision.DENY,
+                    reason=f"Tool '{tool_name}' is explicitly denied by policy override.",
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 2: Explicit capability DENY
+        # ---------------------------------------------------------------------
+        if capability in self._policy.denied_capabilities:
+            return PermissionDecision(
+                decision=Decision.DENY,
+                reason=f"Capability '{capability}' is explicitly denied by policy.",
+                capability=capability,
+                tool_name=tool_name,
+                risk_level=risk_level,
+            )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 3: CRITICAL risk protection
+        # CRITICAL tools must never be automatically allowed under any policy.
+        # ---------------------------------------------------------------------
+        if risk_level == RiskLevel.CRITICAL:
+            return PermissionDecision(
+                decision=Decision.ASK,
+                reason=(
+                    f"Tool '{tool_name}' carries CRITICAL risk and cannot be automatically "
+                    "allowed; requires explicit user approval."
+                ),
+                capability=capability,
+                tool_name=tool_name,
+                risk_level=risk_level,
+                requires_user_approval=True,
+            )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 4: Explicit tool ASK override
+        # ---------------------------------------------------------------------
+        if tool_name in self._policy.tool_overrides:
+            override = self._policy.tool_overrides[tool_name]
+            if override == Decision.ASK:
+                return PermissionDecision(
+                    decision=Decision.ASK,
+                    reason=f"Tool '{tool_name}' is explicitly configured to require user approval.",
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=True,
+                )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 5: Explicit tool ALLOW override (with risk ceiling check)
+        # ---------------------------------------------------------------------
+        if tool_name in self._policy.tool_overrides:
+            override = self._policy.tool_overrides[tool_name]
+            if override == Decision.ALLOW:
+                if tool_risk_rank <= max_allow_rank:
+                    return PermissionDecision(
+                        decision=Decision.ALLOW,
+                        reason=f"Tool '{tool_name}' is explicitly allowed by policy override.",
+                        capability=capability,
+                        tool_name=tool_name,
+                        risk_level=risk_level,
+                        requires_user_approval=False,
+                    )
+                else:
+                    return PermissionDecision(
+                        decision=Decision.ASK,
+                        reason=(
+                            f"Tool '{tool_name}' has an ALLOW override, but its risk level "
+                            f"'{risk_level.value}' exceeds max_auto_allow_risk '{self._policy.max_auto_allow_risk.value}'."
+                        ),
+                        capability=capability,
+                        tool_name=tool_name,
+                        risk_level=risk_level,
+                        requires_user_approval=True,
+                    )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 6: Explicit capability ASK / approval requirement
+        # ---------------------------------------------------------------------
+        if capability in self._policy.approval_required_capabilities:
+            return PermissionDecision(
+                decision=Decision.ASK,
+                reason=f"Capability '{capability}' requires user approval by policy.",
+                capability=capability,
+                tool_name=tool_name,
+                risk_level=risk_level,
+                requires_user_approval=True,
+            )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 7: Allowed capability (with risk ceiling check)
+        # ---------------------------------------------------------------------
+        if capability in self._policy.allowed_capabilities:
+            if tool_risk_rank <= max_allow_rank:
+                return PermissionDecision(
+                    decision=Decision.ALLOW,
+                    reason=(
+                        f"Capability '{capability}' is allowed by policy and risk level "
+                        f"'{risk_level.value}' is within auto-allow threshold '{self._policy.max_auto_allow_risk.value}'."
+                    ),
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=False,
+                )
+            else:
+                return PermissionDecision(
+                    decision=Decision.ASK,
+                    reason=(
+                        f"Capability '{capability}' is allowed, but tool '{tool_name}' risk level "
+                        f"'{risk_level.value}' exceeds max_auto_allow_risk '{self._policy.max_auto_allow_risk.value}'."
+                    ),
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=True,
+                )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 8: Unknown capability policy
+        # ---------------------------------------------------------------------
+        is_known_cap = (
+            capability in self._policy.allowed_capabilities
+            or capability in self._policy.approval_required_capabilities
+            or capability in self._policy.denied_capabilities
+        )
+        if not is_known_cap:
+            if self._policy.unknown_capability_requires_approval:
+                return PermissionDecision(
+                    decision=Decision.ASK,
+                    reason=f"Capability '{capability}' is unrecognized by policy and requires user approval by default.",
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=True,
+                )
+            else:
+                return PermissionDecision(
+                    decision=Decision.DENY,
+                    reason=f"Capability '{capability}' is unrecognized and denied by default policy.",
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                )
+
+        # ---------------------------------------------------------------------
+        # Precedence Step 9: Default decision fallback
+        # ---------------------------------------------------------------------
+        default_dec = self._policy.default_decision
+        if default_dec == Decision.ALLOW:
+            if tool_risk_rank <= max_allow_rank:
+                return PermissionDecision(
+                    decision=Decision.ALLOW,
+                    reason=f"Tool '{tool_name}' is allowed by default policy fallback.",
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=False,
+                )
+            else:
+                return PermissionDecision(
+                    decision=Decision.ASK,
+                    reason=(
+                        f"Default policy is ALLOW, but tool '{tool_name}' risk level "
+                        f"'{risk_level.value}' exceeds max_auto_allow_risk '{self._policy.max_auto_allow_risk.value}'."
+                    ),
+                    capability=capability,
+                    tool_name=tool_name,
+                    risk_level=risk_level,
+                    requires_user_approval=True,
+                )
+        elif default_dec == Decision.ASK:
+            return PermissionDecision(
+                decision=Decision.ASK,
+                reason=f"Tool '{tool_name}' requires user approval according to default policy.",
+                capability=capability,
+                tool_name=tool_name,
+                risk_level=risk_level,
+                requires_user_approval=True,
+            )
+        else:
+            return PermissionDecision(
+                decision=Decision.DENY,
+                reason=f"Tool '{tool_name}' is denied according to default policy.",
+                capability=capability,
+                tool_name=tool_name,
+                risk_level=risk_level,
+            )
+
+    def evaluate_batch(
+        self,
+        tool_definitions: List[ToolDefinition],
+        context: Optional[Dict[str, Any]] = None,
+    ) -> List[PermissionDecision]:
+        """
+        Evaluates a list of ToolDefinition instances in deterministic order without tool execution.
+        """
+        if not isinstance(tool_definitions, list):
+            raise PermissionEvaluationError("evaluate_batch requires a list of ToolDefinition objects.")
+
+        decisions: List[PermissionDecision] = []
+        for defn in tool_definitions:
+            decisions.append(self.evaluate(defn, context=context))
+        return decisions
