@@ -90,6 +90,26 @@ interrupt it.
   pip install pywin32
   ```
 
+## Optional: Running Against a Local Ollama Server Instead of Groq
+
+ARK includes a second LLM provider implementation for [Ollama](https://ollama.com/), for
+running fully local models instead of calling Groq's cloud API. To try it:
+
+1. Install Ollama separately and start it (`ollama serve`) — ARK does not install, launch, or
+   manage the Ollama server itself.
+2. Pull a model, e.g. `ollama pull llama3.2`.
+3. In your `.env`, set `ARK_MODEL_PROVIDER=ollama` (leaving it unset, or setting it to `groq`,
+   keeps the default Groq behavior). Optional `ARK_OLLAMA_*` variables (base URL, fast/strong/
+   vision model names) are read from `app/model_gateway.py`'s `OllamaProvider` if you need to
+   override the defaults.
+
+**Honesty check before you rely on this:** the Ollama provider is genuinely implemented (a real
+LangChain adapter posting to Ollama's `/api/chat` REST endpoint, with real error handling for a
+missing server, a missing model, timeouts, etc.) — it is not a stub. But it has only ever been
+exercised in this codebase's test suite against a *mocked* `requests` layer, never against an
+actual running Ollama server. If you switch it on, you should expect to be the first person to
+run it end-to-end — please report back what breaks.
+
 ## ⚠️ Do Not Put This Project in a OneDrive/Dropbox/Google Drive Synced Folder
 
 Clone this repo somewhere **not** continuously synced by OneDrive, Dropbox, Google Drive, or
