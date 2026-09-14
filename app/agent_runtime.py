@@ -1264,6 +1264,24 @@ class AgentRuntime:
         step_context["approval_id"] = approval_id
         step_context["task_id"] = task_id
 
+        # Check runtime deadline
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
+
         # Transition from WAITING_FOR_APPROVAL -> EXECUTING
         state = self._transition(
             state,
@@ -1273,6 +1291,23 @@ class AgentRuntime:
             data={"approval_id": approval_id, "step_id": pending_step.step_id},
         )
         pending_step.status = "executing"
+
+        # Check max tool calls limit
+        if tool_calls_count >= self.limits.max_tool_calls:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=time.perf_counter() - start_time,
+                failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                trace=trace,
+            )
 
         tool_calls_count += 1
         trace.append(AgentTraceEvent(
@@ -1318,6 +1353,24 @@ class AgentRuntime:
             )
 
         pending_step.status = "completed"
+
+        # Check runtime deadline after step
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
 
         # Continue through any remaining steps in the plan
         for step in plan.steps:
@@ -1475,6 +1528,42 @@ class AgentRuntime:
             else:
                 step.status = "completed"
 
+            # Check runtime deadline after step
+            elapsed = time.perf_counter() - start_time
+            if elapsed > self.limits.max_runtime_seconds:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=elapsed,
+                    failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                    trace=trace,
+                )
+
+        # Check deadline before verification
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
+
         state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
         verification = self._verify_goal(goal, plan, observations)
         trace.append(AgentTraceEvent(
@@ -1555,6 +1644,24 @@ class AgentRuntime:
         step_context["approval_id"] = approval_id
         step_context["task_id"] = task_id
 
+        # Check runtime deadline
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
+
         state = self._transition(
             state,
             AgentStatus.EXECUTING,
@@ -1563,6 +1670,23 @@ class AgentRuntime:
             data={"approval_id": approval_id, "step_id": pending_step.step_id},
         )
         pending_step.status = "executing"
+
+        # Check max tool calls limit
+        if tool_calls_count >= self.limits.max_tool_calls:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Reached max_tool_calls limit ({self.limits.max_tool_calls})")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=time.perf_counter() - start_time,
+                failure_reason=f"Max tool calls limit ({self.limits.max_tool_calls}) reached.",
+                trace=trace,
+            )
 
         tool_calls_count += 1
         trace.append(AgentTraceEvent(
@@ -1608,6 +1732,24 @@ class AgentRuntime:
             )
 
         pending_step.status = "completed"
+
+        # Check runtime deadline after step
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
 
         # Continue through any remaining steps in the plan
         for step in plan.steps:
@@ -1764,6 +1906,42 @@ class AgentRuntime:
                 )
             else:
                 step.status = "completed"
+
+            # Check runtime deadline after step
+            elapsed = time.perf_counter() - start_time
+            if elapsed > self.limits.max_runtime_seconds:
+                state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+                return AgentResult(
+                    task_id=task_id,
+                    goal=goal,
+                    status=state,
+                    plan=plan,
+                    observations=observations,
+                    tool_calls_count=tool_calls_count,
+                    steps_count=steps_count,
+                    replans_count=replans_count,
+                    execution_duration=elapsed,
+                    failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                    trace=trace,
+                )
+
+        # Check deadline before verification
+        elapsed = time.perf_counter() - start_time
+        if elapsed > self.limits.max_runtime_seconds:
+            state = self._transition(state, AgentStatus.STOPPED, trace, detail=f"Execution exceeded max_runtime_seconds ({self.limits.max_runtime_seconds}s)")
+            return AgentResult(
+                task_id=task_id,
+                goal=goal,
+                status=state,
+                plan=plan,
+                observations=observations,
+                tool_calls_count=tool_calls_count,
+                steps_count=steps_count,
+                replans_count=replans_count,
+                execution_duration=elapsed,
+                failure_reason=f"Runtime limit of {self.limits.max_runtime_seconds}s exceeded.",
+                trace=trace,
+            )
 
         state = self._transition(state, AgentStatus.VERIFYING, trace, detail="Verifying goal achievement against observations")
         verification = self._verify_goal(goal, plan, observations)

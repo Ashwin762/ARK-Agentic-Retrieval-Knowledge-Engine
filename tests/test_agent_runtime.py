@@ -438,6 +438,163 @@ class TestSafetyLimits:
 
 
 # =============================================================================
+# Group F2: Bounded Limits on the Resume-After-Approval Path
+#
+# resume()/resume_async() previously enforced max_steps/max_tool_calls only
+# for the *remaining* steps after the resumed one, and enforced no
+# max_runtime_seconds deadline at all anywhere in either method. Against the
+# OLD code, every test below would have failed as described in each
+# docstring -- the resumed step (or the next one) would have executed
+# unconditionally instead of being stopped.
+# =============================================================================
+
+class TestResumeSafetyLimits:
+    def test_resume_stops_before_executing_when_max_tool_calls_already_reached(self):
+        """
+        Simulates resuming a task whose tool_calls_count already equals
+        max_tool_calls (e.g. the original blocked attempt already counted
+        as one call). The resumed step's own execution must be gated by
+        the same max_tool_calls check every other execution site uses --
+        it must NOT fire unconditionally.
+
+        Against the OLD code: resume() incremented tool_calls_count and
+        called execution_boundary.execute() with no limit check at all
+        before it, so the handler below WOULD have been invoked, the tool
+        call count WOULD have reached 2 (exceeding the limit of 1), and
+        the result WOULD have been COMPLETED, not STOPPED.
+        """
+        registry = ToolRegistry()
+        calls = []
+        defn = ToolDefinition("read_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(defn, handler=lambda args: calls.append(1) or "ok"))
+        boundary = ExecutionBoundary(registry, PermissionEngine(PermissionPolicy.default()))
+
+        step = AgentStep(step_id="s1", description="Resumed step", tool_name="read_tool", status="waiting_for_approval")
+        plan = AgentPlan(goal="goal", steps=[step])
+
+        limits = AgentLimits(max_tool_calls=1)
+        runtime = AgentRuntime(boundary, registry, limits=limits, llm=MockLLM({"summary": "x", "steps": []}))
+
+        result = runtime.resume(
+            task_id="t1", approval_id="appr1", goal="goal", plan=plan,
+            tool_calls_count=1,  # already at the limit before resuming
+        )
+
+        assert result.status == AgentStatus.STOPPED
+        assert "Max tool calls limit (1) reached" in result.failure_reason
+        assert calls == [], "the tool handler must not have been invoked once the limit was already reached"
+        assert result.tool_calls_count == 1  # unchanged -- no new call was made
+
+    def test_resume_stops_mid_resume_when_runtime_exceeded(self):
+        """
+        The resumed step succeeds but takes long enough to blow through a
+        tiny max_runtime_seconds. The remaining step in the plan must
+        never execute.
+
+        Against the OLD code: resume() had no max_runtime_seconds check
+        anywhere, so after the (slow) resumed step succeeded, it would
+        have proceeded straight into the remaining-steps loop and
+        executed the second tool unconditionally -- the second handler
+        WOULD have been invoked and the result WOULD have been COMPLETED,
+        not STOPPED, regardless of how far past the deadline execution ran.
+        """
+        registry = ToolRegistry()
+        second_step_calls = []
+
+        def slow_handler(args):
+            time.sleep(0.05)
+            return "slow_ok"
+
+        slow_defn = ToolDefinition("slow_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(slow_defn, handler=slow_handler))
+        second_defn = ToolDefinition("second_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(second_defn, handler=lambda args: second_step_calls.append(1) or "ok"))
+        boundary = ExecutionBoundary(registry, PermissionEngine(PermissionPolicy.default()))
+
+        resumed_step = AgentStep(step_id="s1", description="Resumed step", tool_name="slow_tool", status="waiting_for_approval")
+        next_step = AgentStep(step_id="s2", description="Next step", tool_name="second_tool")
+        plan = AgentPlan(goal="goal", steps=[resumed_step, next_step])
+
+        limits = AgentLimits(max_runtime_seconds=0.01)
+        runtime = AgentRuntime(boundary, registry, limits=limits, llm=MockLLM({"summary": "x", "steps": []}))
+
+        result = runtime.resume(task_id="t1", approval_id="appr1", goal="goal", plan=plan)
+
+        assert result.status == AgentStatus.STOPPED
+        assert "Runtime limit" in result.failure_reason
+        assert second_step_calls == [], "the second step must never execute once the deadline was exceeded"
+        assert resumed_step.status == "completed"  # the resumed step itself did finish
+        assert next_step.status != "completed"
+
+    def test_resume_async_stops_before_executing_when_max_tool_calls_already_reached(self):
+        """Async equivalent of test_resume_stops_before_executing_when_max_tool_calls_already_reached."""
+        registry = ToolRegistry()
+        calls = []
+
+        async def handler(args):
+            calls.append(1)
+            return "ok"
+
+        defn = ToolDefinition("read_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(defn, handler=handler))
+        boundary = ExecutionBoundary(registry, PermissionEngine(PermissionPolicy.default()))
+
+        step = AgentStep(step_id="s1", description="Resumed step", tool_name="read_tool", status="waiting_for_approval")
+        plan = AgentPlan(goal="goal", steps=[step])
+
+        limits = AgentLimits(max_tool_calls=1)
+        runtime = AgentRuntime(boundary, registry, limits=limits, llm=MockLLM({"summary": "x", "steps": []}))
+
+        async def _test():
+            result = await runtime.resume_async(
+                task_id="t1", approval_id="appr1", goal="goal", plan=plan,
+                tool_calls_count=1,
+            )
+            assert result.status == AgentStatus.STOPPED
+            assert "Max tool calls limit (1) reached" in result.failure_reason
+            assert calls == []
+            assert result.tool_calls_count == 1
+
+        asyncio.run(_test())
+
+    def test_resume_async_stops_mid_resume_when_runtime_exceeded(self):
+        """Async equivalent of test_resume_stops_mid_resume_when_runtime_exceeded."""
+        registry = ToolRegistry()
+        second_step_calls = []
+
+        async def slow_handler(args):
+            await asyncio.sleep(0.05)
+            return "slow_ok"
+
+        async def second_handler(args):
+            second_step_calls.append(1)
+            return "ok"
+
+        slow_defn = ToolDefinition("slow_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(slow_defn, handler=slow_handler))
+        second_defn = ToolDefinition("second_tool", "desc", {}, capability=Capabilities.FILESYSTEM_READ, risk_level=RiskLevel.LOW)
+        registry.register(NativeTool(second_defn, handler=second_handler))
+        boundary = ExecutionBoundary(registry, PermissionEngine(PermissionPolicy.default()))
+
+        resumed_step = AgentStep(step_id="s1", description="Resumed step", tool_name="slow_tool", status="waiting_for_approval")
+        next_step = AgentStep(step_id="s2", description="Next step", tool_name="second_tool")
+        plan = AgentPlan(goal="goal", steps=[resumed_step, next_step])
+
+        limits = AgentLimits(max_runtime_seconds=0.01)
+        runtime = AgentRuntime(boundary, registry, limits=limits, llm=MockLLM({"summary": "x", "steps": []}))
+
+        async def _test():
+            result = await runtime.resume_async(task_id="t1", approval_id="appr1", goal="goal", plan=plan)
+            assert result.status == AgentStatus.STOPPED
+            assert "Runtime limit" in result.failure_reason
+            assert second_step_calls == []
+            assert resumed_step.status == "completed"
+            assert next_step.status != "completed"
+
+        asyncio.run(_test())
+
+
+# =============================================================================
 # Group G: Asynchronous Runtime Execution
 # =============================================================================
 
