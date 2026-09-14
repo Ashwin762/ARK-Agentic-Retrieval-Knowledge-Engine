@@ -219,7 +219,18 @@ class PermissionPolicy:
         """
         Constructs the standard secure default ARK permission policy:
         - Read-only filesystem and graph capabilities are automatically allowed (up to LOW risk).
-        - Mutations, code execution, and MCP invocations require user approval.
+          These are deterministic, structural reads that return existing data verbatim
+          (directory listings, file contents, graph entity/neighbor lookups) -- nothing
+          is synthesized and no external LLM call is made.
+        - Mutations, code execution, MCP invocations, code analysis, and document
+          Q&A all require user approval. DOCUMENT_QA (app.doc_mode.ask_document(),
+          via the ask_document tool) sits here rather than in allowed_capabilities
+          even though it cannot mutate anything, for the same reason CODE_ANALYZE
+          does: it runs real LLM calls (routing, planning, generation, evaluation,
+          sometimes reflection) to synthesize new text grounded in document content,
+          which is categorically different from a passive, deterministic read like
+          KNOWLEDGE_GRAPH_READ -- so it is not auto-ALLOWed just because it happens
+          to be read-only.
         - Destructive system actions -- OS-level (shutdown/reboot/format) and
           filesystem deletion (irreversible, unlike write, which can be undone
           by writing again) -- are explicitly denied outright, never merely
@@ -238,6 +249,7 @@ class PermissionPolicy:
                 Capabilities.PYTHON_EXECUTE,
                 Capabilities.CODE_ANALYZE,
                 Capabilities.MCP_INVOKE,
+                Capabilities.DOCUMENT_QA,
             },
             denied_capabilities={
                 "system.shutdown",

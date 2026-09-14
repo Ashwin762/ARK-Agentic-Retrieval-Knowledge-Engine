@@ -44,6 +44,7 @@ class Capabilities:
     PYTHON_EXECUTE = "python.execute"
     MCP_INVOKE = "mcp.invoke"
     KNOWLEDGE_GRAPH_READ = "knowledge_graph.read"
+    DOCUMENT_QA = "document.qa"
 
 
 # Known tool mappings for default risk classification in MCP discovery
@@ -949,9 +950,105 @@ def build_run_sandbox_python_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_ask_document_tool() -> NativeTool:
+    """
+    Answers a question about the currently-loaded document for real, via
+    the EXISTING, already-verified app.doc_mode.ask_document() -- the
+    exact same hybrid retrieval + reranking + routing/planner/reflection
+    + evidence-evaluation pipeline the orchestrator.py document_qa path
+    already uses, unmodified and un-duplicated here. This tool supplies
+    only `question` and forwards ask_document()'s own structured result
+    straight through; it adds no retrieval logic, no generation logic,
+    and no bypass of its own. doc_mode.py, retriever.py, and evaluator.py
+    are not touched.
+
+    Capability: a NEW constant, Capabilities.DOCUMENT_QA, not
+    KNOWLEDGE_GRAPH_READ. Checked deliberately, not defaulted:
+    KNOWLEDGE_GRAPH_READ is reserved (see tool_registry.py's MCP
+    auto-classification and PermissionPolicy.default()'s own docstring)
+    for deterministic, structural graph lookups -- list_entities,
+    get_entity_neighbors, search_entities, get_citation_stats,
+    get_graph_summary -- none of which call an LLM. ask_document() is
+    categorically different: every call runs several real LLM calls
+    (query-type routing, sub-question planning, answer generation,
+    answer evaluation, and sometimes a reflection retry) to synthesize a
+    new natural-language answer grounded in -- but not identical to --
+    the document's content. Reusing KNOWLEDGE_GRAPH_READ for that would
+    misclassify a synthesis operation as a structural read just because
+    both happen to not mutate anything.
+
+    Tier: approval_required (ASK), deliberately added to
+    PermissionPolicy.default() rather than left to the unknown-capability
+    fallback -- see permission_engine.py's PermissionPolicy.default()
+    docstring for the matching justification. Not auto-ALLOW like
+    list_sandbox_files: filesystem reads return existing bytes verbatim,
+    while ask_document() generates new text via real external LLM calls
+    over document content, with real per-call cost and non-deterministic
+    output -- the same categorical reasoning already applied to
+    CODE_ANALYZE (also read-only, also approval_required, for the same
+    "LLM-driven analysis over content is not a passive read" reason).
+    risk_level is LOW: unlike write/execute, nothing on disk or in the
+    environment can be changed by this tool, so LOW is the honest ceiling
+    -- ASK-gating comes from the capability classification, not the risk
+    tier, exactly as the write/execute tools' approval also came from
+    their capability, not their risk_level alone.
+
+    Design note on "no document loaded": confirmed live (see
+    retriever.py's retrieve() and load_vector_store()) that ask_document()
+    already degrades gracefully when no document was ever processed --
+    load_vector_store() returns False (never raises) when no persisted
+    vector store exists on disk, retrieve() then returns [] for every
+    query, and ask_document() itself detects the resulting empty result
+    set and returns a normal, structured answer
+    ({"answer": "No document has been uploaded yet...", "confidence":
+    0.0, "sources": []}) rather than raising. This tool intentionally
+    does NOT add its own "has a document been processed" guard on top --
+    doing so would duplicate a check doc_mode.py already owns and
+    correctly performs, the same "call into it, don't duplicate it"
+    principle applied to run_sandbox_python and code_executor.py's AST
+    check. The handler forwards this graceful response like any other.
+
+    ToolDefinition.description below is deliberately factual (what it
+    does, that it answers from the currently loaded document) with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.doc_mode import ask_document
+
+        question = arguments.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise ToolInvocationError("question is required and must be a non-empty string.")
+
+        return ask_document(question)
+
+    definition = ToolDefinition(
+        name="ask_document",
+        description=(
+            "Answers a question about the document currently loaded in ARK's "
+            "document Q&A pipeline. Takes 'question' (the question to answer). "
+            "Returns the answer text, a confidence score, and supporting source "
+            "excerpts."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "The question to ask about the loaded document."},
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DOCUMENT_QA,
+        risk_level=RiskLevel.LOW,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
     registry.register(build_mcp_sandbox_write_tool(), overwrite=overwrite)
     registry.register(build_delete_sandbox_file_tool(), overwrite=overwrite)
     registry.register(build_run_sandbox_python_tool(), overwrite=overwrite)
+    registry.register(build_ask_document_tool(), overwrite=overwrite)
