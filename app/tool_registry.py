@@ -674,3 +674,64 @@ _default_registry = ToolRegistry()
 def get_default_registry() -> ToolRegistry:
     """Returns the default global ToolRegistry instance."""
     return _default_registry
+
+
+# =============================================================================
+# 8. Default Tool Bootstrap
+#
+# Everything above this point was, until now, pure infrastructure -- no
+# concrete tool was ever registered anywhere outside tests. This is ARK's
+# first real, non-test tool: it genuinely calls into app/mcp_client.py's
+# real MCP filesystem connection (a real `npx` subprocess speaking the
+# real MCP protocol), not a lambda or a canned response.
+# =============================================================================
+
+def build_mcp_sandbox_list_tool() -> NativeTool:
+    """
+    Read-only directory listing over the official filesystem MCP server,
+    scoped exclusively to app.mcp_client.SANDBOX_DIR -- the same hard
+    boundary mcp_client.py itself already documents and enforces ("This
+    directory is the ONLY path the filesystem MCP server is ever launched
+    against -- it cannot see anything outside it").
+
+    Deliberately takes no arguments: nothing here lets a caller point the
+    MCP server (or the list_directory call within it) at any other
+    directory. That's what makes FILESYSTEM_READ / LOW a genuinely honest
+    classification for this tool -- not just a label -- since its entire
+    blast radius is "list the sandbox," full stop.
+    """
+    async def handler(arguments: Dict[str, Any]) -> str:
+        from app.mcp_client import (
+            SANDBOX_DIR, ensure_sandbox_dir,
+            connect_filesystem_server, call_tool, close_connection,
+        )
+
+        allowed_dir = ensure_sandbox_dir(SANDBOX_DIR)
+        connection = await connect_filesystem_server(allowed_dir)
+        if not connection["success"]:
+            raise ToolInvocationError(f"Could not connect to the filesystem MCP server: {connection['error']}")
+        try:
+            result = await call_tool(connection["session"], "list_directory", {"path": allowed_dir})
+            if not result["success"]:
+                raise ToolInvocationError(f"list_directory failed: {result['error']}")
+            return result["text"]
+        finally:
+            await close_connection(connection)
+
+    definition = ToolDefinition(
+        name="list_sandbox_files",
+        description=(
+            "Lists files in ARK's MCP sandbox directory via the real filesystem "
+            "MCP server (app/mcp_client.py). Read-only, always scoped to the "
+            "sandbox -- takes no arguments."
+        ),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.FILESYSTEM_READ,
+        risk_level=RiskLevel.LOW,
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
+    """Registers ARK's real, production tool set (currently just the one above) into registry."""
+    registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)

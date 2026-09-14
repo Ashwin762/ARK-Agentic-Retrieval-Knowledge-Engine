@@ -15,6 +15,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from api.schemas import ChatRequest, ChatResponse
 from api.ark_adapter import ARKEngineAdapter
 
+from app.tool_registry import ToolRegistry, register_default_tools
+from app.permission_engine import PermissionEngine, PermissionPolicy
+from app.execution_boundary import ExecutionBoundary
+from app.agent_runtime import AgentRuntime
+from app.approval_manager import ApprovalManager
+from app.local_agent import LocalAgentHost, HostConfig
+from app.agent_communication import create_agent_api_router
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ark.api")
 
@@ -41,6 +49,34 @@ app.add_middleware(
 )
 
 adapter = ARKEngineAdapter()
+
+# =============================================================================
+# Agent Runtime wiring: real ToolRegistry (with ARK's first real tool,
+# see app.tool_registry.register_default_tools), real PermissionEngine
+# (default policy), real ExecutionBoundary, real AgentRuntime, and a real
+# LocalAgentHost -- mounted onto this same running app/port rather than a
+# separate server, so the React frontend's existing API_BASE_URL reaches
+# it with no extra configuration.
+# =============================================================================
+_agent_tool_registry = ToolRegistry()
+register_default_tools(_agent_tool_registry)
+
+_approval_manager = ApprovalManager()
+_permission_engine = PermissionEngine(PermissionPolicy.default(), approval_manager=_approval_manager)
+_execution_boundary = ExecutionBoundary(_agent_tool_registry, _permission_engine, approval_manager=_approval_manager)
+_agent_runtime = AgentRuntime(_execution_boundary, _agent_tool_registry, approval_manager=_approval_manager)
+
+# ARK_AGENT_TOKEN is optional -- unset means the agent API is protected by
+# create_agent_api_router's loopback check alone, same posture as the
+# existing /api/v1/chat routes above (also unauthenticated).
+host = LocalAgentHost(
+    _agent_runtime,
+    config=HostConfig(auth_token=os.getenv("ARK_AGENT_TOKEN")),
+    approval_manager=_approval_manager,
+)
+host.start()
+
+app.include_router(create_agent_api_router(host))
 
 
 @app.get("/health")
