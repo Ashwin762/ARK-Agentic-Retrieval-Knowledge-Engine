@@ -866,8 +866,92 @@ def build_delete_sandbox_file_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_run_sandbox_python_tool() -> NativeTool:
+    """
+    Runs a short Python script for real, via the EXISTING, already-hardened
+    app.code_executor.execute_python_code() -- the exact same function
+    supervisor.py already uses for LLM-generated code, unmodified and
+    un-duplicated here. Every one of its existing protections applies
+    unchanged: check_code_safety()'s AST-based import allowlist (only
+    pandas/matplotlib/numpy/json/csv/datetime/math/statistics/collections)
+    plus its eval/exec/compile/__import__ and absolute-path/traversal
+    checks -- code that fails is rejected BEFORE anything is written to
+    disk or executed -- the hard wall-clock timeout, the combined
+    stdout+stderr output cap, and the persistent JSON-lines audit log
+    (code_executor.py's own docstrings cover exactly what each of these
+    does and does not do). This tool is a second real caller of that
+    module, nothing more: it supplies `code` and a workdir (ARK's MCP
+    sandbox directory -- the same boundary the other three sandbox tools
+    already share) and forwards code_executor.py's own verdict straight
+    through; it adds no execution path, no safety logic, and no bypass
+    of its own.
+
+    Classified PYTHON_EXECUTE / MEDIUM (already an approval_required
+    capability in PermissionPolicy.default() before this tool ever
+    existed -- confirmed, not assumed, before writing this). MEDIUM, not
+    HIGH: check_code_safety() confines this to a small, curated,
+    non-dangerous-call allowlist, the same real constraint profile as
+    write_sandbox_file (also MEDIUM) -- both ultimately reduce to
+    "can create/modify files inside the sandbox." Honest caveat, matching
+    code_executor.py's own documented limitation: the AST check verifies
+    imports and call *names*, not what an allowlisted module's methods
+    are given as arguments (e.g. pandas can read a URL), so this is
+    wider than write_sandbox_file's fixed filename+content shape, not
+    narrower -- but not categorically worse than write, either, which is
+    why this lands at the same tier rather than at delete_sandbox_file's
+    HIGH/DENY. Either way, PYTHON_EXECUTE already being
+    approval_required means a human reviews the exact code before every
+    single execution regardless of this risk_level choice -- that
+    mandatory review, not the label, is the real backstop.
+
+    ToolDefinition.description below is deliberately factual (what it
+    does, which imports are allowed) with no "dangerous"/"unsafe"
+    framing -- checked live, same as delete_sandbox_file's tool, that
+    this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> str:
+        from app.mcp_client import SANDBOX_DIR, ensure_sandbox_dir
+        from app.code_executor import execute_python_code
+
+        code = arguments.get("code")
+        if not isinstance(code, str) or not code.strip():
+            raise ToolInvocationError("code is required and must be a non-empty string.")
+
+        allowed_dir = ensure_sandbox_dir(SANDBOX_DIR)
+        result = execute_python_code(code, allowed_dir)
+
+        if result["blocked"]:
+            raise ToolInvocationError(f"Code rejected by safety check: {result['stderr']}")
+        if not result["success"]:
+            raise ToolInvocationError(f"Execution failed: {result['stderr'] or '(no stderr)'}")
+
+        return result["stdout"] or "(script ran successfully with no stdout output)"
+
+    definition = ToolDefinition(
+        name="run_sandbox_python",
+        description=(
+            "Runs a short Python script inside ARK's MCP sandbox directory. "
+            "Allowed imports: pandas, matplotlib, numpy, json, csv, datetime, "
+            "math, statistics, collections. Takes 'code' (the full script text to run)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "The full Python script to run."},
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.PYTHON_EXECUTE,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
     registry.register(build_mcp_sandbox_write_tool(), overwrite=overwrite)
     registry.register(build_delete_sandbox_file_tool(), overwrite=overwrite)
+    registry.register(build_run_sandbox_python_tool(), overwrite=overwrite)

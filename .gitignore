@@ -6,6 +6,7 @@ venv/
 vector_store/
 uploads/
 supervisor_workdir/
+data/
 *.faiss
 *.pkl
 node_modules/
