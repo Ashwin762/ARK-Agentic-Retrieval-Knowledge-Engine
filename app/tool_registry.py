@@ -732,6 +732,89 @@ def build_mcp_sandbox_list_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_mcp_sandbox_write_tool() -> NativeTool:
+    """
+    Real filesystem write, scoped exclusively to app.mcp_client.SANDBOX_DIR.
+    Genuinely calls the official filesystem MCP server's write_file tool
+    (real schema: {"path": str, "content": str}, both required -- verified
+    live against the running server before writing this) -- not a lambda.
+
+    Classified FILESYSTEM_WRITE / MEDIUM, which under PermissionPolicy.default()
+    sits in approval_required_capabilities: the ExecutionBoundary will refuse
+    to invoke this handler at all until a human approves the exact action
+    (see app/approval_manager.py's action-hash binding) -- capability
+    membership alone forces ASK here, independent of risk_level.
+
+    filename is validated to reject path separators, traversal ('..'), and
+    absolute paths -- it must be a bare filename -- then joined onto
+    SANDBOX_DIR, so even a caller-supplied filename can never resolve
+    outside the sandbox. The MCP connection itself is ALSO scoped only to
+    SANDBOX_DIR (same as build_mcp_sandbox_list_tool), so the server
+    enforces the same boundary a second, independent time.
+    """
+    async def handler(arguments: Dict[str, Any]) -> str:
+        import os as _os
+        from app.mcp_client import (
+            SANDBOX_DIR, ensure_sandbox_dir,
+            connect_filesystem_server, call_tool, close_connection,
+        )
+
+        filename = str(arguments.get("filename", "")).strip()
+        content = arguments.get("content", "")
+        if not filename:
+            raise ToolInvocationError("filename is required.")
+        if not isinstance(content, str):
+            raise ToolInvocationError("content must be a string.")
+
+        normalized = filename.replace("\\", "/")
+        if (
+            not normalized
+            or normalized in (".", "..")
+            or "/" in normalized
+            or _os.path.isabs(filename)
+        ):
+            raise ToolInvocationError(
+                f"filename '{filename}' must be a plain filename with no path components."
+            )
+
+        allowed_dir = ensure_sandbox_dir(SANDBOX_DIR)
+        target_path = _os.path.join(allowed_dir, normalized)
+
+        connection = await connect_filesystem_server(allowed_dir)
+        if not connection["success"]:
+            raise ToolInvocationError(f"Could not connect to the filesystem MCP server: {connection['error']}")
+        try:
+            result = await call_tool(connection["session"], "write_file", {"path": target_path, "content": content})
+            if not result["success"]:
+                raise ToolInvocationError(f"write_file failed: {result['error']}")
+            return result["text"] or f"Wrote {len(content)} character(s) to {normalized}."
+        finally:
+            await close_connection(connection)
+
+    definition = ToolDefinition(
+        name="write_sandbox_file",
+        description=(
+            "Writes (creates or overwrites) a file in ARK's MCP sandbox directory via "
+            "the real filesystem MCP server (app/mcp_client.py). Takes 'filename' (a "
+            "plain filename, no path components -- always resolved inside the sandbox) "
+            "and 'content' (the full text to write)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Plain filename, no path separators."},
+                "content": {"type": "string", "description": "Full text content to write."},
+            },
+            "required": ["filename", "content"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
-    """Registers ARK's real, production tool set (currently just the one above) into registry."""
+    """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
+    registry.register(build_mcp_sandbox_write_tool(), overwrite=overwrite)

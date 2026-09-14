@@ -462,8 +462,22 @@ class AgentRuntime:
 
         steps: List[AgentStep] = []
         for i, s_data in enumerate(parsed.get("steps", [])):
-            s_id = s_data.get("step_id") or f"step_{i + 1}"
-            desc = s_data.get("description") or f"Step {i + 1}"
+            # Real LLM output for 'step_id' is not reliably a string (this model
+            # reliably returns a JSON integer, e.g. 1) -- AgentStep requires a
+            # non-empty str, so coerce rather than pass the raw JSON value through.
+            # The old `s_data.get("step_id") or f"step_{i+1}"` looked equivalent
+            # but silently broke on ANY real (non-mocked) LLM call, since a
+            # truthy int like 1 skipped the string fallback entirely.
+            raw_step_id = s_data.get("step_id")
+            s_id = str(raw_step_id).strip() if raw_step_id not in (None, "") else ""
+            if not s_id:
+                s_id = f"step_{i + 1}"
+
+            raw_desc = s_data.get("description")
+            desc = str(raw_desc).strip() if raw_desc not in (None, "") else ""
+            if not desc:
+                desc = f"Step {i + 1}"
+
             t_name = s_data.get("tool_name")
             args = s_data.get("arguments") or {}
             outcome = s_data.get("expected_outcome") or ""
