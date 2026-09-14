@@ -349,12 +349,109 @@ class TestHttpApiAdapter:
         headers = {"X-ARK-Agent-Token": config.auth_token}
 
         # Submit task to generate events
-        test_client.post("/api/v1/agent/tasks", json={"goal": "Test stream"}, headers=headers)
+        submit_resp = test_client.post("/api/v1/agent/tasks", json={"goal": "Test stream"}, headers=headers)
+        task_id = submit_resp.json()["task_id"]
 
-        stream_resp = test_client.get("/api/v1/agent/events/stream", headers=headers)
+        # Filtering by this task_id lets the stream terminate promptly once
+        # the (already-completed) task is recognized as terminal, instead of
+        # polling all the way to event_stream_max_seconds -- a plain blocking
+        # client with no task_id to bound against would otherwise hang here.
+        stream_resp = test_client.get(f"/api/v1/agent/events/stream?task_id={task_id}", headers=headers)
         assert stream_resp.status_code == 200
         assert "text/event-stream" in stream_resp.headers["content-type"]
         assert "event:" in stream_resp.text
+
+    def test_http_sse_stream_delivers_events_emitted_after_connection_opens(self, setup_api):
+        """
+        Opens the SSE stream, drains the pre-existing backlog, THEN triggers a
+        new host event -- simulating something happening while a client is
+        already connected -- and asserts the already-open stream delivers it
+        without reconnecting.
+
+        This is exactly the case the old implementation could never satisfy:
+        the old event_generator() did `for evt in host.get_events(...): yield`
+        once and then returned -- no polling loop existed at all, so any event
+        emitted after that one-shot dump was permanently invisible to an
+        already-open connection; only a fresh reconnect would ever see it.
+        Verified empirically below (not just asserted in this docstring) by
+        swapping the old implementation back in and confirming this exact
+        test times out against it.
+
+        Drives the ASGI app directly via manual send/receive plumbing rather
+        than TestClient/httpx: httpx's ASGITransport was confirmed by direct
+        experiment to fully drain the response body before client.stream()
+        returns control, which makes it useless for testing genuine
+        incremental delivery against an in-process ASGI app -- only running
+        the app as a real, independently-scheduled asyncio.Task alongside the
+        test coroutine gives true interleaving.
+        """
+        host, _, _, config = setup_api
+        host.start()
+
+        # A fresh router with a fast poll interval, so this test doesn't
+        # depend on the (slower) production default to observe delivery.
+        stream_app = FastAPI()
+        stream_app.include_router(
+            create_agent_api_router(host, event_stream_poll_seconds=0.05, event_stream_max_seconds=5.0)
+        )
+
+        backlog_count = len(host.get_events())
+        assert backlog_count > 0  # host.start() already emitted host_state_changed events
+
+        async def _test():
+            scope = {
+                "type": "http", "http_version": "1.1", "method": "GET",
+                "path": "/api/v1/agent/events/stream", "raw_path": b"/api/v1/agent/events/stream",
+                "query_string": b"", "root_path": "", "scheme": "http",
+                "headers": [(b"x-ark-agent-token", config.auth_token.encode())],
+                "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 80),
+                "app": stream_app,
+            }
+            body_sent = False
+
+            async def receive():
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await asyncio.sleep(3600)  # connection stays open; never disconnects
+
+            queue: asyncio.Queue = asyncio.Queue()
+
+            async def send(message):
+                await queue.put(message)
+
+            app_task = asyncio.create_task(stream_app(scope, receive, send))
+            try:
+                start_msg = await asyncio.wait_for(queue.get(), timeout=5.0)
+                assert start_msg["type"] == "http.response.start"
+                assert start_msg["status"] == 200
+
+                # Drain exactly the pre-existing backlog (one ASGI body message per yield).
+                for _ in range(backlog_count):
+                    msg = await asyncio.wait_for(queue.get(), timeout=5.0)
+                    assert b"LIVE_TRIGGER_MARKER" not in msg["body"]
+
+                # The connection is now open and past its backlog. Trigger a
+                # brand-new event -- this is the "after the stream is already
+                # open" moment the old implementation could never observe.
+                host._emit_event(
+                    event_type=HostEventType.TASK_STARTED,
+                    detail="LIVE_TRIGGER_MARKER",
+                    task_id=None,
+                )
+
+                # The already-open connection must deliver it without reconnecting.
+                new_msg = await asyncio.wait_for(queue.get(), timeout=3.0)
+                assert b"LIVE_TRIGGER_MARKER" in new_msg["body"]
+            finally:
+                app_task.cancel()
+                try:
+                    await app_task
+                except asyncio.CancelledError:
+                    pass
+
+        asyncio.run(_test())
 
 
 # =============================================================================

@@ -378,10 +378,16 @@ ALLOWED_LOOPBACK_ORIGINS = {"127.0.0.1", "localhost", "::1", "testclient"}
 def create_agent_api_router(
     host: LocalAgentHost,
     prefix: str = "/api/v1/agent",
+    event_stream_poll_seconds: float = 0.5,
+    event_stream_max_seconds: float = 300.0,
 ) -> APIRouter:
     """
     Creates a FastAPI APIRouter exposing safe, loopback-only Control Plane endpoints.
     Exposes only agent/task-level operations and approval management; zero tool execution routes.
+
+    event_stream_poll_seconds/event_stream_max_seconds configure the /events/stream
+    poll loop (see stream_events below) -- overridable so tests aren't stuck
+    waiting on production-sized intervals.
     """
     router = APIRouter(prefix=prefix, tags=["Agent Control Plane"])
 
@@ -650,13 +656,41 @@ def create_agent_api_router(
         dependencies=Depends(verify_loopback_and_auth),
     ):
         """
-        Streams execution events via Server-Sent Events (SSE).
-        Forwards bounded host events cleanly without unmanaged execution loops.
+        Streams execution events via Server-Sent Events (SSE): yields the existing
+        backlog first, then polls for and yields new events as they arrive -- a
+        genuine live stream, not a one-shot dump.
+
+        Bounded, not an unmanaged infinite loop: when task_id is given, polling
+        stops once that task reaches a terminal state (COMPLETED/FAILED/STOPPED)
+        or is no longer found. Regardless of task_id, event_stream_max_seconds is
+        a hard ceiling so a client that never disconnects (or a stream with no
+        task_id to key a terminal state off of) can't hold the generator open
+        forever.
         """
         async def event_generator() -> AsyncGenerator[str, None]:
-            existing = host.get_events(task_id=task_id)
-            for evt in existing:
-                yield f"event: {evt.event_type}\ndata: {json.dumps(evt.to_dict())}\n\n"
+            seen_event_ids = set()
+
+            def _format(evt) -> str:
+                seen_event_ids.add(evt.event_id)
+                return f"event: {evt.event_type}\ndata: {json.dumps(evt.to_dict())}\n\n"
+
+            for evt in host.get_events(task_id=task_id):
+                yield _format(evt)
+
+            start = time.perf_counter()
+            while time.perf_counter() - start < event_stream_max_seconds:
+                await asyncio.sleep(event_stream_poll_seconds)
+
+                for evt in host.get_events(task_id=task_id):
+                    if evt.event_id not in seen_event_ids:
+                        yield _format(evt)
+
+                if task_id:
+                    try:
+                        if host.get_task(task_id).is_terminal:
+                            break
+                    except HostTaskNotFoundError:
+                        break
 
         return StreamingResponse(
             event_generator(),

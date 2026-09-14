@@ -360,8 +360,17 @@ class ApprovalManager:
         arguments: Optional[Dict[str, Any]],
     ) -> Tuple[bool, str]:
         """
-        Read-only verification that an approval is valid, unexpired, and cryptographically
-        matches the exact 5-tuple action identity. Does NOT mutate state or consume token.
+        Verifies that an approval is valid, unexpired, and cryptographically matches
+        the exact 5-tuple action identity. Does NOT consume the approval or otherwise
+        resolve it (never transitions to APPROVED/DENIED/CONSUMED here).
+
+        Note: like every other method on this class, this calls
+        _check_lazy_expiration() internally, so a still-PENDING request whose TTL
+        has elapsed WILL be transitioned to EXPIRED as a side effect of calling
+        this method -- that's intentional (lazy expiration has no background
+        worker to do it any other way), but it means this method is not strictly
+        read-only for a request in that specific state. In the normal call
+        pattern -- checking a request that's already APPROVED -- this is a no-op.
         """
         with self._lock:
             if approval_id not in self._approvals:
