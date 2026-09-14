@@ -222,15 +222,24 @@ class PermissionPolicy:
           These are deterministic, structural reads that return existing data verbatim
           (directory listings, file contents, graph entity/neighbor lookups) -- nothing
           is synthesized and no external LLM call is made.
-        - Mutations, code execution, MCP invocations, code analysis, and document
-          Q&A all require user approval. DOCUMENT_QA (app.doc_mode.ask_document(),
-          via the ask_document tool) sits here rather than in allowed_capabilities
-          even though it cannot mutate anything, for the same reason CODE_ANALYZE
-          does: it runs real LLM calls (routing, planning, generation, evaluation,
-          sometimes reflection) to synthesize new text grounded in document content,
-          which is categorically different from a passive, deterministic read like
-          KNOWLEDGE_GRAPH_READ -- so it is not auto-ALLOWed just because it happens
-          to be read-only.
+        - Mutations, code execution, MCP invocations, code analysis, document
+          Q&A, and document discovery all require user approval. DOCUMENT_QA
+          (app.doc_mode.ask_document(), via the ask_document tool) sits here
+          rather than in allowed_capabilities even though it cannot mutate
+          anything, for the same reason CODE_ANALYZE does: it runs real LLM
+          calls (routing, planning, generation, evaluation, sometimes
+          reflection) to synthesize new text grounded in document content,
+          which is categorically different from a passive, deterministic read
+          like KNOWLEDGE_GRAPH_READ -- so it is not auto-ALLOWed just because
+          it happens to be read-only. DOCUMENT_DISCOVERY (the
+          discover_and_answer tool) is gated separately from DOCUMENT_QA, not
+          folded into it: ask_document only ever reads a document a human
+          already explicitly caused to be processed, while discover_and_answer
+          has the agent itself choose which file to open from an entire
+          human-approved watched directory -- a materially broader trust
+          level that deserves its own capability and its own approval prompt,
+          not to silently ride along with DOCUMENT_QA if that capability's
+          tier is ever revisited later.
         - Destructive system actions -- OS-level (shutdown/reboot/format) and
           filesystem deletion (irreversible, unlike write, which can be undone
           by writing again) -- are explicitly denied outright, never merely
@@ -250,6 +259,7 @@ class PermissionPolicy:
                 Capabilities.CODE_ANALYZE,
                 Capabilities.MCP_INVOKE,
                 Capabilities.DOCUMENT_QA,
+                Capabilities.DOCUMENT_DISCOVERY,
             },
             denied_capabilities={
                 "system.shutdown",

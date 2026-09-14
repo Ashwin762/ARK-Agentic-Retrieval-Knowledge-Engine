@@ -45,6 +45,7 @@ class Capabilities:
     MCP_INVOKE = "mcp.invoke"
     KNOWLEDGE_GRAPH_READ = "knowledge_graph.read"
     DOCUMENT_QA = "document.qa"
+    DOCUMENT_DISCOVERY = "document.discovery"
 
 
 # Known tool mappings for default risk classification in MCP discovery
@@ -1045,6 +1046,182 @@ def build_ask_document_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def _select_relevant_file(goal: str, candidates: List[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    """
+    One LLM call: given the goal and a numbered list of filenames (names
+    only -- no file content is ever shown to this call), asks the model
+    to pick the single most relevant file by index, or report that none
+    are relevant. Fails closed to "no selection" on any parse/call
+    failure, a null index, or an out-of-range index -- this must never
+    guess a file rather than risk answering from the wrong one.
+    """
+    import json
+    from langchain_core.messages import HumanMessage
+    from app.model_gateway import get_llm
+
+    listing = "\n".join(f"{i + 1}. {c['filename']}" for i, c in enumerate(candidates))
+    prompt = f"""You are choosing which single file, if any, is most relevant to help with this request.
+
+Request: {goal}
+
+Available files (filenames only):
+{listing}
+
+Respond with ONLY valid JSON, no other text, in exactly this format:
+{{"selected_index": 2}}
+If none of the files are relevant to the request, respond with exactly:
+{{"selected_index": null}}"""
+
+    try:
+        response = get_llm("file_relevance_selection", text_length=len(goal)).invoke(
+            [HumanMessage(content=prompt)])
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.lower().startswith("json"):
+                raw = raw[4:]
+        parsed = json.loads(raw)
+        idx = parsed.get("selected_index")
+        if idx is None:
+            return None
+        idx = int(idx)
+        if 1 <= idx <= len(candidates):
+            return candidates[idx - 1]
+        return None
+    except Exception as e:
+        print(f"[discover_and_answer] Failed to select a relevant file, treating as none relevant: {e}")
+        return None
+
+
+def build_discover_and_answer_tool() -> NativeTool:
+    """
+    Searches ARK's human-approved watched directories (see
+    app.watched_dirs_config.load_watched_dirs()) for the single file most
+    relevant to a goal, then answers the goal using that file's content
+    -- via the EXISTING, unmodified app.doc_mode.process_document() and
+    ask_document(), the same two functions ask_document (this tool's own
+    sibling) and orchestrator.py already use. This tool adds exactly one
+    new step in front of them: an LLM call that picks which file to open
+    based on filenames alone (never content), from directories a human
+    already approved at the folder level via config/watched_dirs.json.
+    doc_mode.py, retriever.py, and evaluator.py are not touched.
+
+    Capability: a NEW constant, Capabilities.DOCUMENT_DISCOVERY, not a
+    reuse of DOCUMENT_QA. Deliberately chosen, not defaulted: ask_document
+    only ever answers from a document a human already explicitly caused
+    to be processed -- the agent never decides which file's content
+    enters the pipeline. This tool is categorically different: the AGENT
+    ITSELF selects which file gets opened and read, from a set of
+    directories a human approved only at the folder level, not the file
+    level. Reusing DOCUMENT_QA would blur that distinction in policy and
+    audit logs going forward (e.g. if DOCUMENT_QA is ever tuned toward
+    auto-allow later, autonomous file selection must not silently ride
+    along with it).
+
+    Tier: approval_required (ASK) -- see permission_engine.py's
+    PermissionPolicy.default() for the matching policy entry.
+    risk_level=MEDIUM, not LOW like ask_document: this tool opens and
+    reads whichever file an LLM selects from an entire watched directory,
+    a materially wider surface than a single already-named document, so
+    MEDIUM is the honest ceiling even though ASK-gating comes from the
+    capability either way.
+
+    Design notes:
+    - "None relevant" is a first-class, expected outcome, not an error:
+      _select_relevant_file() fails closed (returns None) on a null
+      index, a parse failure, an out-of-range index, or a call failure
+      -- this tool must never force a bad pick just to return *something*.
+    - No new capability to WRITE to config/watched_dirs.json exists
+      anywhere in this codebase (see watched_dirs_config.py's own
+      docstring) -- only a human editing that file directly can change
+      which directories are watched, a stronger boundary than an
+      approval gate: there is no writer to gate.
+    - ToolDefinition.description below is deliberately factual, with no
+      "denied"/"unsafe" framing -- checked live, same as every prior
+      tool, that this description does not itself trigger the planning
+      LLM's own refusal-to-plan behavior before ARK's permission logic
+      ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import os
+        from app.watched_dirs_config import load_watched_dirs
+        from app.doc_mode import process_document, ask_document
+
+        goal = arguments.get("goal")
+        if not isinstance(goal, str) or not goal.strip():
+            raise ToolInvocationError("goal is required and must be a non-empty string.")
+
+        watched = load_watched_dirs()
+        if not watched:
+            return {
+                "chosen_file": None,
+                "answer": "No watched directories are currently configured, or none exist on disk.",
+                "confidence": 0.0,
+                "sources": [],
+            }
+
+        candidates: List[Dict[str, str]] = []
+        for entry in watched:
+            try:
+                for name in sorted(os.listdir(entry["path"])):
+                    full_path = os.path.join(entry["path"], name)
+                    if os.path.isfile(full_path):
+                        candidates.append({"filename": name, "path": full_path, "directory": entry["path"]})
+            except OSError as e:
+                print(f"[discover_and_answer] Could not list watched directory '{entry['path']}': {e}")
+
+        if not candidates:
+            return {
+                "chosen_file": None,
+                "answer": "No files were found in any watched directory.",
+                "confidence": 0.0,
+                "sources": [],
+            }
+
+        selected = _select_relevant_file(goal, candidates)
+        if selected is None:
+            return {
+                "chosen_file": None,
+                "answer": "No file in the watched directories appears relevant to this request.",
+                "confidence": 0.0,
+                "sources": [],
+            }
+
+        process_result = process_document(selected["path"])
+        if not process_result.get("success"):
+            raise ToolInvocationError(
+                f"Selected file '{selected['filename']}' could not be processed: "
+                f"{process_result.get('message', 'unknown error')}"
+            )
+
+        result = ask_document(goal)
+        result["chosen_file"] = selected["filename"]
+        result["chosen_file_directory"] = selected["directory"]
+        return result
+
+    definition = ToolDefinition(
+        name="discover_and_answer",
+        description=(
+            "Searches ARK's approved watched directories for the single file most "
+            "relevant to a request, then answers the request using that file's "
+            "content. Takes 'goal' (the question or task to address). Returns which "
+            "file was chosen (or none, if nothing relevant was found), the answer, "
+            "a confidence score, and supporting source excerpts."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "The question or task to find a relevant watched file for and answer."},
+            },
+            "required": ["goal"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DOCUMENT_DISCOVERY,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
@@ -1052,3 +1229,4 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_delete_sandbox_file_tool(), overwrite=overwrite)
     registry.register(build_run_sandbox_python_tool(), overwrite=overwrite)
     registry.register(build_ask_document_tool(), overwrite=overwrite)
+    registry.register(build_discover_and_answer_tool(), overwrite=overwrite)
