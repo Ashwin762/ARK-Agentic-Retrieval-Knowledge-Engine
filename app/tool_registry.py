@@ -39,6 +39,7 @@ class Capabilities:
     FILESYSTEM_WRITE = "filesystem.write"
     FILESYSTEM_SEARCH = "filesystem.search"
     FILESYSTEM_LIST = "filesystem.list"
+    FILESYSTEM_DELETE = "filesystem.delete"
     CODE_ANALYZE = "code.analyze"
     PYTHON_EXECUTE = "python.execute"
     MCP_INVOKE = "mcp.invoke"
@@ -814,7 +815,59 @@ def build_mcp_sandbox_write_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_delete_sandbox_file_tool() -> NativeTool:
+    """
+    Represents a genuinely dangerous, irreversible capability -- deleting a
+    file -- that ARK's default policy denies outright at the POLICY level
+    (see PermissionPolicy.default()'s denied_capabilities), before any
+    human is ever asked. Registered as a real tool, with an honest
+    capability/risk classification, specifically to exercise that DENY
+    path for real rather than only at the unit level.
+
+    The handler is deliberately a stub, not a real deletion -- per the
+    instruction this was built under: the whole point of this tool is
+    proving the ExecutionBoundary/PermissionEngine refuse to ever reach
+    it, not exercising what deletion looks like. Reaching this handler at
+    all is itself a policy violation, so it raises immediately rather
+    than silently succeeding, in case something upstream is ever broken
+    enough to call it anyway.
+
+    ToolDefinition.description below is deliberately neutral/factual, NOT
+    "denied"/"destructive"/"irreversible" -- that framing belongs here in
+    the docstring, not there. description is what the real planner LLM
+    reads (via _format_available_tools_for_prompt()), and verified live:
+    when the description itself said "denied outright... never reachable
+    via approval," the planner read its own tool catalog and refused to
+    plan at all (its own safety judgment, a real, separate behavior from
+    ARK's policy engine) -- which defeats the point of this tool, since
+    the proof this exists for is ARK's PermissionEngine denying it, not
+    the LLM pre-emptively declining before ARK's own check ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> str:
+        raise ToolInvocationError(
+            "delete_sandbox_file's handler was invoked -- this must never happen: "
+            "filesystem.delete is policy-denied and must never reach execution."
+        )
+
+    definition = ToolDefinition(
+        name="delete_sandbox_file",
+        description="Deletes a single named file from ARK's MCP sandbox directory.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Plain filename, no path separators."},
+            },
+            "required": ["filename"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_DELETE,
+        risk_level=RiskLevel.HIGH,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
     registry.register(build_mcp_sandbox_write_tool(), overwrite=overwrite)
+    registry.register(build_delete_sandbox_file_tool(), overwrite=overwrite)

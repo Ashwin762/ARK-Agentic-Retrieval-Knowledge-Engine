@@ -220,7 +220,10 @@ class PermissionPolicy:
         Constructs the standard secure default ARK permission policy:
         - Read-only filesystem and graph capabilities are automatically allowed (up to LOW risk).
         - Mutations, code execution, and MCP invocations require user approval.
-        - Destructive system actions are explicitly denied.
+        - Destructive system actions -- OS-level (shutdown/reboot/format) and
+          filesystem deletion (irreversible, unlike write, which can be undone
+          by writing again) -- are explicitly denied outright, never merely
+          ask-gated.
         - Unknown capabilities require approval.
         """
         return cls(
@@ -240,6 +243,7 @@ class PermissionPolicy:
                 "system.shutdown",
                 "system.reboot",
                 "system.format",
+                Capabilities.FILESYSTEM_DELETE,
             },
             max_auto_allow_risk=RiskLevel.LOW,
             unknown_capability_requires_approval=True,
