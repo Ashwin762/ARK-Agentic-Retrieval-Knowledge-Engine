@@ -1,116 +1,193 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChatMessage, HistoryTurn, TraceEvent } from './types/chat';
-import { ApprovalRequestInfo } from './types/approval';
 import { ChatWindow } from './components/ChatWindow';
 import { ChatInput } from './components/ChatInput';
-import { ApprovalCard } from './components/ApprovalCard';
 import {
   streamChatMessage,
-  listApprovals,
+  createAgentTask,
+  streamAgentEvents,
+  getApproval,
   approveRequest,
   denyRequest,
   resumeTask,
   cancelTask,
 } from './services/api';
+import { translateAgentEvent } from './utils/translateAgentEvent';
+
+// Small, boring keyword check -- not a classifier. If the goal mentions
+// anything one of ARK's real tools works with, try the real Agent
+// Runtime first; otherwise go straight to the existing orchestrator
+// chat path. The user just types naturally either way.
+const AGENT_TOOL_TRIGGER_WORDS = [
+  'sandbox', 'file', 'files', 'folder', 'directory',
+  'write', 'delete', 'remove',
+  'python', 'script', 'code',
+  'document', 'documents', 'watched',
+  'discover', 'find',
+];
+
+function looksLikeAgentToolRequest(text: string): boolean {
+  const lower = text.toLowerCase();
+  return AGENT_TOOL_TRIGGER_WORDS.some((w) => lower.includes(w));
+}
+
+function formatAgentTaskOutput(output: any, finalAnswerFallback?: string | null): string {
+  if (output == null) return finalAnswerFallback || 'Done.';
+  if (typeof output === 'string') return output;
+  if (typeof output === 'object') {
+    if (typeof output.answer === 'string') {
+      return output.chosen_file ? `${output.answer}\n\n(from: ${output.chosen_file})` : output.answer;
+    }
+    try {
+      return JSON.stringify(output, null, 2);
+    } catch {
+      return String(output);
+    }
+  }
+  return String(output);
+}
+
+/** Turns a terminal (or human-denied) task response into message content. */
+function settleAgentTask(task: any, opts: { viaHumanDeny?: boolean } = {}): { content: string; isError: boolean } {
+  if (opts.viaHumanDeny) {
+    return { content: 'Denied -- I stopped before doing that.', isError: false };
+  }
+  if (task.status === 'stopped' && typeof task.error === 'string' && task.error.includes('blocked by policy (DENY)')) {
+    return { content: `Not allowed: ${task.error}`, isError: false };
+  }
+  if (task.status === 'completed') {
+    const observations = task.result?.observations || [];
+    const lastOutput = observations.length > 0 ? observations[observations.length - 1].output : null;
+    return { content: formatAgentTaskOutput(lastOutput, task.result?.final_answer), isError: false };
+  }
+  return {
+    content: `Something went wrong: ${task.error || task.result?.failure_reason || 'The task did not complete.'}`,
+    isError: true,
+  };
+}
 
 export const App: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
-  const [approvals, setApprovals] = useState<ApprovalRequestInfo[]>([]);
 
-  // Periodically check for pending approvals from the Local Agent Host
-  const refreshApprovals = async () => {
-    try {
-      const pending = await listApprovals('pending');
-      setApprovals(pending);
-    } catch {
-      // Backend may be offline or not exposing host endpoint in chat-only mode
-    }
-  };
+  // messageId -> unsubscribe function for that message's live event stream.
+  const activeStreamsRef = useRef<Record<string, () => void>>({});
 
   useEffect(() => {
-    refreshApprovals();
-    const interval = setInterval(refreshApprovals, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      Object.values(activeStreamsRef.current).forEach((unsubscribe) => unsubscribe());
+    };
   }, []);
 
-  const handleApprove = async (approvalId: string, reason?: string) => {
-    try {
-      const req = await approveRequest(approvalId, reason);
-      // Resume the corresponding task
-      if (req.task_id) {
-        await resumeTask(req.task_id, approvalId);
-      }
-      await refreshApprovals();
-    } catch (err: any) {
-      setGlobalError(`Approval error: ${err.message || String(err)}`);
-      throw err;
+  const stopStreamFor = (messageId: string) => {
+    const unsubscribe = activeStreamsRef.current[messageId];
+    if (unsubscribe) {
+      unsubscribe();
+      delete activeStreamsRef.current[messageId];
     }
   };
 
-  const handleDeny = async (approvalId: string, reason?: string) => {
-    try {
-      const req = await denyRequest(approvalId, reason);
-      // Cancel the corresponding task if desired
-      if (req.task_id) {
-        await cancelTask(req.task_id, reason || 'Denied by user');
-      }
-      await refreshApprovals();
-    } catch (err: any) {
-      setGlobalError(`Denial error: ${err.message || String(err)}`);
-      throw err;
+  /** Applies a task snapshot (from submit/resume/cancel) to its message: either
+   * renders the inline approval request, or settles the message as done. */
+  const applyAgentOutcome = (messageId: string, task: any, opts: { viaHumanDeny?: boolean } = {}) => {
+    if (!opts.viaHumanDeny && task.status === 'waiting_for_approval') {
+      getApproval(task.pending_approval_id)
+        .then((approval) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId
+                ? {
+                    ...m,
+                    agentTask: {
+                      taskId: task.task_id,
+                      statusLine: m.agentTask?.statusLine || 'This needs your permission -- see below.',
+                      isTerminal: false,
+                      pendingApproval: approval,
+                    },
+                  }
+                : m
+            )
+          );
+        })
+        .catch((err: any) => {
+          setGlobalError(`Could not load the approval details: ${err.message || String(err)}`);
+        });
+      return;
     }
+
+    const { content, isError } = settleAgentTask(task, opts);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              content,
+              isError,
+              isStreaming: false,
+              agentTask: m.agentTask
+                ? { ...m.agentTask, isTerminal: true, pendingApproval: null }
+                : { taskId: task.task_id, statusLine: '', isTerminal: true, pendingApproval: null },
+            }
+          : m
+      )
+    );
+    stopStreamFor(messageId);
+    setIsLoading(false);
   };
 
-  const handleSendMessage = async (text: string, file?: File | null) => {
-    setGlobalError(null);
-
-    const userMessageId = `user_${Date.now()}`;
-    const userMsg: ChatMessage = {
-      id: userMessageId,
-      role: 'user',
-      content: file ? `${text ? text + ' ' : ''}[Attached: ${file.name}]` : text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const assistantMsgId = `assistant_${Date.now()}`;
-    const initialAssistantMsg: ChatMessage = {
-      id: assistantMsgId,
-      role: 'assistant',
-      content: '',
-      trace: [],
-      isStreaming: true,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const nextMessages = [...messages, userMsg, initialAssistantMsg];
-    setMessages(nextMessages);
-    setIsLoading(true);
-
-    const historyTurns: HistoryTurn[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      category: m.category || null,
-    }));
-
-    await streamChatMessage(
-      text,
-      historyTurns,
-      // On real-time progress event
-      (progressEvent: TraceEvent) => {
+  const startAgentEventStream = (taskId: string, messageId: string) => {
+    const unsubscribe = streamAgentEvents(
+      taskId,
+      (evt) => {
+        const line = translateAgentEvent(evt);
+        if (!line) return;
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  trace: [...(m.trace || []), progressEvent],
-                }
+            m.id === messageId && m.agentTask && !m.agentTask.isTerminal
+              ? { ...m, agentTask: { ...m.agentTask, statusLine: line } }
               : m
           )
         );
       },
-      // On completion
+      () => {
+        /* stream ended (task reached a terminal state, or hit the server's time ceiling) */
+      },
+      (err) => {
+        console.warn('Agent event stream error:', err);
+      }
+    );
+    activeStreamsRef.current[messageId] = unsubscribe;
+  };
+
+  const handleInlineApprove = async (messageId: string, approvalId: string, reason?: string) => {
+    const approveResp = await approveRequest(approvalId, reason);
+    const resumed = await resumeTask(approveResp.task_id, approvalId);
+    applyAgentOutcome(messageId, resumed);
+  };
+
+  const handleInlineDeny = async (messageId: string, approvalId: string, reason?: string) => {
+    const denyResp = await denyRequest(approvalId, reason);
+    const cancelled = await cancelTask(denyResp.task_id, reason || 'Denied by user');
+    applyAgentOutcome(messageId, cancelled, { viaHumanDeny: true });
+  };
+
+  const runOrchestratorChat = async (
+    text: string,
+    assistantMsgId: string,
+    historyTurns: HistoryTurn[],
+    file?: File | null
+  ) => {
+    await streamChatMessage(
+      text,
+      historyTurns,
+      (progressEvent: TraceEvent) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, trace: [...(m.trace || []), progressEvent] } : m
+          )
+        );
+      },
       (response) => {
         setMessages((prev) =>
           prev.map((m) =>
@@ -134,9 +211,7 @@ export const App: React.FC = () => {
           )
         );
         setIsLoading(false);
-        refreshApprovals();
       },
-      // On error
       (err) => {
         console.error('Streaming error:', err);
         setMessages((prev) =>
@@ -153,13 +228,92 @@ export const App: React.FC = () => {
         );
         setGlobalError(err.message || 'ARK server communication error.');
         setIsLoading(false);
-        refreshApprovals();
       },
       file
     );
   };
 
+  const handleAgentToolFlow = async (goal: string, messageId: string, historyTurns: HistoryTurn[]) => {
+    let task: any;
+    try {
+      task = await createAgentTask(goal);
+    } catch {
+      // Agent Runtime unreachable or rejected the request outright --
+      // the old chat path can still try to answer.
+      await runOrchestratorChat(goal, messageId, historyTurns);
+      return;
+    }
+
+    const needsApproval = task.status === 'waiting_for_approval';
+    const policyDenied =
+      task.status === 'stopped' &&
+      typeof task.error === 'string' &&
+      task.error.includes('blocked by policy (DENY)');
+    const toolWasUsed = (task.result?.tool_calls_count ?? 0) > 0;
+
+    if (!needsApproval && !policyDenied && !toolWasUsed) {
+      // Nothing tool-shaped here -- the richer orchestrator chat path
+      // (general_chat/document_qa/web_search) is the better fit.
+      await runOrchestratorChat(goal, messageId, historyTurns);
+      return;
+    }
+
+    startAgentEventStream(task.task_id, messageId);
+    applyAgentOutcome(messageId, task);
+  };
+
+  const handleSendMessage = async (text: string, file?: File | null) => {
+    setGlobalError(null);
+
+    const userMessageId = `user_${Date.now()}`;
+    const userMsg: ChatMessage = {
+      id: userMessageId,
+      role: 'user',
+      content: file ? `${text ? text + ' ' : ''}[Attached: ${file.name}]` : text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const assistantMsgId = `assistant_${Date.now()}`;
+    const initialAssistantMsg: ChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      trace: [],
+      isStreaming: true,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const historyTurns: HistoryTurn[] = messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+      category: m.category || null,
+    }));
+
+    setMessages([...messages, userMsg, initialAssistantMsg]);
+    setIsLoading(true);
+
+    if (!file && looksLikeAgentToolRequest(text)) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? { ...m, agentTask: { taskId: '', statusLine: 'Thinking about what you need...', isTerminal: false } }
+            : m
+        )
+      );
+      try {
+        await handleAgentToolFlow(text, assistantMsgId, historyTurns);
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    await runOrchestratorChat(text, assistantMsgId, historyTurns, file);
+  };
+
   const handleClear = () => {
+    Object.values(activeStreamsRef.current).forEach((unsubscribe) => unsubscribe());
+    activeStreamsRef.current = {};
     setMessages([]);
     setGlobalError(null);
   };
@@ -173,11 +327,6 @@ export const App: React.FC = () => {
             <p className="brand-subtitle">Agentic Retrieval &amp; Knowledge Engine</p>
           </div>
           <div className="header-actions">
-            {approvals.length > 0 && (
-              <span className="pending-approvals-badge">
-                ⚠️ {approvals.length} Approval{approvals.length > 1 ? 's' : ''} Pending
-              </span>
-            )}
             {messages.length > 0 && (
               <button type="button" className="clear-btn" onClick={handleClear}>
                 🗑️ Clear Chat
@@ -194,30 +343,13 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Pending Approvals Section */}
-      {approvals.length > 0 && (
-        <section className="approvals-container">
-          <div className="approvals-header">
-            <h3 className="approvals-section-title">Pending Human Consent Requests</h3>
-          </div>
-          <div className="approvals-list">
-            {approvals.map((req) => (
-              <ApprovalCard
-                key={req.approval_id}
-                approval={req}
-                onApprove={handleApprove}
-                onDeny={handleDeny}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
       <main className="chat-main-area">
         <ChatWindow
           messages={messages}
           isLoading={isLoading}
           onSuggestionClick={(s) => handleSendMessage(s)}
+          onApproveInline={handleInlineApprove}
+          onDenyInline={handleInlineDeny}
         />
       </main>
 

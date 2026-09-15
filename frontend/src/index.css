@@ -285,6 +285,15 @@ body {
   padding: 6px 0;
 }
 
+.agent-status-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  padding: 6px 0 12px 0;
+}
+
 .spinner-inline {
   width: 14px;
   height: 14px;

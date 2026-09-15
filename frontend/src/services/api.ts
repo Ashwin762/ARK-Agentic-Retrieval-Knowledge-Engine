@@ -243,3 +243,89 @@ export async function cancelTask(taskId: string, reason?: string): Promise<any> 
 
   return response.json();
 }
+
+export async function createAgentTask(goal: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ goal }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || errData.message || `HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
+/**
+ * Subscribes to GET /api/v1/agent/events/stream for one task's real,
+ * live SSE events (the backlog first, then genuinely new events as they
+ * arrive -- e.g. after an inline Approve/Deny click resumes the task).
+ * Returns an unsubscribe function.
+ */
+export function streamAgentEvents(
+  taskId: string,
+  onEvent: (event: Record<string, any>) => void,
+  onDone: () => void,
+  onError: (error: Error) => void
+): () => void {
+  const controller = new AbortController();
+
+  (async () => {
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/v1/agent/events/stream?task_id=${encodeURIComponent(taskId)}`,
+        { signal: controller.signal }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+      if (!response.body) {
+        throw new Error('ReadableStream not supported or empty response body');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() || '';
+
+        for (const frame of frames) {
+          const trimmed = frame.trim();
+          if (!trimmed || trimmed.startsWith(':')) continue;
+
+          let dataStr = '';
+          for (const line of trimmed.split(/\r?\n/)) {
+            if (line.startsWith('data:')) dataStr = line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+
+          try {
+            onEvent(JSON.parse(dataStr));
+          } catch (jsonErr) {
+            console.warn('Failed to parse agent event JSON:', dataStr, jsonErr);
+          }
+        }
+      }
+
+      onDone();
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  })();
+
+  return () => controller.abort();
+}

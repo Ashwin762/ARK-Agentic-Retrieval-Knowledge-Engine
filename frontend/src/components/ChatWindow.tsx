@@ -6,9 +6,17 @@ interface ChatWindowProps {
   messages: ChatMessage[];
   isLoading: boolean;
   onSuggestionClick?: (prompt: string) => void;
+  onApproveInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
 }
 
-export const ChatWindow: React.FC<ChatWindowProps> = ({ messages, isLoading, onSuggestionClick }) => {
+export const ChatWindow: React.FC<ChatWindowProps> = ({
+  messages,
+  isLoading,
+  onSuggestionClick,
+  onApproveInline,
+  onDenyInline,
+}) => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -47,7 +55,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ messages, isLoading, onS
       ) : (
         <div className="messages-list">
           {messages.map((msg) => (
-            <MessageBubble key={msg.id} message={msg} />
+            <MessageBubble
+              key={msg.id}
+              message={msg}
+              onApproveInline={onApproveInline}
+              onDenyInline={onDenyInline}
+            />
           ))}
 
           <div ref={bottomRef} />

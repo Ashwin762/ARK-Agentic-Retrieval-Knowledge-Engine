@@ -3,12 +3,15 @@ import { ChatMessage } from '../types/chat';
 import { ExecutionTrace } from './ExecutionTrace';
 import { EvidencePanel } from './EvidencePanel';
 import { VerificationPanel } from './VerificationPanel';
+import { ApprovalCard } from './ApprovalCard';
 
 interface MessageBubbleProps {
   message: ChatMessage;
+  onApproveInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
 }
 
-export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
+export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApproveInline, onDenyInline }) => {
   const isUser = message.role === 'user';
 
   const formatCategory = (cat: string) => {
@@ -47,12 +50,35 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
             <ExecutionTrace trace={message.trace} isStreaming={message.isStreaming} />
           )}
 
+          {/* Agent Runtime task: one live status line, and the approval
+              request inline right here when one is needed -- no separate
+              approvals section anywhere else on the page. */}
+          {!isUser && message.agentTask && !message.agentTask.isTerminal && (
+            <div className="agent-status-line">
+              <span className="spinner-inline"></span>
+              <span>{message.agentTask.statusLine}</span>
+            </div>
+          )}
+
+          {!isUser && message.agentTask?.pendingApproval && (
+            <ApprovalCard
+              approval={message.agentTask.pendingApproval}
+              onApprove={(approvalId, reason) =>
+                onApproveInline ? onApproveInline(message.id, approvalId, reason) : Promise.resolve()
+              }
+              onDeny={(approvalId, reason) =>
+                onDenyInline ? onDenyInline(message.id, approvalId, reason) : Promise.resolve()
+              }
+            />
+          )}
+
           {/* Assistant Answer or Streaming indicator */}
           {message.content ? (
             <div className="message-text">{message.content}</div>
           ) : (
             !isUser &&
-            message.isStreaming && (
+            message.isStreaming &&
+            !message.agentTask && (
               <div className="streaming-placeholder">
                 <span className="spinner-inline"></span>
                 <span>ARK is reasoning and retrieving...</span>

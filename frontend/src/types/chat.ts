@@ -1,4 +1,20 @@
+import { ApprovalRequestInfo } from './approval';
+
 export type MessageRole = 'user' | 'assistant';
+
+/**
+ * Live state for a message that's being handled by the real Agent
+ * Runtime (a tool-shaped goal) instead of the old orchestrator chat
+ * path. Rendered inline in MessageBubble -- no separate approvals
+ * section anywhere else on the page.
+ */
+export interface AgentTaskUIState {
+  taskId: string;
+  statusLine: string;
+  isTerminal: boolean;
+  pendingApproval?: ApprovalRequestInfo | null;
+  deniedByPolicy?: string | null;
+}
 
 export interface TraceEvent {
   stage: string;
@@ -43,6 +59,7 @@ export interface ChatMessage {
   timestamp: string;
   isStreaming?: boolean;
   isError?: boolean;
+  agentTask?: AgentTaskUIState | null;
 }
 
 export interface HistoryTurn {
