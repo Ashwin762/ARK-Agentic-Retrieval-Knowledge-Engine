@@ -103,12 +103,17 @@ running fully local models instead of calling Groq's cloud API. To try it:
    vision model names) are read from `app/model_gateway.py`'s `OllamaProvider` if you need to
    override the defaults.
 
-**Honesty check before you rely on this:** the Ollama provider is genuinely implemented (a real
-LangChain adapter posting to Ollama's `/api/chat` REST endpoint, with real error handling for a
-missing server, a missing model, timeouts, etc.) — it is not a stub. But it has only ever been
-exercised in this codebase's test suite against a *mocked* `requests` layer, never against an
-actual running Ollama server. If you switch it on, you should expect to be the first person to
-run it end-to-end — please report back what breaks.
+**Honesty check:** the Ollama provider is genuinely implemented (a real LangChain adapter
+posting to Ollama's `/api/chat` REST endpoint, with real error handling for a missing server, a
+missing model, timeouts, etc.) — it is not a stub. It has now also been verified for real, once,
+end-to-end: Ollama installed via `winget install Ollama.Ollama`, `llama3.2:1b` pulled
+(~1.3GB, runs fine CPU-only — first inference call took ~2.5 minutes on this machine mostly
+loading the model into memory, subsequent calls were ~1 second once warm), `ARK_MODEL_PROVIDER=
+ollama` set, and a real `model_gateway.get_llm()` call routed through it correctly — confirmed
+both by the returned object's real type (`NativeOllamaChatModel`, not `ChatGroq`) and by a guard
+that would have raised loudly had `GroqProvider.get_chat_model()` ever been touched. Still only
+verified once, on one machine, with one small model — not battle-tested across models/platforms,
+so still treat it as lightly-exercised rather than production-hardened.
 
 ## ⚠️ Do Not Put This Project in a OneDrive/Dropbox/Google Drive Synced Folder
 
