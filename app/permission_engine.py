@@ -239,7 +239,16 @@ class PermissionPolicy:
           human-approved watched directory -- a materially broader trust
           level that deserves its own capability and its own approval prompt,
           not to silently ride along with DOCUMENT_QA if that capability's
-          tier is ever revisited later.
+          tier is ever revisited later. WEB_SEARCH (the search_web tool) is
+          gated too, for a reason distinct from every capability above it:
+          those all read from a source that is either fixed and local
+          (the sandbox, ask_document's already-loaded document) or bounded
+          and human-pre-approved at the folder level (discover_and_answer's
+          watched directories) -- WEB_SEARCH reaches the live, unbounded
+          public internet, a source nobody pre-approved even loosely, whose
+          content ARK does not control and cannot predict, and which is
+          fetched into the LLM's context (a real prompt-injection surface
+          no local-only capability has).
         - Destructive system actions -- OS-level (shutdown/reboot/format) and
           filesystem deletion (irreversible, unlike write, which can be undone
           by writing again) -- are explicitly denied outright, never merely
@@ -260,6 +269,7 @@ class PermissionPolicy:
                 Capabilities.MCP_INVOKE,
                 Capabilities.DOCUMENT_QA,
                 Capabilities.DOCUMENT_DISCOVERY,
+                Capabilities.WEB_SEARCH,
             },
             denied_capabilities={
                 "system.shutdown",

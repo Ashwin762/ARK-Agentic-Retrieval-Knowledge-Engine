@@ -46,6 +46,7 @@ class Capabilities:
     KNOWLEDGE_GRAPH_READ = "knowledge_graph.read"
     DOCUMENT_QA = "document.qa"
     DOCUMENT_DISCOVERY = "document.discovery"
+    WEB_SEARCH = "web.search"
 
 
 # Known tool mappings for default risk classification in MCP discovery
@@ -1277,6 +1278,165 @@ def build_discover_and_answer_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_analyze_codebase_tool() -> NativeTool:
+    """
+    Analyzes the Python source files inside ARK's MCP sandbox directory
+    for real, via the EXISTING, already-working
+    app.code_analysis.run_codebase_analysis() -- the same MCP-filesystem
+    + LLM orchestration already demoed in the Streamlit UI's "Codebase
+    Analysis" tab (ui/streamlit_app.py), reused unmodified and
+    un-duplicated here. This tool supplies only `focus` and the sandbox
+    path; code_analysis.py is not touched.
+
+    Target directory: ARK's MCP sandbox (app.mcp_client.SANDBOX_DIR) --
+    the SAME fixed, human-approved directory list_sandbox_files,
+    write_sandbox_file, delete_sandbox_file, and run_sandbox_python
+    already share, not the watched-directories concept
+    discover_and_answer uses. Deliberately chosen, not defaulted: the
+    Streamlit UI's own "Allowed directory" field for this exact function
+    defaults to SANDBOX_DIR (checked in ui/streamlit_app.py before
+    building this), and its "Analysis focus" field's own placeholder
+    text is literally "Identify potential security risks and code
+    quality issues" -- this tool reproduces that same real, already-used
+    default flow, not a repurposing of it. Unlike discover_and_answer,
+    the agent does not get to choose an arbitrary directory here; the
+    target is fixed to the sandbox exactly as list_sandbox_files's is.
+
+    Capability: Capabilities.CODE_ANALYZE, which was already declared
+    and already placed in PermissionPolicy.default()'s
+    approval_required_capabilities before this task began -- confirmed
+    by reading the actual policy code, not assumed -- but no tool had
+    ever used it, so there was no existing per-tool risk_level precedent
+    to inherit; this is the first. risk_level=LOW, reasoned fresh rather
+    than copied from discover_and_answer's MEDIUM: both this tool and
+    discover_and_answer run real LLM synthesis over real content (the
+    same "synthesis over content isn't a passive read" argument that
+    keeps DOCUMENT_QA and CODE_ANALYZE out of allowed_capabilities), but
+    discover_and_answer's MEDIUM comes specifically from the AGENT
+    choosing which file to open across an entire directory -- a
+    decision-making autonomy risk. That risk doesn't apply here: the
+    target directory is fixed to the sandbox, not agent-selected, the
+    same bounded-surface shape as ask_document's LOW (which also sends
+    real content to an LLM from a fixed source). ASK-gating comes from
+    the capability either way, so this choice affects only the honesty
+    of the risk label, not whether a human reviews it.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.mcp_client import SANDBOX_DIR, ensure_sandbox_dir
+        from app.code_analysis import run_codebase_analysis
+
+        focus = arguments.get("focus")
+        if not isinstance(focus, str) or not focus.strip():
+            raise ToolInvocationError("focus is required and must be a non-empty string.")
+
+        target_dir = ensure_sandbox_dir(SANDBOX_DIR)
+        result = await run_codebase_analysis(target_dir, focus)
+
+        if not result.get("success"):
+            raise ToolInvocationError(result.get("error", "Codebase analysis failed for an unknown reason."))
+
+        return {"analysis": result["analysis"], "target_dir": target_dir, "focus": focus}
+
+    definition = ToolDefinition(
+        name="analyze_codebase",
+        description=(
+            "Analyzes the Python source files inside ARK's MCP sandbox directory "
+            "using an LLM, according to a given focus (e.g. identifying security "
+            "risks, explaining behavior, or finding bugs). Takes 'focus' (what to "
+            "analyze the code for). Returns the analysis text."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "focus": {"type": "string", "description": "What to focus the code analysis on, e.g. 'identify security risks'."},
+            },
+            "required": ["focus"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.CODE_ANALYZE,
+        risk_level=RiskLevel.LOW,
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_search_web_tool() -> NativeTool:
+    """
+    Answers a question using real, live web search for real, via the
+    EXISTING, already-working app.web_mode.ask_web() -- the same Serper-
+    backed search + LLM synthesis + real evaluator scoring already used
+    by orchestrator.py's web_search route. This tool supplies only the
+    query and forwards ask_web()'s own structured result straight
+    through; it adds no search logic, no synthesis logic, and no bypass
+    of its own. web_mode.py is not touched.
+
+    Capability: a NEW constant, Capabilities.WEB_SEARCH -- checked first,
+    not assumed: no existing capability fits (FILESYSTEM_SEARCH is local
+    filesystem search via the MCP server, a completely different, local-
+    only concept; nothing else in Capabilities is web/external-source
+    shaped).
+
+    Tier: approval_required (ASK) -- see permission_engine.py's
+    PermissionPolicy.default() for the matching policy entry and its
+    full reasoning. risk_level=MEDIUM, reasoned fresh rather than copied
+    from ask_document/analyze_codebase's LOW: this is NOT the same risk
+    shape as those two. Both of them synthesize over a FIXED, KNOWN,
+    local content source (a document a human already loaded; ARK's own
+    sandbox directory) -- the boundary of what could possibly be read is
+    fully controlled in advance. search_web reaches the live, unbounded
+    public internet: the query is the agent's own words, the content
+    that comes back is whatever a third party (Serper/Google) currently
+    has indexed -- unpredictable, uncontrolled, and not pre-approved by
+    a human even at the loose, folder-level granularity
+    discover_and_answer's watched directories get. That fetched web
+    content also becomes part of the LLM's context, a real prompt-
+    injection surface none of the local-only tools have. MEDIUM matches
+    write_sandbox_file's and discover_and_answer's tier for the same
+    reason theirs does: a real, meaningful, non-trivial surface, but not
+    HIGH -- nothing here is irreversible or destructive the way
+    delete_sandbox_file is, so HIGH/DENY would overstate it. ASK-gating
+    comes from the capability regardless, so a human reviews the exact
+    query before every live search.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.web_mode import ask_web
+
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ToolInvocationError("query is required and must be a non-empty string.")
+
+        return ask_web(query)
+
+    definition = ToolDefinition(
+        name="search_web",
+        description=(
+            "Searches the live web and answers a question using the real-time results. "
+            "Takes 'query' (the question or search query). Returns the answer, a "
+            "confidence score, and the real web sources (title, URL, snippet) used."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "The question or search query to look up on the live web."},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.WEB_SEARCH,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
@@ -1285,3 +1445,5 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_run_sandbox_python_tool(), overwrite=overwrite)
     registry.register(build_ask_document_tool(), overwrite=overwrite)
     registry.register(build_discover_and_answer_tool(), overwrite=overwrite)
+    registry.register(build_analyze_codebase_tool(), overwrite=overwrite)
+    registry.register(build_search_web_tool(), overwrite=overwrite)
