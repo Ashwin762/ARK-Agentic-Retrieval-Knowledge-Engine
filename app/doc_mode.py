@@ -384,3 +384,152 @@ def ask_document(question: str, on_progress=None) -> dict:
         "graph_expanded_entities": graph_expanded_entities,
         "query_type": query_type
     }
+
+
+# =============================================================================
+# Multi-document retrieval (additive -- see app/multi_doc_store.py)
+#
+# Everything above this point (process_document, ask_document,
+# _retrieve_context, and the module-level document_graph) is the
+# existing single-document path and is untouched by what follows.
+# ask_across_documents() is a new, separate entry point for callers that
+# already hold multiple real doc_ids (from
+# app.multi_doc_store.process_document_indexed); it never reads or
+# writes app.retriever's global index/stored_chunks/bm25_index, or this
+# module's own global document_graph.
+# =============================================================================
+
+def _retrieve_context_across_documents(queries: list, doc_ids: list, candidate_pool: int = 15,
+                                        final_k: int = 8, on_progress=None) -> tuple:
+    """
+    Same shape as _retrieve_context(), fanned out one level further: for
+    each query, retrieves from EACH document's own namespaced index
+    (app.multi_doc_store.retrieve_from_document) instead of the single
+    global index, tags every candidate with which document it came from,
+    then reranks and merges exactly as _retrieve_context() already does
+    across sub-questions -- here across (query, document) pairs instead.
+    """
+    from app.multi_doc_store import retrieve_from_document, list_processed_documents
+
+    doc_meta = {d["doc_id"]: d for d in list_processed_documents()}
+
+    per_query = []
+    total_candidates = 0
+    for q in queries:
+        candidates = []
+        for doc_id in doc_ids:
+            doc_candidates = retrieve_from_document(doc_id, q, top_k=candidate_pool)
+            filename = doc_meta.get(doc_id, {}).get("filename", doc_id)
+            for c in doc_candidates:
+                c["source_filename"] = filename
+            candidates.extend(doc_candidates)
+        per_query.append((q, candidates))
+        total_candidates += len(candidates)
+
+    _notify(on_progress, "Retrieval",
+            f"{total_candidates} candidates from {len(queries)} queries across {len(doc_ids)} documents")
+
+    merged = {}
+    for q, candidates in per_query:
+        if not candidates:
+            continue
+        for r in rerank(q, candidates, top_k=final_k):
+            existing = merged.get(r["chunk"])
+            if existing is None or r["rerank_score"] > existing["rerank_score"]:
+                merged[r["chunk"]] = r
+
+    results = sorted(merged.values(), key=lambda r: r["rerank_score"], reverse=True)[:final_k]
+    context = "\n\n".join([f"[Chunk {i + 1} -- from {r.get('source_filename', '?')}]: {r['chunk']}"
+                            for i, r in enumerate(results)])
+
+    _notify(on_progress, "Reranking", f"top {len(results)} selected across {len(doc_ids)} documents")
+
+    return results, context
+
+
+def ask_across_documents(question: str, doc_ids: list, on_progress=None) -> dict:
+    """
+    Answers a question using MULTIPLE already-processed documents (real
+    doc_ids from app.multi_doc_store.process_document_indexed), reasoning
+    across all of them rather than just the single most relevant one.
+
+    Same routing + planner + single-retry-reflection shape as
+    ask_document() -- reuses _classify_query_type/_plan_sub_questions/
+    _generate_answer/_rewrite_query unchanged -- the only difference is
+    retrieval fans out across doc_ids via
+    _retrieve_context_across_documents() instead of the single global
+    index. No cross-document knowledge-graph expansion in this version
+    (each document's graph stays in its own folder, un-merged -- see
+    app/multi_doc_store.py's design notes).
+
+    Every source in the answer is tagged with which document it came
+    from (source_filename per result, source_documents in the return
+    value) so multi-document answers stay honestly attributable.
+    """
+    if not doc_ids:
+        return {
+            "answer": "No documents were specified to answer from.",
+            "sources": [], "source_documents": [], "confidence": 0.0,
+            "sub_questions": [question], "reflection_triggered": False,
+            "query_type": "factual", "doc_ids": [],
+        }
+
+    routing = _classify_query_type(question)
+    query_type     = routing["type"]
+    candidate_pool = routing["candidate_pool"]
+    final_k        = routing["final_k"]
+    breadth_note = "narrow retrieval" if query_type == "factual" else "wider retrieval"
+    _notify(on_progress, "Routing", f"{query_type} → {breadth_note}")
+
+    sub_questions = _plan_sub_questions(question)
+    _notify(on_progress, "Planning", "; ".join(sub_questions))
+
+    results, context = _retrieve_context_across_documents(
+        sub_questions, doc_ids, candidate_pool, final_k, on_progress)
+
+    if not results:
+        _notify(on_progress, "Done", "0%")
+        return {
+            "answer": "None of the selected documents contain information relevant to this question.",
+            "sources": [], "source_documents": [], "confidence": 0.0,
+            "sub_questions": sub_questions, "reflection_triggered": False,
+            "query_type": query_type, "doc_ids": doc_ids,
+        }
+
+    _notify(on_progress, "Generating Answer", "")
+    response = _generate_answer(question, context)
+
+    eval_result = evaluate_answer(question, response.content, context)
+    confidence  = _score_confidence(eval_result)
+    _notify(on_progress, "Verifying", f"{confidence:.0%}")
+
+    reflection_triggered = False
+    if confidence < REFLECTION_CONFIDENCE_THRESHOLD:
+        reflection_triggered = True
+        rewritten_query = _rewrite_query(question)
+        _notify(on_progress, "Reflecting", rewritten_query)
+
+        retry_results, retry_context = _retrieve_context_across_documents(
+            [rewritten_query], doc_ids, candidate_pool, final_k, on_progress)
+        if retry_results:
+            results, context = retry_results, retry_context
+            _notify(on_progress, "Generating Answer", "")
+            response    = _generate_answer(question, context)
+            eval_result = evaluate_answer(question, response.content, context)
+            confidence  = _score_confidence(eval_result)
+            _notify(on_progress, "Verifying", f"{confidence:.0%}")
+
+    _notify(on_progress, "Done", f"{confidence:.0%}")
+
+    source_documents = sorted({r.get("source_filename", "?") for r in results})
+
+    return {
+        "answer": response.content,
+        "sources": [f"[{r.get('source_filename', '?')}] {r['chunk'][:200]}..." for r in results[:5]],
+        "source_documents": source_documents,
+        "confidence": confidence,
+        "sub_questions": sub_questions,
+        "reflection_triggered": reflection_triggered,
+        "query_type": query_type,
+        "doc_ids": doc_ids,
+    }

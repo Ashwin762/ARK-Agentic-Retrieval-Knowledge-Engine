@@ -65,17 +65,19 @@ def load_vector_store():
         return True
     return False
 
-def retrieve(query: str, top_k: int = 5) -> list:
+def _hybrid_rrf_search(query: str, index, stored_chunks: list, bm25_index, top_k: int = 5) -> list:
     """
-    Hybrid retrieval — combines BM25 + semantic search
-    using Reciprocal Rank Fusion (RRF)
+    Core hybrid BM25 + semantic search fused via Reciprocal Rank Fusion (RRF).
+
+    Pure extraction from retrieve()'s prior body -- parameterized over an
+    explicit index/stored_chunks/bm25_index triple instead of this module's
+    globals, so retrieve() (the single-document/global-state path, using
+    this module's own globals) and per-document retrieval (see
+    app/multi_doc_store.py, using one document's own loaded index) share
+    the exact same fusion math instead of two copies of it. No behavior
+    change from the pre-extraction retrieve() -- same steps, same order,
+    same formula.
     """
-    global index, stored_chunks, bm25_index
-
-    if index is None:
-        if not load_vector_store():
-            return []
-
     # ── Step 1: Semantic Search ─────────────────────────────────────
     query_embedding = embed_text(query).astype(np.float32).reshape(1, -1)
     distances, sem_indices = index.search(query_embedding, top_k * 2)
@@ -126,6 +128,19 @@ def retrieve(query: str, top_k: int = 5) -> list:
             })
 
     return results
+
+def retrieve(query: str, top_k: int = 5) -> list:
+    """
+    Hybrid retrieval — combines BM25 + semantic search
+    using Reciprocal Rank Fusion (RRF)
+    """
+    global index, stored_chunks, bm25_index
+
+    if index is None:
+        if not load_vector_store():
+            return []
+
+    return _hybrid_rrf_search(query, index, stored_chunks, bm25_index, top_k)
 
 def rerank(query: str, candidates: list, top_k: int = 5) -> list:
     """

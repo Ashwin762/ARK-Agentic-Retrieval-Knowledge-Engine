@@ -1046,21 +1046,24 @@ def build_ask_document_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
-def _select_relevant_file(goal: str, candidates: List[Dict[str, str]]) -> Optional[Dict[str, str]]:
+def _select_relevant_files(goal: str, candidates: List[Dict[str, str]]) -> List[Dict[str, str]]:
     """
     One LLM call: given the goal and a numbered list of filenames (names
     only -- no file content is ever shown to this call), asks the model
-    to pick the single most relevant file by index, or report that none
-    are relevant. Fails closed to "no selection" on any parse/call
-    failure, a null index, or an out-of-range index -- this must never
-    guess a file rather than risk answering from the wrong one.
+    which file(s) are relevant. Returns a list of 0 (nothing relevant),
+    1 (the normal case -- most requests need exactly one file), or more
+    matching candidates -- more than one ONLY when the request genuinely
+    can't be answered from a single file. Fails closed to an empty list
+    on any parse/call failure, a missing/empty selection, or an
+    out-of-range index -- this must never guess a file rather than risk
+    answering from the wrong one(s).
     """
     import json
     from langchain_core.messages import HumanMessage
     from app.model_gateway import get_llm
 
     listing = "\n".join(f"{i + 1}. {c['filename']}" for i, c in enumerate(candidates))
-    prompt = f"""You are choosing which single file, if any, is most relevant to help with this request.
+    prompt = f"""You are choosing which file(s), if any, are relevant to help with this request.
 
 Request: {goal}
 
@@ -1068,9 +1071,11 @@ Available files (filenames only):
 {listing}
 
 Respond with ONLY valid JSON, no other text, in exactly this format:
-{{"selected_index": 2}}
+{{"selected_indices": [2]}}
+Select MORE THAN ONE index only if the request genuinely cannot be answered
+from a single file and truly needs information combined from multiple files.
 If none of the files are relevant to the request, respond with exactly:
-{{"selected_index": null}}"""
+{{"selected_indices": []}}"""
 
     try:
         response = get_llm("file_relevance_selection", text_length=len(goal)).invoke(
@@ -1081,30 +1086,47 @@ If none of the files are relevant to the request, respond with exactly:
             if raw.lower().startswith("json"):
                 raw = raw[4:]
         parsed = json.loads(raw)
-        idx = parsed.get("selected_index")
-        if idx is None:
-            return None
-        idx = int(idx)
-        if 1 <= idx <= len(candidates):
-            return candidates[idx - 1]
-        return None
+        idxs = parsed.get("selected_indices")
+        if not isinstance(idxs, list):
+            return []
+
+        selected: List[Dict[str, str]] = []
+        seen_idx = set()
+        for raw_idx in idxs:
+            try:
+                idx = int(raw_idx)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= idx <= len(candidates) and idx not in seen_idx:
+                seen_idx.add(idx)
+                selected.append(candidates[idx - 1])
+        return selected
     except Exception as e:
-        print(f"[discover_and_answer] Failed to select a relevant file, treating as none relevant: {e}")
-        return None
+        print(f"[discover_and_answer] Failed to select relevant file(s), treating as none relevant: {e}")
+        return []
 
 
 def build_discover_and_answer_tool() -> NativeTool:
     """
     Searches ARK's human-approved watched directories (see
-    app.watched_dirs_config.load_watched_dirs()) for the single file most
-    relevant to a goal, then answers the goal using that file's content
-    -- via the EXISTING, unmodified app.doc_mode.process_document() and
-    ask_document(), the same two functions ask_document (this tool's own
-    sibling) and orchestrator.py already use. This tool adds exactly one
-    new step in front of them: an LLM call that picks which file to open
-    based on filenames alone (never content), from directories a human
-    already approved at the folder level via config/watched_dirs.json.
-    doc_mode.py, retriever.py, and evaluator.py are not touched.
+    app.watched_dirs_config.load_watched_dirs()) for the file(s) most
+    relevant to a goal, then answers the goal using that content -- via
+    the EXISTING, unmodified app.doc_mode.process_document() and
+    ask_document() for the normal single-file case (the same two
+    functions ask_document, this tool's own sibling, and orchestrator.py
+    already use), or app.multi_doc_store.process_document_indexed() +
+    app.doc_mode.ask_across_documents() when the LLM selection step
+    decides the goal genuinely needs more than one file. This tool adds
+    exactly one new step in front of either path: an LLM call that picks
+    which file(s) to open based on filenames alone (never content), from
+    directories a human already approved at the folder level via
+    config/watched_dirs.json. doc_mode.py, retriever.py, and evaluator.py
+    are not touched by the single-file path; multi_doc_store.py is a
+    wholly new, additive module for the multi-file path (see its own
+    docstring) -- neither path touches app.retriever's global index or
+    doc_mode's global document_graph, so this tool never interferes with
+    whatever single document a human may separately have loaded via
+    ask_document's own upload flow.
 
     Capability: a NEW constant, Capabilities.DOCUMENT_DISCOVERY, not a
     reuse of DOCUMENT_QA. Deliberately chosen, not defaulted: ask_document
@@ -1128,9 +1150,12 @@ def build_discover_and_answer_tool() -> NativeTool:
 
     Design notes:
     - "None relevant" is a first-class, expected outcome, not an error:
-      _select_relevant_file() fails closed (returns None) on a null
-      index, a parse failure, an out-of-range index, or a call failure
-      -- this tool must never force a bad pick just to return *something*.
+      _select_relevant_files() fails closed (returns an empty list) on a
+      missing/empty selection, a parse failure, an out-of-range index, or
+      a call failure -- this tool must never force a bad pick just to
+      return *something*. Selecting more than one file is deliberately
+      the exception, not the default -- the prompt only asks for it when
+      a single file genuinely cannot answer the request.
     - No new capability to WRITE to config/watched_dirs.json exists
       anywhere in this codebase (see watched_dirs_config.py's own
       docstring) -- only a human editing that file directly can change
@@ -1178,8 +1203,8 @@ def build_discover_and_answer_tool() -> NativeTool:
                 "sources": [],
             }
 
-        selected = _select_relevant_file(goal, candidates)
-        if selected is None:
+        selected = _select_relevant_files(goal, candidates)
+        if not selected:
             return {
                 "chosen_file": None,
                 "answer": "No file in the watched directories appears relevant to this request.",
@@ -1187,26 +1212,56 @@ def build_discover_and_answer_tool() -> NativeTool:
                 "sources": [],
             }
 
-        process_result = process_document(selected["path"])
-        if not process_result.get("success"):
-            raise ToolInvocationError(
-                f"Selected file '{selected['filename']}' could not be processed: "
-                f"{process_result.get('message', 'unknown error')}"
-            )
+        if len(selected) == 1:
+            # Single-file path -- EXACTLY as before, unchanged: the same
+            # process_document() + ask_document() calls this tool has
+            # always made.
+            chosen = selected[0]
+            process_result = process_document(chosen["path"])
+            if not process_result.get("success"):
+                raise ToolInvocationError(
+                    f"Selected file '{chosen['filename']}' could not be processed: "
+                    f"{process_result.get('message', 'unknown error')}"
+                )
 
-        result = ask_document(goal)
-        result["chosen_file"] = selected["filename"]
-        result["chosen_file_directory"] = selected["directory"]
+            result = ask_document(goal)
+            result["chosen_file"] = chosen["filename"]
+            result["chosen_file_directory"] = chosen["directory"]
+            return result
+
+        # Multiple files genuinely needed -- new path: each file gets its
+        # own namespaced index (never touching the single-document global
+        # state process_document()/ask_document() use above), then
+        # ask_across_documents() reasons over all of them together.
+        from app.multi_doc_store import process_document_indexed
+        from app.doc_mode import ask_across_documents
+
+        doc_ids: List[str] = []
+        chosen_filenames: List[str] = []
+        for candidate in selected:
+            proc_result = process_document_indexed(candidate["path"])
+            if not proc_result.get("success"):
+                raise ToolInvocationError(
+                    f"Selected file '{candidate['filename']}' could not be processed: "
+                    f"{proc_result.get('message', 'unknown error')}"
+                )
+            doc_ids.append(proc_result["doc_id"])
+            chosen_filenames.append(candidate["filename"])
+
+        result = ask_across_documents(goal, doc_ids)
+        result["chosen_file"] = ", ".join(chosen_filenames)
+        result["chosen_files"] = chosen_filenames
         return result
 
     definition = ToolDefinition(
         name="discover_and_answer",
         description=(
-            "Searches ARK's approved watched directories for the single file most "
-            "relevant to a request, then answers the request using that file's "
-            "content. Takes 'goal' (the question or task to address). Returns which "
-            "file was chosen (or none, if nothing relevant was found), the answer, "
-            "a confidence score, and supporting source excerpts."
+            "Searches ARK's approved watched directories for the file most relevant "
+            "to a request (or, when the request genuinely needs it, more than one "
+            "file), then answers the request using that content. Takes 'goal' (the "
+            "question or task to address). Returns which file(s) were chosen (or "
+            "none, if nothing relevant was found), the answer, a confidence score, "
+            "and supporting source excerpts."
         ),
         input_schema={
             "type": "object",
