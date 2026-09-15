@@ -11,7 +11,7 @@ from enum import Enum
 import inspect
 import asyncio
 import time
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 
 # =============================================================================
@@ -47,6 +47,8 @@ class Capabilities:
     DOCUMENT_QA = "document.qa"
     DOCUMENT_DISCOVERY = "document.discovery"
     WEB_SEARCH = "web.search"
+    FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
+    FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
 
 # Known tool mappings for default risk classification in MCP discovery
@@ -176,6 +178,15 @@ class ToolDefinition:
     """
     Machine-readable, serializable definition of a tool.
     Carries name, description, schemas, capability, and risk metadata.
+
+    pre_permission_check is optional and defaults to None for every
+    existing tool (zero behavior change). When set, ExecutionBoundary
+    calls it with the request's arguments BEFORE the Permission Engine
+    ever evaluates the request -- a second, independent gate a tool can
+    opt into for checks the generic capability/risk_level model can't
+    express (e.g. "is this specific path hard-excluded, regardless of
+    who approves it"). Returns (True, reason) to refuse unconditionally
+    -- no approval is ever created for a request refused this way.
     """
     def __init__(
         self,
@@ -185,6 +196,7 @@ class ToolDefinition:
         output_schema: Optional[Dict[str, Any]] = None,
         capability: str = Capabilities.MCP_INVOKE,
         risk_level: Union[RiskLevel, str] = RiskLevel.MEDIUM,
+        pre_permission_check: Optional[Callable[[Dict[str, Any]], Tuple[bool, str]]] = None,
     ):
         if not isinstance(name, str) or not name.strip():
             raise ToolRegistrationError("Tool name must be a non-empty string.")
@@ -206,12 +218,16 @@ class ToolDefinition:
         elif not isinstance(risk_level, RiskLevel):
             raise ToolRegistrationError(f"Invalid risk_level: expected RiskLevel instance or valid string, got '{type(risk_level).__name__}'.")
 
+        if pre_permission_check is not None and not callable(pre_permission_check):
+            raise ToolRegistrationError("pre_permission_check must be callable if provided.")
+
         self.name = name.strip()
         self.description = description.strip()
         self.input_schema = input_schema
         self.output_schema = output_schema or {"type": "object"}
         self.capability = capability.strip()
         self.risk_level = risk_level
+        self.pre_permission_check = pre_permission_check
 
     def to_dict(self) -> Dict[str, Any]:
         """Serializes definition for agent discovery and inspection."""
@@ -1437,6 +1453,121 @@ def build_search_web_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_read_unrestricted_file_tool() -> NativeTool:
+    """
+    Reads a single real file from ANYWHERE on the local filesystem -- not
+    limited to ARK's sandbox. The highest-risk tool in ARK's Agent
+    Runtime so far. This function is only ever called when
+    ARK_ALLOW_FULL_DISK_ACCESS is set truthy (see register_default_
+    tools()); with the flag unset, this function is never called and the
+    tool never enters the registry at all -- there is no capability to
+    deny and no approval to create, because there is nothing on the
+    agent's callable surface to invoke in the first place. Structurally
+    absent, not merely denied.
+
+    Two independent safety layers, in order, for every single call:
+      1. app.path_safety.is_path_hard_denied() -- wired in as this tool's
+         pre_permission_check, so ExecutionBoundary runs it BEFORE
+         PermissionEngine.evaluate() is ever called. A hard-denied path
+         is refused unconditionally: no Decision is produced, no
+         approval is ever created, so no approval -- forged, replayed,
+         or a genuine one issued for a different, legitimate read --
+         can ever reach a hard-denied path.
+      2. The normal Permission Engine ASK gate (capability
+         FILESYSTEM_READ_UNRESTRICTED, risk_level HIGH) -- a human
+         reviews the exact resolved path before every real read that
+         passes layer 1.
+
+    Real MCP filesystem server behavior confirmed live before this was
+    built (see the Phase 1 design): the official MCP filesystem server
+    has NO concept of "sensitive paths" of its own -- it only enforces
+    "stay within whatever root you launched it with." Pointing it at a
+    broad root (e.g. a drive root) would provide zero independent
+    protection. So this handler launches connect_filesystem_server()
+    scoped to the TARGET FILE'S OWN containing directory, freshly per
+    call (same connect-per-call pattern every other MCP-backed tool
+    already uses) -- narrow by construction, and only ever reached after
+    both safety layers above have already passed.
+
+    Capability: a NEW constant, FILESYSTEM_READ_UNRESTRICTED, distinct
+    from the sandboxed FILESYSTEM_READ (auto-ALLOW/LOW) -- a genuinely
+    different risk shape (the whole disk minus a short denylist, vs one
+    small ARK-owned demo folder), kept distinguishable in policy and
+    audit log on purpose. risk_level=HIGH: non-destructive, but real
+    confidentiality exposure with a far larger surface than any other
+    ask-gated tool so far.
+
+    No corresponding write tool is registered in this codebase.
+    FILESYSTEM_WRITE_UNRESTRICTED is DENY-classified in
+    PermissionPolicy.default() (confirmed decision, not an oversight --
+    see permission_engine.py), so a write tool would only ever be
+    refused; nothing is lost by not building it, and it can be added
+    later as a deliberate follow-up once real-world read usage is
+    understood.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import os
+        from app.mcp_client import connect_filesystem_server, call_tool, close_connection
+
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ToolInvocationError("path is required and must be a non-empty string.")
+
+        if not os.path.isfile(path):
+            raise ToolInvocationError(f"'{path}' does not exist or is not a file.")
+
+        target_dir = os.path.dirname(os.path.abspath(path))
+        connection = await connect_filesystem_server(target_dir)
+        if not connection["success"]:
+            raise ToolInvocationError(connection["error"])
+
+        try:
+            result = await call_tool(connection["session"], "read_text_file", {"path": path})
+        finally:
+            await close_connection(connection)
+
+        if not result["success"]:
+            raise ToolInvocationError(result["error"])
+
+        return {"path": path, "content": result["text"]}
+
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.path_safety import is_path_hard_denied
+
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path.strip():
+            # Not a hard-denial -- let the handler's own validation raise
+            # a clear, ordinary error instead of a misleading exclusion message.
+            return False, ""
+        return is_path_hard_denied(path)
+
+    definition = ToolDefinition(
+        name="read_unrestricted_file",
+        description=(
+            "Reads the content of a single real file anywhere on the local filesystem "
+            "(not limited to ARK's sandbox). Takes 'path' (the absolute or relative "
+            "path to the file). Returns the file's content."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "The path to the file to read."},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_READ_UNRESTRICTED,
+        risk_level=RiskLevel.HIGH,
+        pre_permission_check=_pre_check,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
@@ -1447,3 +1578,13 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_discover_and_answer_tool(), overwrite=overwrite)
     registry.register(build_analyze_codebase_tool(), overwrite=overwrite)
     registry.register(build_search_web_tool(), overwrite=overwrite)
+
+    # Opt-in, still permission-gated: structurally absent unless explicitly
+    # enabled. With the flag unset/false, build_read_unrestricted_file_tool()
+    # is never even called -- the tool never enters the registry, so there
+    # is nothing on the agent's callable surface to invoke, gate, or deny.
+    # Same "no writer exists" principle already used for
+    # watched_dirs_config.py's missing write function.
+    import os
+    if os.getenv("ARK_ALLOW_FULL_DISK_ACCESS", "").strip().lower() in {"1", "true", "yes"}:
+        registry.register(build_read_unrestricted_file_tool(), overwrite=overwrite)

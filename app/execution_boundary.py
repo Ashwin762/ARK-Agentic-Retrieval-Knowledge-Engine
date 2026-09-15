@@ -5,11 +5,18 @@ Enforces the mandatory execution pipeline:
   1. Validate execution request shape.
   2. Resolve tool from Tool Registry.
   3. Obtain ToolDefinition.
-  4. Evaluate authorization using Permission Engine.
-  5. Refuse execution if decision != ALLOW.
-  6. Execute ONLY through ToolRegistry.invoke() or ToolRegistry.invoke_async().
-  7. Normalize ToolResult into structured ExecutionResult.
-  8. Record safe execution metadata (zero secrets).
+  4. Run the tool's optional pre_permission_check, if it declares one --
+     an independent hard gate that runs BEFORE the Permission Engine ever
+     sees the request. A refusal here is unconditional: no Permission
+     Engine decision is made and no approval is ever created, so no
+     approval (forged, replayed, or genuine-but-reused) can reach a
+     request this step refuses. Defaults to a no-op for every tool that
+     doesn't declare one -- zero behavior change for tools without it.
+  5. Evaluate authorization using Permission Engine.
+  6. Refuse execution if decision != ALLOW.
+  7. Execute ONLY through ToolRegistry.invoke() or ToolRegistry.invoke_async().
+  8. Normalize ToolResult into structured ExecutionResult.
+  9. Record safe execution metadata (zero secrets).
 
 Architectural Boundary:
   - The ONLY authorized gateway for agent tool invocations.
@@ -264,8 +271,35 @@ class ExecutionBoundary:
                 metadata={"execution_time_seconds": elapsed, "status": "tool_not_found"},
             )
 
-        # Step 2: Evaluate Permission
         tool_definition = tool.definition
+
+        # Step 1.5: Hard Pre-Permission Check (independent of the Permission
+        # Engine -- see ToolDefinition.pre_permission_check). Runs BEFORE any
+        # PermissionEngine.evaluate() call, so a refusal here means no
+        # Decision is ever produced and no approval is ever created for
+        # this request -- nothing a forged or replayed approval could target.
+        pre_check = tool_definition.pre_permission_check
+        if pre_check is not None:
+            try:
+                hard_denied, hard_reason = pre_check(request.arguments or {})
+            except Exception as e:
+                hard_denied, hard_reason = True, f"pre_permission_check raised {type(e).__name__}: {e}"
+            if hard_denied:
+                elapsed = round(time.perf_counter() - start_time, 4)
+                return ExecutionResult(
+                    success=False,
+                    tool_name=request.tool_name,
+                    request_id=request.request_id,
+                    output=None,
+                    error={
+                        "message": f"Action blocked by hard exclusion (checked before policy evaluation): {hard_reason}",
+                        "type": "HardExclusionDenied",
+                    },
+                    permission_decision=None,
+                    metadata={"execution_time_seconds": elapsed, "status": "hard_denied"},
+                )
+
+        # Step 2: Evaluate Permission
         decision = self._permission_engine.evaluate(
             tool_definition=tool_definition,
             arguments=request.arguments,
@@ -379,8 +413,35 @@ class ExecutionBoundary:
                 metadata={"execution_time_seconds": elapsed, "status": "tool_not_found"},
             )
 
-        # Step 2: Evaluate Permission
         tool_definition = tool.definition
+
+        # Step 1.5: Hard Pre-Permission Check (independent of the Permission
+        # Engine -- see ToolDefinition.pre_permission_check). Runs BEFORE any
+        # PermissionEngine.evaluate() call, so a refusal here means no
+        # Decision is ever produced and no approval is ever created for
+        # this request -- nothing a forged or replayed approval could target.
+        pre_check = tool_definition.pre_permission_check
+        if pre_check is not None:
+            try:
+                hard_denied, hard_reason = pre_check(request.arguments or {})
+            except Exception as e:
+                hard_denied, hard_reason = True, f"pre_permission_check raised {type(e).__name__}: {e}"
+            if hard_denied:
+                elapsed = round(time.perf_counter() - start_time, 4)
+                return ExecutionResult(
+                    success=False,
+                    tool_name=request.tool_name,
+                    request_id=request.request_id,
+                    output=None,
+                    error={
+                        "message": f"Action blocked by hard exclusion (checked before policy evaluation): {hard_reason}",
+                        "type": "HardExclusionDenied",
+                    },
+                    permission_decision=None,
+                    metadata={"execution_time_seconds": elapsed, "status": "hard_denied"},
+                )
+
+        # Step 2: Evaluate Permission
         decision = self._permission_engine.evaluate(
             tool_definition=tool_definition,
             arguments=request.arguments,

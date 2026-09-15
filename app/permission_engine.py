@@ -249,6 +249,26 @@ class PermissionPolicy:
           content ARK does not control and cannot predict, and which is
           fetched into the LLM's context (a real prompt-injection surface
           no local-only capability has).
+        - FILESYSTEM_READ_UNRESTRICTED and FILESYSTEM_WRITE_UNRESTRICTED are
+          the highest-risk capabilities in this policy: real access outside
+          ARK's own sandbox, to the rest of the local disk. Their tools are
+          structurally absent unless the ARK_ALLOW_FULL_DISK_ACCESS
+          environment variable is set (see tool_registry.register_default_
+          tools()) -- not merely denied by default, simply never registered,
+          so there is no capability for this policy to even classify unless
+          an operator has opted in. When opted in: READ is ask-gated at
+          HIGH -- non-destructive, but a real, much larger confidentiality
+          surface than any other ask-gated capability, and a genuine
+          legitimate use exists, so DENY would make the capability pointless
+          to have built. WRITE is denied outright, not merely ask-gated,
+          same tier as FILESYSTEM_DELETE: overwriting an arbitrary real file
+          system-wide is comparably destructive (no ARK-side undo/versioning
+          exists for a file outside its own sandbox), and unlike
+          write_sandbox_file, there is no disposable-folder backstop here --
+          the blast radius is the whole disk minus a short, hard-coded
+          exclusion list (see app.path_safety), which is also checked as an
+          entirely separate, independent layer BEFORE this policy is ever
+          evaluated, not a substitute for this DENY.
         - Destructive system actions -- OS-level (shutdown/reboot/format) and
           filesystem deletion (irreversible, unlike write, which can be undone
           by writing again) -- are explicitly denied outright, never merely
@@ -270,12 +290,14 @@ class PermissionPolicy:
                 Capabilities.DOCUMENT_QA,
                 Capabilities.DOCUMENT_DISCOVERY,
                 Capabilities.WEB_SEARCH,
+                Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={
                 "system.shutdown",
                 "system.reboot",
                 "system.format",
                 Capabilities.FILESYSTEM_DELETE,
+                Capabilities.FILESYSTEM_WRITE_UNRESTRICTED,
             },
             max_auto_allow_risk=RiskLevel.LOW,
             unknown_capability_requires_approval=True,
