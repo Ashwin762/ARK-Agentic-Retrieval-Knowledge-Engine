@@ -49,6 +49,7 @@ from app.local_agent import (
     TaskNotFoundError as HostTaskNotFoundError,
     HostConfigError,
 )
+from app.rate_limiter import enforce_task_submission_rate_limit
 from app.approval_manager import (
     ApprovalManager,
     ApprovalRequest,
@@ -433,8 +434,11 @@ def create_agent_api_router(
     def submit_task(
         payload: TaskSubmitRequest,
         dependencies=Depends(verify_loopback_and_auth),
+        _rate_limit=Depends(enforce_task_submission_rate_limit),
     ):
-        """Submits an agent goal to the Local Agent Host."""
+        """Submits an agent goal to the Local Agent Host. Rate-limited
+        per-IP (see app.rate_limiter) -- every submission costs a real
+        LLM planning call at minimum."""
         if not payload.goal or not payload.goal.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

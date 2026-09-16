@@ -16,6 +16,27 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """
+    app.rate_limiter.task_submission_limiter is a real, process-wide,
+    in-memory singleton (by design -- it has to persist across requests
+    within one real deployment to actually rate-limit anything). Starlette's
+    TestClient always reports request.client.host as the literal string
+    "testclient" (see agent_communication.py's own ALLOWED_LOOPBACK_ORIGINS),
+    so every TestClient-based test across the whole suite would otherwise
+    share ONE rate-limit bucket and start tripping it after ~10 calls --
+    a real regression, but purely a testing artifact: real deployments see
+    genuinely distinct client IPs, so this collision never happens outside
+    tests. Reset before every test so each one starts with a clean budget,
+    same as it would against a real, distinct real-world client.
+    """
+    from app.rate_limiter import task_submission_limiter
+    task_submission_limiter.reset()
+    yield
+    task_submission_limiter.reset()
+
+
 # ── Opt-in gate for @pytest.mark.integration tests ──────────────────
 # Plain `pytest` skips them (fast, free, deterministic default). Use
 # `pytest --run-integration` to run everything, or `pytest -m integration`

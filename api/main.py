@@ -8,7 +8,7 @@ import os
 import json
 import logging
 from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form
+from fastapi import Depends, FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -22,9 +22,36 @@ from app.agent_runtime import AgentRuntime
 from app.approval_manager import ApprovalManager
 from app.local_agent import LocalAgentHost, HostConfig
 from app.agent_communication import create_agent_api_router
+from app.rate_limiter import enforce_task_submission_rate_limit
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ark.api")
+
+# =============================================================================
+# Boot-time deployment-mode gate: fail loud, not silently insecure.
+#
+# ARK_AGENT_TOKEN is optional for local/dev use (the Agent Runtime's own
+# router additionally enforces a strict loopback-only check regardless --
+# see agent_communication.py's verify_loopback_and_auth). But a loopback
+# check alone is NOT a safe substitute for a token in a real public
+# deployment: behind a typical reverse-proxy topology (public internet ->
+# proxy -> this process on 127.0.0.1), every request FastAPI sees
+# genuinely originates from localhost as far as request.client.host is
+# concerned, regardless of the real, external caller -- the loopback
+# check can't tell the difference. ARK_DEPLOYMENT_MODE=public is an
+# explicit operator declaration that this process is reachable by the
+# public, and this repo refuses to start in that mode without a real
+# token configured, rather than boot up silently insecure.
+# =============================================================================
+ARK_DEPLOYMENT_MODE = os.getenv("ARK_DEPLOYMENT_MODE", "").strip().lower()
+ARK_AGENT_TOKEN = os.getenv("ARK_AGENT_TOKEN")
+
+if ARK_DEPLOYMENT_MODE == "public" and not ARK_AGENT_TOKEN:
+    raise RuntimeError(
+        "ARK_DEPLOYMENT_MODE=public requires ARK_AGENT_TOKEN to be set -- refusing to start "
+        "without it (fail loud at boot, not silently insecure). Set a real ARK_AGENT_TOKEN in "
+        "your environment, or unset ARK_DEPLOYMENT_MODE if this is a local/loopback-only deployment."
+    )
 
 app = FastAPI(
     title="ARK Engine API",
@@ -66,12 +93,16 @@ _permission_engine = PermissionEngine(PermissionPolicy.default(), approval_manag
 _execution_boundary = ExecutionBoundary(_agent_tool_registry, _permission_engine, approval_manager=_approval_manager)
 _agent_runtime = AgentRuntime(_execution_boundary, _agent_tool_registry, approval_manager=_approval_manager)
 
-# ARK_AGENT_TOKEN is optional -- unset means the agent API is protected by
-# create_agent_api_router's loopback check alone, same posture as the
-# existing /api/v1/chat routes above (also unauthenticated).
+# ARK_AGENT_TOKEN is optional for local/loopback-only use -- unset means
+# the agent API is protected by create_agent_api_router's loopback check
+# alone, same posture as the existing /api/v1/chat routes above (also
+# unauthenticated). ARK_DEPLOYMENT_MODE=public makes it mandatory (see
+# the boot-time gate above), since the loopback check alone is not a
+# safe substitute for a token once this process is reachable by the
+# public behind a reverse proxy.
 host = LocalAgentHost(
     _agent_runtime,
-    config=HostConfig(auth_token=os.getenv("ARK_AGENT_TOKEN")),
+    config=HostConfig(auth_token=ARK_AGENT_TOKEN),
     approval_manager=_approval_manager,
 )
 host.start()
@@ -87,10 +118,11 @@ def health_check():
 
 
 @app.post("/api/v1/chat", response_model=ChatResponse)
-def chat_endpoint(request: ChatRequest):
+def chat_endpoint(request: ChatRequest, _rate_limit=Depends(enforce_task_submission_rate_limit)):
     """
     Synchronous unified chat endpoint. Receives user message and conversation history,
     delegates to existing ARK orchestrator, and returns structured answer.
+    Rate-limited per-IP (see app.rate_limiter) -- every call costs real LLM tokens.
     """
     try:
         history_dicts = [
@@ -120,11 +152,12 @@ def chat_endpoint(request: ChatRequest):
 
 
 @app.post("/api/v1/chat/stream")
-def chat_stream_endpoint(request: ChatRequest):
+def chat_stream_endpoint(request: ChatRequest, _rate_limit=Depends(enforce_task_submission_rate_limit)):
     """
     Streaming chat endpoint using Server-Sent Events (SSE).
     Emits real-time execution progress events from the ARK orchestrator on_progress callback,
     followed by the complete final response.
+    Rate-limited per-IP (see app.rate_limiter) -- every call costs real LLM tokens.
     """
     try:
         history_dicts = [
@@ -166,9 +199,11 @@ async def chat_with_upload_endpoint(
     message: str = Form(...),
     conversation_history: Optional[str] = Form(None),
     file: UploadFile = File(...),
+    _rate_limit=Depends(enforce_task_submission_rate_limit),
 ):
     """
     Multipart endpoint for requests with attached files (PDF, image, data, audio).
+    Rate-limited per-IP (see app.rate_limiter) -- every call costs real LLM tokens.
     """
     temp_file_path = None
     try:
