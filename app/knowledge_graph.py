@@ -1,14 +1,25 @@
+# Deferred evaluation of type hints (e.g. "-> nx.Graph" below) so this
+# module doesn't need networkx imported just to be imported itself --
+# networkx (and matplotlib, in render_graph_png) are loaded lazily, only
+# on first real graph call, regardless of ARK_LOW_MEMORY_MODE (a pure
+# win either way: ~20MB/~38MB respectively, never needed unless a graph
+# feature is actually used -- see DEPLOYMENT.md for the measurement).
+from __future__ import annotations
+
 import json
 import os
 import tempfile
-import networkx as nx
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from typing import TYPE_CHECKING
 from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
 
 from app.model_gateway import get_llm
+
+if TYPE_CHECKING:
+    # Only for static type-checking of the "-> nx.Graph" annotations below
+    # (deferred to strings by `from __future__ import annotations`, so
+    # this branch never actually runs) -- not a real runtime import.
+    import networkx as nx
 
 load_dotenv()
 
@@ -134,6 +145,8 @@ def build_graph(chunks: list) -> nx.Graph:
     this function instead of being discarded once extraction is done
     (see app/source_explorer.py, which reads it back out).
     """
+    import networkx as nx
+
     graph = nx.Graph()
     name_map = {}  # lowercase name -> canonical display name
 
@@ -225,6 +238,11 @@ def render_graph_png(graph: nx.Graph) -> str:
     """
     if graph is None or graph.number_of_nodes() == 0:
         return None
+
+    import networkx as nx
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(8, 6))
     pos = nx.spring_layout(graph, seed=42)
@@ -371,6 +389,8 @@ def build_citation_graph(chunks: list, max_chunks: int = MAX_CHUNKS_FOR_GRAPH) -
     case-insensitively. Nodes carry a "chunk_indices" attribute -- see
     _record_chunk_index -- same as build_graph().
     """
+    import networkx as nx
+
     graph = nx.Graph()
     if not chunks:
         return graph
@@ -418,6 +438,8 @@ def merge_citation_graph(base_graph: nx.Graph, citation_graph: nx.Graph) -> nx.G
     Merges citation graph nodes and relations into a base graph (or returns a combined graph),
     preserving both general entity relations and citation relations.
     """
+    import networkx as nx
+
     merged = nx.Graph()
 
     if base_graph is not None:

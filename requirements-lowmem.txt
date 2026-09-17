@@ -1,0 +1,11 @@
+# Optional. Only needed when ARK_LOW_MEMORY_MODE is set (see app/embedder.py
+# and DEPLOYMENT.md) -- swaps the embedding engine from local torch +
+# sentence-transformers to fastembed's ONNX Runtime backend, running the
+# SAME model (sentence-transformers/all-MiniLM-L6-v2), to fit Render's
+# free-tier 512MB RAM limit.
+#
+# NOT part of requirements.txt on purpose: local dev and the default test
+# suite never need this installed, and never will unless ARK_LOW_MEMORY_MODE
+# is explicitly set. Install with:
+#   pip install -r requirements.txt -r requirements-lowmem.txt
+fastembed==0.8.0

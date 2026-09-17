@@ -18,10 +18,20 @@ MCP server subprocess in tests) can be pointed at an isolated location
 without touching the real project's vector_store/.
 """
 
+from __future__ import annotations
+
 import json
 import os
+from typing import TYPE_CHECKING
 
-import networkx as nx
+if TYPE_CHECKING:
+    # Only for static type-checking of the "-> nx.Graph" annotations below
+    # (deferred to strings by `from __future__ import annotations`); the
+    # real import is local to each function -- see the module-level note
+    # in app/knowledge_graph.py for why (this file is on the same eager
+    # doc_mode.py -> graph_store.py import chain, so a top-level import
+    # here would silently defeat that lazy-loading work).
+    import networkx as nx
 
 GRAPH_STORE_PATH = os.environ.get("ARK_GRAPH_STORE_PATH", os.path.join("vector_store", "knowledge_graph.json"))
 
@@ -30,6 +40,8 @@ def save_graph(graph: nx.Graph) -> None:
     """Persists a networkx graph to disk as JSON. No-op if graph is None."""
     if graph is None:
         return
+    import networkx as nx
+
     data = nx.node_link_data(graph, edges="edges")
     os.makedirs(os.path.dirname(GRAPH_STORE_PATH) or ".", exist_ok=True)
     with open(GRAPH_STORE_PATH, "w", encoding="utf-8") as f:
@@ -43,6 +55,8 @@ def load_graph() -> nx.Graph:
     returns None (knowledge_graph.py's stats functions expect a real
     Graph object).
     """
+    import networkx as nx
+
     if not os.path.exists(GRAPH_STORE_PATH):
         return nx.Graph()
     try:

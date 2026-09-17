@@ -1,0 +1,71 @@
+# Render Blueprint for ARK's backend. See DEPLOYMENT.md for the full
+# walkthrough, including the honest read on whether Render's free tier
+# can actually run this. Short version, real measured numbers: with
+# ARK_LOW_MEMORY_MODE on (set below), idle RSS clears Render's 512MB cap
+# with real margin (~430-440MB) -- but under real document-processing
+# load it measured ~606MB, OVER the cap, because of a separate, structural
+# torch dependency (langchain_core.BaseChatModel, ~226MB, needed for LLM
+# routing regardless of the embedder) discovered during this measurement,
+# not something the low-memory embedder swap touches. Real risk of an OOM
+# kill under real use remains on the free plan -- see DEPLOYMENT.md.
+#
+# This is an ALTERNATIVE deployment path, not the primary one -- see
+# DEPLOYMENT.md's "which platform's free/default tier is actually viable?"
+# section. The Dockerfile this points at (dockerfilePath below) is shared
+# with Hugging Face Spaces (its CMD honors Render's real $PORT when set,
+# falling back to Spaces' fixed 7860 otherwise) -- nothing here is stale or
+# conflicting just because Spaces support was added alongside it.
+#
+# IMPORTANT about ARK_AGENT_TOKEN: it is intentionally NOT given a value
+# here, and marked `sync: false` (Render's own convention for "prompt me
+# for this in the dashboard, never store it in the blueprint file").
+# Committing a real bearer token into a YAML file in source control would
+# defeat the point of having one -- anyone with repo read access would
+# have it, forever, in git history. A real, freshly-generated token is
+# provided separately (see DEPLOYMENT.md / the chat response that came
+# with this file) for you to paste into Render's dashboard by hand.
+services:
+  - type: web
+    name: ark-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      # Required. Get a free key at https://console.groq.com/keys
+      - key: GROQ_API_KEY
+        sync: false
+      # Required for web_search. Get a free key at https://serper.dev/api-key
+      - key: SERPER_API_KEY
+        sync: false
+      # Makes ARK_AGENT_TOKEN mandatory at boot -- api/main.py refuses to
+      # start without one when this is "public". See DEPLOYMENT.md.
+      - key: ARK_DEPLOYMENT_MODE
+        value: public
+      # Render-specific: swaps the embedder to the tuned fastembed/ONNX
+      # path, degrades reranking to RRF-only, and keeps knowledge-graph
+      # imports lazy -- see app/embedder.py and DEPLOYMENT.md for the real
+      # measured before/after numbers. Not a secret, so a plain `value:`
+      # (not `sync: false`) is correct here. Left unset on HF Spaces (see
+      # README.md) since 16GB RAM there doesn't need it.
+      - key: ARK_LOW_MEMORY_MODE
+        value: "1"
+      # MANDATORY because of the line above. Set manually in the Render
+      # dashboard -- see the real, freshly-generated value provided
+      # alongside this file. Never commit the real value here.
+      - key: ARK_AGENT_TOKEN
+        sync: false
+      # Your deployed frontend's real origin (e.g. https://ark.vercel.app),
+      # so the browser's CORS preflight actually succeeds. Comma-separate
+      # multiple origins if needed. Fill this in once the frontend is
+      # deployed and you know its real URL.
+      - key: ARK_CORS_ALLOWED_ORIGINS
+        sync: false
+      # Deliberately NOT set here, anywhere in this file, or in .env.example
+      # with a non-empty default. Leaving it unset means
+      # read_unrestricted_file (system-wide filesystem read) is
+      # structurally absent from the deployed agent's tool registry --
+      # see app/tool_registry.py's register_default_tools(). Do not add
+      # this var to this file.
+      # ARK_ALLOW_FULL_DISK_ACCESS is intentionally omitted.

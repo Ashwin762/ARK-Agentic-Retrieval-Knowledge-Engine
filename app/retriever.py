@@ -3,8 +3,16 @@ import numpy as np
 import pickle
 import os
 from rank_bm25 import BM25Okapi
-from sentence_transformers import CrossEncoder
-from app.embedder import embed_text, embed_texts
+from app.embedder import embed_text, embed_texts, LOW_MEMORY_MODE
+
+# CrossEncoder (sentence-transformers/torch) is intentionally NOT imported
+# at module level: in ARK_LOW_MEMORY_MODE, rerank() below skips the cross-
+# encoder entirely and degrades to RRF-only ranking, so importing it here
+# unconditionally would drag the full torch/sentence-transformers stack
+# back into the low-memory process regardless of the mode flag -- exactly
+# the ~420MB embedder.py's own low-memory path is trying to avoid. Only
+# imported inside _get_cross_encoder(), which only non-low-memory rerank()
+# calls.
 
 VECTOR_STORE_PATH = "vector_store/index.faiss"
 CHUNKS_PATH       = "vector_store/chunks.pkl"
@@ -17,9 +25,10 @@ bm25_index     = None
 # Load the cross-encoder once — same lazy module-level caching pattern as embedder.py
 cross_encoder = None
 
-def _get_cross_encoder() -> CrossEncoder:
+def _get_cross_encoder():
     global cross_encoder
     if cross_encoder is None:
+        from sentence_transformers import CrossEncoder
         cross_encoder = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
     return cross_encoder
 
@@ -146,9 +155,25 @@ def rerank(query: str, candidates: list, top_k: int = 5) -> list:
     """
     Re-scores RRF-fused candidates with a cross-encoder for relevance
     to the query, and returns the top_k sorted by that score (descending).
+
+    In ARK_LOW_MEMORY_MODE, skips the cross-encoder entirely (it's never
+    loaded -- see _get_cross_encoder) and degrades to RRF-only ranking:
+    candidates are already sorted by RRF score coming out of retrieve(),
+    so this just carries that score into "rerank_score" (callers -- see
+    doc_mode.py's multi-query merge -- depend on that key existing either
+    way) and takes the top_k. Real cost/benefit basis: the cross-encoder's
+    own measured RSS impact is small (~11-50MB, see DEPLOYMENT.md) next to
+    the embedder's ~280MB, but skipping it is free (no new dependency, no
+    risk) and every bit of headroom under Render's 512MB matters.
     """
     if not candidates:
         return []
+
+    if LOW_MEMORY_MODE:
+        for candidate in candidates:
+            candidate["rerank_score"] = candidate["score"]
+        reranked = sorted(candidates, key=lambda c: c["rerank_score"], reverse=True)
+        return reranked[:top_k]
 
     encoder = _get_cross_encoder()
     pairs   = [[query, c["chunk"]] for c in candidates]
