@@ -34,7 +34,7 @@ import faiss
 import numpy as np
 from rank_bm25 import BM25Okapi
 
-from app.embedder import embed_texts
+from app.embedder import embed_texts, LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
 from app.retriever import _hybrid_rrf_search
 
 try:
@@ -114,6 +114,29 @@ def process_document_indexed(file_path: str) -> Dict[str, Any]:
         return {"success": False, "message": "Could not extract text from PDF"}
 
     chunks = chunk_text(text)
+
+    # ARK_LOW_MEMORY_MODE document-size safety cap -- same enforcement and
+    # same reasoning as app/doc_mode.py's process_document() (see
+    # app/embedder.py's LOW_MEMORY_MAX_CHUNKS and DEPLOYMENT.md): real
+    # measurement showed this per-document limit keeps steady-state memory
+    # safe whether it's one document reprocessed repeatedly OR several
+    # different documents processed in one discover_and_answer multi-file
+    # call (this function's own real caller, via app/tool_registry.py) --
+    # no separate aggregate/running-total cap across documents was needed,
+    # verified empirically for both paths.
+    if LOW_MEMORY_MODE and len(chunks) > LOW_MEMORY_MAX_CHUNKS:
+        return {
+            "success": False,
+            "message": (
+                f"This document has {len(chunks)} chunks, which exceeds the "
+                f"{LOW_MEMORY_MAX_CHUNKS}-chunk limit for this deployment's "
+                f"low-memory mode (ARK_LOW_MEMORY_MODE). This limit exists to "
+                f"keep real memory usage safely under this deployment's RAM "
+                f"limit -- processing a larger document risks the server "
+                f"running out of memory. Try a shorter document or an excerpt, "
+                f"or use a deployment without ARK_LOW_MEMORY_MODE set."
+            ),
+        }
 
     embeddings = embed_texts(chunks)
     dimension = embeddings.shape[1]

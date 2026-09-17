@@ -6,6 +6,7 @@ from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
 from app.model_gateway import get_llm
 from app.graph_store import save_graph
+from app.embedder import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
 from dotenv import load_dotenv
 import os
 import json
@@ -70,6 +71,28 @@ def process_document(file_path: str) -> dict:
     # Chunk the text
     chunks = chunk_text(text)
     print(f"Created {len(chunks)} chunks")
+
+    # ARK_LOW_MEMORY_MODE document-size safety cap: real, measured evidence
+    # (see app/embedder.py's LOW_MEMORY_MAX_CHUNKS and DEPLOYMENT.md) shows
+    # memory does NOT reset between separate document-processing calls in
+    # the same long-running low-memory-mode process -- a second document
+    # pushes RSS well past what the first one alone suggested was safe.
+    # Reject clearly rather than silently truncate the document (which
+    # would quietly answer questions from an incomplete document) or let
+    # it proceed into the range that risks a real OOM kill.
+    if LOW_MEMORY_MODE and len(chunks) > LOW_MEMORY_MAX_CHUNKS:
+        return {
+            "success": False,
+            "message": (
+                f"This document has {len(chunks)} chunks, which exceeds the "
+                f"{LOW_MEMORY_MAX_CHUNKS}-chunk limit for this deployment's "
+                f"low-memory mode (ARK_LOW_MEMORY_MODE). This limit exists to "
+                f"keep real memory usage safely under this deployment's RAM "
+                f"limit -- processing a larger document risks the server "
+                f"running out of memory. Try a shorter document or an excerpt, "
+                f"or use a deployment without ARK_LOW_MEMORY_MODE set."
+            ),
+        }
 
     # Build vector store
     build_vector_store(chunks)

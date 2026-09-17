@@ -45,6 +45,26 @@ ENV HOME=/home/user \
 
 WORKDIR $HOME/app
 
+# ── Where model caches live, explicit and fixed -- set BEFORE the
+# pre-caching step below so the exact same paths get written at build
+# time and read at runtime (verified against each library's own real
+# cache-resolution logic, not assumed):
+#   - HF_HOME: huggingface_hub's own real default cache root (confirmed
+#     via huggingface_hub.constants.HF_HOME in this exact pinned version)
+#     -- both `sentence-transformers` (torch mode) and `transformers`
+#     resolve their downloads through huggingface_hub, so setting this
+#     one var covers both, with no separate SENTENCE_TRANSFORMERS_HOME
+#     needed (confirmed absent from this pinned sentence-transformers
+#     version's own source -- it doesn't define one anymore).
+#   - FASTEMBED_CACHE_PATH: fastembed does NOT read HF_HOME at all --
+#     confirmed from fastembed/common/utils.py's define_cache_dir(): with
+#     no explicit cache_dir passed (app/embedder.py passes none), it
+#     defaults to <tempdir>/fastembed_cache unless this env var is set.
+#     Left as the tempdir default, this would NOT reliably survive into
+#     the built image layer, so it's pinned to a real, stable path here.
+ENV HF_HOME=$HOME/.cache/huggingface \
+    FASTEMBED_CACHE_PATH=$HOME/.cache/fastembed
+
 # ── Python dependencies (own layer so this only rebuilds when
 # requirements*.txt actually change, not on every source edit). --user
 # because this now runs as the non-root "user", which can't write to the
@@ -60,6 +80,38 @@ WORKDIR $HOME/app
 # small and HF Spaces' 50GB disk makes it a non-issue there. ─────────────
 COPY --chown=user requirements.txt requirements-lowmem.txt ./
 RUN pip install --no-cache-dir --user -r requirements.txt -r requirements-lowmem.txt
+
+# ── Pre-bake BOTH real embedding models into the image at build time,
+# same principle as the MCP filesystem server pre-install above: a cold
+# boot on Render's/Spaces' ephemeral disk must never need to reach
+# huggingface.co, which was previously a real risk (unauthenticated HF
+# Hub requests, real rate limits, and every free-tier sleep/wake cycle
+# would re-trigger it). Runs in its own layer, after deps but before the
+# app source COPY, so it only rebuilds if the model/deps actually change.
+# Downloads the SAME model both embedding paths actually use at runtime
+# (sentence-transformers/all-MiniLM-L6-v2) -- torch mode via
+# SentenceTransformer, low-memory mode via fastembed's ONNX build of the
+# same model (fastembed resolves this to its own qdrant/
+# all-MiniLM-L6-v2-onnx mirror internally -- real, confirmed behavior,
+# not assumed). Both must succeed at build time for the build itself to
+# succeed -- a build-time failure here is far better than discovering a
+# missing model at a real user's cold boot. ──────────────────────────────
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')" \
+    && python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2')"
+
+# ── Force cache-only at runtime, no exceptions. Both huggingface_hub
+# (torch/sentence-transformers path) and fastembed itself (confirmed:
+# fastembed/common/model_management.py checks this exact env var and
+# forces local_files_only=True when set) treat this as a hard "never hit
+# the network" signal. Set AFTER the pre-caching step above so the BUILD
+# still has real network access to actually populate the cache -- only
+# the running container is locked to cache-only. If the two models above
+# were somehow missing or mismatched, this makes the container fail loud
+# at boot instead of silently, slowly falling back to a live download
+# (same fail-loud philosophy as the ARK_DEPLOYMENT_MODE token gate in
+# api/main.py). Real proof this works: see DEPLOYMENT.md's offline-mode
+# verification. ──────────────────────────────────────────────────────────
+ENV HF_HUB_OFFLINE=1
 
 # ── Application source ───────────────────────────────────────────────
 COPY --chown=user . .

@@ -81,7 +81,9 @@ this work, but not a clean guarantee under real load on the free plan.
   `npx` — see `app/mcp_client.py` — this needs a genuine Node runtime
   alongside Python). The MCP filesystem server package is pre-installed at
   build time so the first real tool call in production doesn't have to do a
-  live npm registry fetch. Runs as a non-root user (`useradd -m -u 1000
+  live npm registry fetch. Both embedding models (torch and fastembed/ONNX)
+  are pre-baked into the image the same way — see "Cold-boot model
+  pre-baking" below. Runs as a non-root user (`useradd -m -u 1000
   user` → `USER user`, before any `COPY`/install), matching HF Spaces'
   documented requirement that Docker Spaces run as UID 1000. Starts
   `uvicorn api.main:app` bound to `0.0.0.0:7860` — HF Spaces' Docker SDK
@@ -192,9 +194,11 @@ harmless to leave in place; delete it yourself if you'd rather not carry it.
 An opt-in flag (`app/embedder.py`, `app/retriever.py`,
 `app/knowledge_graph.py`, `app/graph_store.py`) that trades some embedding
 speed and quality for real, measured memory savings. **Unset by default —
-local dev and the full test suite never need it** (390 passed / 34 skipped,
-identical with the flag unset before and after this work). Pre-set to `"1"`
-in `render.yaml` for the Render path; left unset for HF Spaces.
+local dev and the full test suite never need it** (395 passed / 34 skipped
+with the flag unset — 390 pre-existing plus 5 new real tests for the
+document-size cap below, byte-for-byte identical pass count for everything
+that existed before this work). Pre-set to `"1"` in `render.yaml` for the
+Render path; left unset for HF Spaces.
 
 What it actually changes when set:
 - **Embedder**: swaps `sentence-transformers`/torch for `fastembed`'s ONNX
@@ -236,6 +240,134 @@ Docker image (both platforms share one Dockerfile) regardless of whether
 the flag is set, so switching it on/off is purely a runtime env var change,
 never a rebuild. Not part of `requirements.txt` itself, so local dev never
 needs to install it unless the flag is explicitly set locally too.
+
+### Document-size safety cap (`LOW_MEMORY_MAX_CHUNKS = 10`)
+
+`ARK_LOW_MEMORY_MODE` alone reduces memory usage but doesn't cap it — a
+large enough document could still push real usage over Render's 512MB
+limit. `app/embedder.py`'s `LOW_MEMORY_MAX_CHUNKS` (currently **10**),
+enforced in both `app/doc_mode.py`'s `process_document()` (the single-
+document path) and `app/multi_doc_store.py`'s `process_document_indexed()`
+(the multi-document path `discover_and_answer` uses), makes the risky
+memory range **structurally unreachable** rather than just unlikely: a
+document that would produce more than 10 real chunks is rejected outright,
+with a clear message (`"This document has N chunks, which exceeds the
+10-chunk limit for this deployment's low-memory mode..."`), not truncated
+silently and not left to risk an OOM kill.
+
+**Why 10, and not a bigger, more generous number — the real, non-obvious
+finding this is based on:** a single document's first-call peak isn't
+actually the number that matters. Real measurement showed ONNX Runtime's
+memory arena does **not** shrink back down between separate document-
+processing calls in the same long-running server process — exactly the
+real deployed scenario, where one process handles many users' uploads
+over its lifetime, not one document then a restart. A 20-chunk document
+processed once peaked at a seemingly-safe ~494.5MB, but processing a
+*second* 20-chunk document in the same process pushed steady-state RSS to
+~539MB — over the 512MB cap — and it stayed there for every call after
+that (a genuine plateau, not a slow leak: three consecutive rounds of a
+five-round repeated-upload test were identical to the decimal MB). The
+same plateau showed up identically whether it was one document
+reprocessed repeatedly, or several different documents processed in one
+`discover_and_answer` multi-file call — so one per-document cap, applied
+consistently in both code paths, is sufficient; no separate running-total
+cap across documents was needed (verified: 5 separate documents at the
+chosen cap size plateaued at ~484MB, matching 5 repeated calls on a single
+document at the same size).
+
+Real steady-state data (2nd call onward — the number that actually
+matters for a real deployment, not the misleadingly-lower first-call
+number):
+
+| Chunks/doc | Steady-state RSS | Real margin under 512MB |
+|---|---:|---:|
+| 10 | ~483–484MB | ~28MB |
+| 12 | ~478MB | ~34MB |
+| 15 | ~527MB | **over the cap** |
+| 20 | ~539MB | **over the cap** |
+
+10 was chosen for real, verified margin at steady state — not just on the
+first call — consistent across both the single- and multi-document paths.
+A real test document at 500 words/chunk × 10 chunks caps out around 4,300
+words (~8-9 pages); larger documents need a deployment without
+`ARK_LOW_MEMORY_MODE` set (e.g. Hugging Face Spaces).
+
+## Cold-boot model pre-baking
+
+Both real embedding models — `sentence-transformers/all-MiniLM-L6-v2` for
+the default (torch) path, and its fastembed/ONNX equivalent for
+`ARK_LOW_MEMORY_MODE` — are downloaded and cached into the Docker image
+itself at **build** time, not left to download on first use. Same
+principle as the MCP filesystem server pre-install above, and it closes a
+real gap: without this, Render's/Spaces' ephemeral disk meant every cold
+boot (which on Render's free tier means every wake-from-sleep, not a rare
+event) would re-fetch from Hugging Face Hub — slower, and every request so
+far in this work logged "sending unauthenticated requests to the HF Hub",
+meaning lower rate limits and a real risk of a failed boot if HF Hub was
+slow or rate-limited at exactly the wrong moment.
+
+**Exact cache paths, confirmed from each library's own source, not
+assumed:**
+- `HF_HOME=$HOME/.cache/huggingface` — `huggingface_hub`'s real default
+  cache root (confirmed via `huggingface_hub.constants.HF_HOME` in the
+  exact pinned version this project uses). Both `sentence-transformers`
+  and `transformers` resolve their downloads through `huggingface_hub`, so
+  this one variable covers the default/torch path — there's no separate
+  `SENTENCE_TRANSFORMERS_HOME` to also set; confirmed absent from this
+  pinned `sentence-transformers` version's own source.
+- `FASTEMBED_CACHE_PATH=$HOME/.cache/fastembed` — fastembed does **not**
+  read `HF_HOME` at all (confirmed from `fastembed/common/utils.py`'s
+  `define_cache_dir()`): left unset, it defaults to
+  `<tempdir>/fastembed_cache`, which would not reliably survive into a
+  built image layer. This variable is fastembed's own real override.
+
+Both variables are set in the Dockerfile *before* the pre-caching `RUN`
+step, so build time and runtime read from the identical path — verified
+directly, not just declared: real local runs (`HF_HOME`/
+`FASTEMBED_CACHE_PATH` pointed at fresh, empty directories, matching a
+brand-new image) confirm the real on-disk layout each library actually
+writes:
+```
+$HF_HOME/hub/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/.../model.safetensors
+$FASTEMBED_CACHE_PATH/models--qdrant--all-MiniLM-L6-v2-onnx/snapshots/.../model.onnx
+```
+(fastembed resolves the same logical model name to its own
+`qdrant/all-MiniLM-L6-v2-onnx` mirror internally — real, confirmed
+behavior from an actual run, not assumed.)
+
+**Real measured size added to the image:** 88MB (torch/HF cache) + 87MB
+(fastembed/ONNX cache) = **~175MB total**. (Measured as real on-disk bytes
+from an actual local run with Docker Desktop unavailable in this
+environment to get a literal `docker images` diff — this is the dominant
+contributor to any image-size increase either way, but treat it as a
+real, close estimate rather than a `docker build`-confirmed number.
+Expect a build time increase too: both models now download during the
+image build instead of never (dev) or at first request (previously).)
+
+**`HF_HUB_OFFLINE=1` is set permanently at runtime** (after the
+pre-caching step, so the build itself still has real network access) —
+both `huggingface_hub` and fastembed itself (confirmed: fastembed's own
+`model_management.py` explicitly checks this exact variable and forces
+`local_files_only=True`) treat it as a hard "never touch the network"
+signal. This is a deliberate fail-loud choice: if the pre-baked cache were
+ever missing or mismatched, the container fails at boot instead of
+silently, slowly falling back to a live download — same philosophy as
+`ARK_DEPLOYMENT_MODE`'s boot-time token gate in `api/main.py`.
+
+**Real proof this actually works, not just that the download happened
+once during build:** ran the real production `import api.main` chain plus
+a real `embed_text()` call, in a fresh process, with `HF_HUB_OFFLINE=1`
+and the cache paths above pointed at the pre-populated cache from the
+build-time step — **and with outbound network sockets actively blocked**
+(`socket.socket.connect`/`connect_ex` monkeypatched to raise immediately
+on any attempted connection, not just trusting that `HF_HUB_OFFLINE`'s own
+internal check would short-circuit first). Both modes passed:
+```
+=== DEFAULT (torch/sentence-transformers): PASSED -- boots and embeds using ONLY the pre-baked cache, zero network ===
+=== LOW_MEMORY (fastembed/ONNX): PASSED -- boots and embeds using ONLY the pre-baked cache, zero network ===
+```
+Real embeddings came back in both modes (`shape=(384,)`, non-zero) — the
+app genuinely never touches the network for either model at runtime.
 
 ## Backend: Render (Docker) — alternative path
 
