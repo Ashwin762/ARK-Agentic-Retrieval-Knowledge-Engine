@@ -59,13 +59,21 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# CORS configuration for local React development
-ALLOWED_ORIGINS = [
+# CORS configuration. Local dev origins are always allowed (zero config
+# change for existing local workflows); a deployed frontend's real origin
+# (e.g. https://ark.vercel.app) is added via ARK_CORS_ALLOWED_ORIGINS --
+# a comma-separated list -- rather than hardcoded, since that URL isn't
+# known until the frontend is actually deployed.
+_DEFAULT_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
+_extra_origins = [
+    origin.strip() for origin in os.getenv("ARK_CORS_ALLOWED_ORIGINS", "").split(",") if origin.strip()
+]
+ALLOWED_ORIGINS = _DEFAULT_ALLOWED_ORIGINS + _extra_origins
 
 app.add_middleware(
     CORSMiddleware,

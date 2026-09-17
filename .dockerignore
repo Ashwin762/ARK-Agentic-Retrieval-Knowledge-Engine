@@ -1,0 +1,28 @@
+# Local dev / OS artifacts -- never needed inside the backend container.
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.gitignore
+
+# Frontend -- deployed separately (Vercel/Netlify), not part of this image.
+frontend/
+
+# Runtime-only, gitignored data the app regenerates on demand -- shipping
+# whatever happens to exist on the machine building this image would be
+# stale/wrong, and it's ephemeral on the deployed container anyway.
+vector_store/
+uploads/
+supervisor_workdir/
+mcp_sandbox/
+data/
+*.faiss
+*.pkl
+
+# Docs / dev-only files not needed at runtime.
+tests/
+*.md
+.env
+.env.example
