@@ -427,6 +427,35 @@ class AgentRuntime:
         replan_count: int = 0,
     ) -> AgentPlan:
         tools_desc = self._format_available_tools_for_prompt()
+
+        # Real, current signal for ask_document vs discover_and_answer
+        # disambiguation -- without this, the planner previously had NO
+        # way to know whether a document was actually loaded, and could
+        # (and did, in a real reproduced bug) pick ask_document purely
+        # from its description sounding plausible, even with nothing
+        # uploaded -- producing a misleading "no info" answer instead of
+        # discover_and_answer genuinely searching for and using a real
+        # watched file. Best-effort: a corrupted/unreadable store is
+        # treated as "not loaded" rather than raising, which only makes
+        # the planner more likely to reach for discover_and_answer -- the
+        # safe direction to err in, never the reverse.
+        try:
+            from app import retriever
+            document_loaded = retriever.has_document_loaded()
+        except Exception:
+            document_loaded = False
+
+        document_state_line = (
+            "A document IS currently loaded in the single-document Q&A slot -- "
+            "ask_document can answer questions about it directly."
+            if document_loaded else
+            "NO document is currently loaded in the single-document Q&A slot. "
+            "ask_document would fail or answer from nothing -- if the goal "
+            "references document content, use discover_and_answer instead, "
+            "which searches the approved watched directories for a real "
+            "relevant file and answers from it."
+        )
+
         system_prompt = (
             "You are ARK's Autonomous Agent Planner. Your job is to create a clear, bounded, "
             "step-by-step plan to achieve the user's goal.\n"
@@ -435,10 +464,20 @@ class AgentRuntime:
             "2. If a step does not need a tool, omit tool_name or set it to null.\n"
             "3. Format your plan as a JSON object with keys: 'summary' and 'steps'.\n"
             "4. Each step in 'steps' must have: 'step_id', 'description', 'tool_name', 'arguments', and 'expected_outcome'.\n"
-            "5. Keep plans concise and minimal."
+            "5. Keep plans concise and minimal.\n"
+            "6. Document state matters for tool choice: check the 'Document state' line below "
+            "before choosing between ask_document and discover_and_answer. If no document is "
+            "currently loaded and the goal references document content (e.g. 'according to the "
+            "X document', 'in the report', 'what does the file say'), prefer discover_and_answer "
+            "-- it will find and use a real file. Only use ask_document when a document has "
+            "actually been loaded in this session; it does not search for files itself."
         )
 
-        user_content = f"Goal: {goal}\n\nAvailable Tools:\n{tools_desc}"
+        user_content = (
+            f"Goal: {goal}\n\n"
+            f"Document state: {document_state_line}\n\n"
+            f"Available Tools:\n{tools_desc}"
+        )
         if context:
             user_content += f"\n\nContext:\n{json.dumps(context)}"
         if failure_context:

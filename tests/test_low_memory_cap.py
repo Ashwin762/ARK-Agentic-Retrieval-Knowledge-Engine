@@ -27,6 +27,8 @@ import pytest
 from app import doc_mode
 from app import multi_doc_store
 from app import knowledge_graph
+from app import retriever
+from app import graph_store
 from tests.conftest import make_minimal_pdf
 
 
@@ -64,6 +66,51 @@ def _pdf_with_word_count(tmp_path, filename: str, word_count: int) -> str:
 @pytest.fixture(autouse=True)
 def _fake_graph_llm(monkeypatch):
     monkeypatch.setattr(knowledge_graph, "llm", FakeLLM())
+
+
+@pytest.fixture(autouse=True)
+def _isolate_single_doc_vector_store(tmp_path, monkeypatch):
+    """
+    REAL BUG FIXED HERE: app.doc_mode.process_document() ->
+    app.retriever.build_vector_store() writes to retriever.py's
+    VECTOR_STORE_PATH/CHUNKS_PATH/BM25_PATH module-level globals, which
+    default to real, relative "vector_store/..." paths -- resolved
+    against the CURRENT WORKING DIRECTORY, which is the real project
+    root when pytest runs normally, NOT tmp_path. Before this fixture
+    existed, test_under_cap_processes_normally_in_low_memory_mode and
+    test_cap_is_inert_when_low_memory_mode_is_off (both of which call
+    the real process_document() with synthetic "filler"-word PDFs)
+    genuinely overwrote the real project's vector_store/chunks.pkl,
+    index.faiss, and bm25.pkl with placeholder test data -- silently
+    corrupting whatever real document state existed there. Confirmed via
+    a real production bug this caused (ask_document() returning "no
+    sufficient information" for a real question because its data source
+    was 20 chunks of literal "filler" text left behind by this test
+    suite). Autouse, applies to every test in this file -- the single-
+    document global store is process-wide state and any test here could
+    touch it, not just the two known to right now.
+
+    SECOND, RELATED GAP CLOSED HERE TOO: the first version of this fixture
+    isolated only the vector/chunks/bm25 paths. process_document() also
+    unconditionally calls save_graph(document_graph) at the end of its
+    pipeline (see app/doc_mode.py) -- even with _fake_graph_llm's empty-
+    graph FakeLLM above, that's still a REAL write, to graph_store.
+    GRAPH_STORE_PATH, real default "vector_store/knowledge_graph.json".
+    That path was still unisolated and genuinely kept overwriting the
+    real project's knowledge_graph.json with an empty graph on every fast-
+    suite run, confirmed by finding it reappear after the first fix.
+    """
+    # build_vector_store() also has its own separate, hardcoded
+    # os.makedirs("vector_store", exist_ok=True) -- NOT derived from the
+    # path constants above, so it wouldn't create tmp_path's version.
+    # Harmless no-op against the real project's already-existing
+    # vector_store/ dir; pre-creating this one is what actually matters.
+    isolated_dir = tmp_path / "vector_store"
+    isolated_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(retriever, "VECTOR_STORE_PATH", str(isolated_dir / "index.faiss"))
+    monkeypatch.setattr(retriever, "CHUNKS_PATH", str(isolated_dir / "chunks.pkl"))
+    monkeypatch.setattr(retriever, "BM25_PATH", str(isolated_dir / "bm25.pkl"))
+    monkeypatch.setattr(graph_store, "GRAPH_STORE_PATH", str(isolated_dir / "knowledge_graph.json"))
 
 
 # ── app.doc_mode.process_document() -- single-document path ────────────

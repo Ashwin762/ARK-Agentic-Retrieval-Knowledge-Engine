@@ -74,6 +74,23 @@ def load_vector_store():
         return True
     return False
 
+def has_document_loaded() -> bool:
+    """
+    Real, current signal for whether a document is genuinely available to
+    ask_document() right now -- used by the Agent Runtime's planner (see
+    agent_runtime.py's _create_plan) to decide between ask_document
+    (something's already loaded) and discover_and_answer (nothing loaded
+    yet, needs to search watched directories first instead). Mirrors
+    retrieve()'s own lazy-load check exactly (index is None -> try
+    load_vector_store()), so this never diverges from what ask_document()
+    will actually see if invoked right after -- no separate/stale
+    "loaded" flag to fall out of sync with reality.
+    """
+    global index, stored_chunks
+    if index is None:
+        load_vector_store()
+    return index is not None and len(stored_chunks) > 0
+
 def _hybrid_rrf_search(query: str, index, stored_chunks: list, bm25_index, top_k: int = 5) -> list:
     """
     Core hybrid BM25 + semantic search fused via Reciprocal Rank Fusion (RRF).

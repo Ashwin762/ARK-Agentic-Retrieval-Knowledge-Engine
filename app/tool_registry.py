@@ -1044,8 +1044,12 @@ def build_ask_document_tool() -> NativeTool:
     definition = ToolDefinition(
         name="ask_document",
         description=(
-            "Answers a question about the document currently loaded in ARK's "
-            "document Q&A pipeline. Takes 'question' (the question to answer). "
+            "Answers a question about a document ALREADY LOADED in ARK's "
+            "document Q&A pipeline (e.g. explicitly uploaded earlier in this "
+            "session). Does NOT search for, discover, or load any file itself "
+            "-- if no document has been uploaded yet, use discover_and_answer "
+            "instead, which searches ARK's watched directories for a real "
+            "relevant file first. Takes 'question' (the question to answer). "
             "Returns the answer text, a confidence score, and supporting source "
             "excerpts."
         ),
@@ -1273,12 +1277,17 @@ def build_discover_and_answer_tool() -> NativeTool:
     definition = ToolDefinition(
         name="discover_and_answer",
         description=(
-            "Searches ARK's approved watched directories for the file most relevant "
-            "to a request (or, when the request genuinely needs it, more than one "
-            "file), then answers the request using that content. Takes 'goal' (the "
-            "question or task to address). Returns which file(s) were chosen (or "
-            "none, if nothing relevant was found), the answer, a confidence score, "
-            "and supporting source excerpts."
+            "The right choice when NO document has been uploaded yet and the "
+            "request references document content (e.g. 'according to the X "
+            "document', 'what does the report say'). Searches ARK's approved "
+            "watched directories for the file most relevant to a request (or, "
+            "when the request genuinely needs it, more than one file), then "
+            "answers the request using that content -- unlike ask_document, this "
+            "genuinely finds and loads a real file itself, it doesn't require one "
+            "to already be loaded. Takes 'goal' (the question or task to "
+            "address). Returns which file(s) were chosen (or none, if nothing "
+            "relevant was found), the answer, a confidence score, and supporting "
+            "source excerpts."
         ),
         input_schema={
             "type": "object",
