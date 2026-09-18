@@ -240,7 +240,14 @@ class GroqProvider(BaseModelProvider):
     def __init__(self):
         self._fast_model = os.getenv("ARK_FAST_MODEL") or os.getenv("ARK_MODEL_NAME") or "openai/gpt-oss-20b"
         self._strong_model = os.getenv("ARK_STRONG_MODEL") or os.getenv("ARK_MODEL_NAME") or "openai/gpt-oss-120b"
-        self._vision_model = os.getenv("ARK_VISION_MODEL") or "qwen/qwen3.6-27b"
+        # Live-checked against Groq's real /v1/models endpoint (see
+        # check_models.py): qwen3.6-27b is gone from this key's model list
+        # (a real 404, not a rate limit -- genuinely retired), replaced by
+        # qwen3.8-27b, its direct successor and -- as of this check -- the
+        # ONLY model on this key with "image" in input_modalities. Re-run
+        # check_models.py (prints full metadata incl. input_modalities) to
+        # re-verify if this 404s again later.
+        self._vision_model = os.getenv("ARK_VISION_MODEL") or "qwen/qwen3.8-27b"
         self._chat_cache: Dict[Tuple[str, float, Optional[int]], BaseChatModel] = {}
 
     @property

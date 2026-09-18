@@ -9,6 +9,8 @@ r = requests.get(
 data = r.json()
 if "data" in data:
     for m in data["data"]:
-        print(m["id"])
+        modalities = m.get("input_modalities", [])
+        vision_tag = " [VISION]" if "image" in modalities else ""
+        print(f"{m['id']:<35} input={modalities}{vision_tag}")
 else:
     print(data)

@@ -824,7 +824,7 @@ with st.expander("⚙️ Advanced: Direct Mode Access", expanded=False):
         st.markdown("### 🖼️ Image Analysis")
         st.caption(
             "Real multimodal image understanding via Groq's vision model "
-            "(qwen/qwen3.6-27b) — not wired into document retrieval. "
+            "(qwen/qwen3.8-27b) — not wired into document retrieval. "
             "Standalone image-in, description-out."
         )
 
