@@ -34,6 +34,7 @@ generation call).
 Run with: pytest --run-integration tests/test_integration_audio_qa.py
 """
 
+import os
 import sys
 
 import pytest
@@ -199,6 +200,96 @@ def test_transcribe_and_answer_audio_allow_path_returns_real_grounded_answer_aft
     assert tool_output["answer"] == real_qa["answer"]
 
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_REAL_SPEECH_SAMPLE_PATH = os.path.join(_REPO_ROOT, "sample_audio", "ark_demo_sample.wav")
+
+
+def test_transcribe_and_answer_audio_with_real_speech_produces_a_genuine_transcript_and_answer(
+    audio_qa_stack,
+):
+    """
+    Real speech, not the synthesized-tone fixture used above: sample_audio/
+    ark_demo_sample.wav (~14s, local Windows SAPI text-to-speech reading a
+    real sentence -- genuine synthesized SPEECH, categorically different
+    from test_audio_mode.py's pure 440Hz tone fixture, which Whisper
+    correctly transcribes as near-empty). Confirms a genuine, non-trivial
+    transcript comes back (not "."), and that the answer is actually
+    grounded in what the recording said, not a generic/empty response.
+    """
+    assert os.path.exists(_REAL_SPEECH_SAMPLE_PATH), (
+        f"real speech sample missing at {_REAL_SPEECH_SAMPLE_PATH} -- see the task that added it"
+    )
+
+    client = audio_qa_stack["client"]
+    transcribe_calls = audio_qa_stack["transcribe_calls"]
+    ask_calls = audio_qa_stack["ask_calls"]
+
+    goal = (
+        f"Use the transcribe_and_answer_audio tool to transcribe the audio file at "
+        f"'{_REAL_SPEECH_SAMPLE_PATH}' and answer: according to this recording, what "
+        f"does it claim the system can do?"
+    )
+    task_data = _submit_task_with_retry(client, {"goal": goal})
+    print("\n=== 1. POST /api/v1/agent/tasks (real speech) -> real response ===")
+    print(task_data)
+
+    assert task_data["status"] == "waiting_for_approval", task_data
+    task_id = task_data["task_id"]
+    approval_id = task_data["pending_approval_id"]
+    assert approval_id
+
+    approve_resp = client.post(
+        f"/api/v1/agent/approvals/{approval_id}/approve", json={"reason": "real speech verification"}
+    )
+    assert approve_resp.status_code == 200, approve_resp.text
+
+    resume_resp = client.post(f"/api/v1/agent/tasks/{task_id}/resume", json={"approval_id": approval_id})
+    assert resume_resp.status_code == 200, resume_resp.text
+    resumed_task = resume_resp.json()
+    assert resumed_task["status"] == "completed", (
+        f"expected completed, got {resumed_task['status']!r}: {resumed_task.get('error')}"
+    )
+
+    assert transcribe_calls, "audio_mode.transcribe_audio was never actually invoked"
+    assert ask_calls, "audio_mode.ask_about_audio was never actually invoked"
+    real_transcription = transcribe_calls[0]["result"]
+    real_qa = ask_calls[0]["result"]
+
+    print("\n=== REAL TRANSCRIPT (genuine speech, not the tone fixture) ===")
+    print(real_transcription["text"])
+    print("\n=== REAL GROUNDED ANSWER ===")
+    print(real_qa["answer"])
+    print(f"\nDuration: {real_transcription['duration']}s   Language: {real_transcription['language']}")
+
+    assert real_transcription["success"] is True, real_transcription.get("error")
+
+    # Genuinely non-trivial -- not the near-empty "." the tone fixture
+    # produces. This real sentence is 33 words; require a real majority
+    # of that, not an exact match (Whisper wording can vary slightly).
+    transcript_word_count = len(real_transcription["text"].split())
+    print(f"Transcript word count: {transcript_word_count}")
+    assert transcript_word_count >= 15, (
+        f"expected a genuine, non-trivial transcript (15+ words), got {transcript_word_count}: "
+        f"{real_transcription['text']!r}"
+    )
+    assert real_transcription["duration"] > 5, "expected the real ~14s recording's duration, not a fragment"
+
+    # The real recorded sentence's actual content -- genuinely present in
+    # the transcript, not assumed. (Whisper may render "ARK" phonetically
+    # as "ARC" -- a real, known STT homophone quirk, not a failure; this
+    # checks the parts of the sentence that quirk doesn't touch.)
+    transcript_lower = real_transcription["text"].lower()
+    assert "demonstration" in transcript_lower
+    assert "agentic retrieval" in transcript_lower or "knowledge engine" in transcript_lower
+    assert "transcribe" in transcript_lower
+
+    # The answer must actually be grounded in that content, not generic.
+    answer_lower = real_qa["answer"].lower()
+    assert any(kw in answer_lower for kw in ("transcribe", "transcription", "spoken audio", "grounded")), (
+        f"answer doesn't look grounded in the real recording's content: {real_qa['answer']!r}"
+    )
+
+
 def test_transcribe_and_answer_audio_hard_excluded_path_is_refused_before_approval(audio_qa_stack):
     """
     Real, deterministic proof of the safety bound the tool's risk_level=LOW
@@ -220,7 +311,6 @@ def test_transcribe_and_answer_audio_hard_excluded_path_is_refused_before_approv
     """
     client = audio_qa_stack["client"]
 
-    import os
     windows_dir = os.environ.get("SystemRoot") or "C:\\Windows"
     denied_path = os.path.join(windows_dir, "System32", "notasound.wav")
 

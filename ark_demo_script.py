@@ -44,6 +44,7 @@ if hasattr(sys.stdout, "reconfigure"):
 BASE = "http://127.0.0.1:8000"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SANDBOX_DIR = os.path.join(SCRIPT_DIR, "mcp_sandbox")
+SAMPLE_AUDIO_PATH = os.path.join(SCRIPT_DIR, "sample_audio", "ark_demo_sample.wav")
 
 # Files this demo creates -- removed at both the start and the end of the
 # run, so the sandbox is always reset for the next take.
@@ -290,6 +291,55 @@ def step_5_delete_sandbox_file_deny_by_policy() -> None:
     print(f"Approvals created for this task: {approvals!r}  (must be an empty list)")
 
 
+def step_6_transcribe_and_answer_audio() -> None:
+    banner("STEP 6 -- transcribe_and_answer_audio: real speech in, grounded answer out")
+    say("Submitting a task naming a real ~14s speech recording (sample_audio/ark_demo_sample.wav)...")
+
+    if not os.path.exists(SAMPLE_AUDIO_PATH):
+        print(f"UNEXPECTED: sample audio missing at {SAMPLE_AUDIO_PATH}")
+        return
+
+    task = submit_task(
+        f"Use the transcribe_and_answer_audio tool to transcribe the audio file at "
+        f"'{SAMPLE_AUDIO_PATH}' and answer: according to this recording, what does it "
+        f"claim the system can do?"
+    )
+
+    if task["status"] != "waiting_for_approval":
+        print(f"UNEXPECTED: expected waiting_for_approval, got {task['status']!r}: {task.get('error')!r}")
+        return
+
+    say(
+        "This is a NEW capability, audio.qa -- ASK-gated for the same reason document.qa is: "
+        "it's a real LLM call synthesizing an answer, not a passive read. Watch the browser -- "
+        "a real approval request should appear within 5 seconds."
+    )
+    time.sleep(6)
+    pause("Point at the approval card in the browser, then press Enter to approve it")
+
+    task_id = task["task_id"]
+
+    say("Click Approve in the browser now.")
+    resumed = poll_task_status(task_id, target_statuses={"completed", "failed", "stopped"}, timeout=60)
+    print(f"Task status: {resumed['status']!r}")
+
+    if resumed["status"] != "completed":
+        print(f"UNEXPECTED: expected completed, got {resumed['status']!r}: {resumed.get('error')!r}")
+        return
+
+    obs = resumed["result"]["observations"][-1]["output"]
+    print("\n--- Real result ---")
+    print(f"Transcript  : {obs.get('transcript')}")
+    print(f"Duration    : {obs.get('duration')}s")
+    print(f"Language    : {obs.get('language')}")
+    print(f"Answer      : {obs.get('answer')}")
+    say(
+        "Notice Whisper may render 'ARK' phonetically as 'ARC' -- a real, known speech-to-text "
+        "homophone quirk, not a bug. Watch how the answer stays honestly grounded in exactly "
+        "what was transcribed either way."
+    )
+
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -318,6 +368,9 @@ def main() -> None:
 
         step_4_write_sandbox_file_deny()
         step_5_delete_sandbox_file_deny_by_policy()
+
+        pause("Step 5 done. Press Enter to move to the audio step")
+        step_6_transcribe_and_answer_audio()
 
         banner("DEMO COMPLETE")
     finally:
