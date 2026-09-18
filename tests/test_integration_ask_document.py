@@ -51,11 +51,42 @@ from app.local_agent import LocalAgentHost, HostConfig
 from app.agent_communication import create_agent_api_router
 from app import doc_mode
 from app import retriever
+from app import graph_store
 from app.doc_mode import process_document
 
 pytestmark = pytest.mark.integration
 
 _PLANNING_REFUSAL_SIGNATURE = "Generated plan is missing 'steps'"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_single_doc_vector_store(tmp_path, monkeypatch):
+    """
+    test_ask_document_allow_path_returns_real_grounded_answer_after_approval
+    below calls the real process_document() -> retriever.build_vector_store(),
+    which writes to retriever.py's VECTOR_STORE_PATH/CHUNKS_PATH/BM25_PATH
+    module-level globals -- real relative "vector_store/..." paths resolved
+    against the CWD (the real project root when pytest runs), not tmp_path.
+    process_document() also unconditionally calls save_graph(document_graph)
+    at the end of its pipeline, which writes to graph_store.
+    GRAPH_STORE_PATH, real default "vector_store/knowledge_graph.json" --
+    isolated here too. Without all four, that test genuinely overwrote
+    the real project's vector_store/chunks.pkl, index.faiss, bm25.pkl,
+    and knowledge_graph.json with this file's sample PDF content on every
+    --run-integration pass (same real bug found and fixed in
+    tests/test_low_memory_cap.py -- see its own isolation fixture for the
+    full incident writeup). Autouse and applied to the whole file,
+    including test_ask_document_no_document_loaded_fails_clearly_not_
+    confusingly, which is harmless: that test only saves/restores the
+    separate in-memory retriever.index/stored_chunks/bm25_index globals,
+    never these path constants.
+    """
+    isolated_dir = tmp_path / "vector_store"
+    isolated_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(retriever, "VECTOR_STORE_PATH", str(isolated_dir / "index.faiss"))
+    monkeypatch.setattr(retriever, "CHUNKS_PATH", str(isolated_dir / "chunks.pkl"))
+    monkeypatch.setattr(retriever, "BM25_PATH", str(isolated_dir / "bm25.pkl"))
+    monkeypatch.setattr(graph_store, "GRAPH_STORE_PATH", str(isolated_dir / "knowledge_graph.json"))
 
 
 def _submit_task_with_retry(client: TestClient, payload: dict, max_attempts: int = 5) -> dict:

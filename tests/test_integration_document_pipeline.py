@@ -8,9 +8,38 @@ Run with: pytest --run-integration tests/test_integration_document_pipeline.py
 
 import pytest
 
+from app import retriever
+from app import graph_store
 from app.doc_mode import process_document, ask_document
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _isolate_single_doc_vector_store(tmp_path, monkeypatch):
+    """
+    process_document() -> retriever.build_vector_store() writes to
+    retriever.py's VECTOR_STORE_PATH/CHUNKS_PATH/BM25_PATH module-level
+    globals, real relative "vector_store/..." paths resolved against the
+    CWD -- the real project root when pytest runs. process_document() also
+    unconditionally calls save_graph(document_graph) at the end of its
+    pipeline (see app/doc_mode.py), which writes to graph_store.
+    GRAPH_STORE_PATH, real default "vector_store/knowledge_graph.json" --
+    isolated here too, not just the vector/chunk/bm25 paths. Without all
+    four, both tests below genuinely overwrote the real project's
+    vector_store/chunks.pkl, index.faiss, bm25.pkl, AND
+    knowledge_graph.json with this file's sample PDF content on every
+    --run-integration pass, silently clobbering whatever real document
+    state existed there (same real bug found and fixed in
+    tests/test_low_memory_cap.py -- see its own isolation fixture for the
+    full incident writeup).
+    """
+    isolated_dir = tmp_path / "vector_store"
+    isolated_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(retriever, "VECTOR_STORE_PATH", str(isolated_dir / "index.faiss"))
+    monkeypatch.setattr(retriever, "CHUNKS_PATH", str(isolated_dir / "chunks.pkl"))
+    monkeypatch.setattr(retriever, "BM25_PATH", str(isolated_dir / "bm25.pkl"))
+    monkeypatch.setattr(graph_store, "GRAPH_STORE_PATH", str(isolated_dir / "knowledge_graph.json"))
 
 
 def test_full_pipeline_real_pdf_real_question(sample_pdf_path):

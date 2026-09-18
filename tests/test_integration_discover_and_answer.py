@@ -54,11 +54,42 @@ from app.approval_manager import ApprovalManager
 from app.local_agent import LocalAgentHost, HostConfig
 from app.agent_communication import create_agent_api_router
 from app import doc_mode
+from app import retriever
+from app import graph_store
 from app import watched_dirs_config
 
 pytestmark = pytest.mark.integration
 
 _PLANNING_REFUSAL_SIGNATURE = "Generated plan is missing 'steps'"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_single_doc_vector_store(tmp_path, monkeypatch):
+    """
+    discover_and_answer's single-file branch calls the real, unmodified
+    doc_mode.process_document() (see discover_stack's spy below) ->
+    retriever.build_vector_store(), which writes to retriever.py's
+    VECTOR_STORE_PATH/CHUNKS_PATH/BM25_PATH module-level globals -- real
+    relative "vector_store/..." paths resolved against the CWD (the real
+    project root when pytest runs), not this test's own isolated watched
+    folder. Without this, test_discover_and_answer_selects_the_right_file_
+    after_approval genuinely overwrote the real project's vector_store/
+    chunks.pkl, index.faiss, and bm25.pkl on every --run-integration pass
+    (same real bug found and fixed in tests/test_low_memory_cap.py -- see
+    its own isolation fixture for the full incident writeup). process_
+    document() also unconditionally calls save_graph(document_graph),
+    which writes to graph_store.GRAPH_STORE_PATH, real default
+    "vector_store/knowledge_graph.json" -- isolated here too. This is
+    separate from and additional to the existing watched_dirs_config
+    isolation below, which only controls WHICH file gets discovered, not
+    where the chosen file's processed index/graph gets written.
+    """
+    isolated_dir = tmp_path / "vector_store"
+    isolated_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(retriever, "VECTOR_STORE_PATH", str(isolated_dir / "index.faiss"))
+    monkeypatch.setattr(retriever, "CHUNKS_PATH", str(isolated_dir / "chunks.pkl"))
+    monkeypatch.setattr(retriever, "BM25_PATH", str(isolated_dir / "bm25.pkl"))
+    monkeypatch.setattr(graph_store, "GRAPH_STORE_PATH", str(isolated_dir / "knowledge_graph.json"))
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
