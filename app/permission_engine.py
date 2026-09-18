@@ -249,6 +249,22 @@ class PermissionPolicy:
           content ARK does not control and cannot predict, and which is
           fetched into the LLM's context (a real prompt-injection surface
           no local-only capability has).
+        - AUDIO_QA (the transcribe_and_answer_audio tool) is gated for the
+          same reason DOCUMENT_QA is: app.audio_mode.ask_about_audio()
+          runs a real LLM call to synthesize an answer grounded in a
+          transcript, not a passive read. It is its own capability, not
+          folded into DOCUMENT_QA, because audio and documents are
+          genuinely different content sources with different pipelines --
+          the same reasoning that keeps DOCUMENT_DISCOVERY and WEB_SEARCH
+          each in their own capability too. risk_level is LOW at the tool
+          (see build_transcribe_and_answer_audio_tool()'s own docstring),
+          the same ceiling as DOCUMENT_QA -- nothing on disk or in the
+          environment can be changed by it -- but note its `audio_path`
+          argument is planner-filled from goal text, not a verified
+          human file-picker selection like a real upload would be; the
+          tool's own pre_permission_check (reusing app.path_safety's
+          hard-exclusion layer) is what keeps that LOW honest, not this
+          policy tier alone.
         - FILESYSTEM_READ_UNRESTRICTED and FILESYSTEM_WRITE_UNRESTRICTED are
           the highest-risk capabilities in this policy: real access outside
           ARK's own sandbox, to the rest of the local disk. Their tools are
@@ -290,6 +306,7 @@ class PermissionPolicy:
                 Capabilities.DOCUMENT_QA,
                 Capabilities.DOCUMENT_DISCOVERY,
                 Capabilities.WEB_SEARCH,
+                Capabilities.AUDIO_QA,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={

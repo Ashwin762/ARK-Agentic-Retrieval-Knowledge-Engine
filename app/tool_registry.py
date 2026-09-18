@@ -47,6 +47,7 @@ class Capabilities:
     DOCUMENT_QA = "document.qa"
     DOCUMENT_DISCOVERY = "document.discovery"
     WEB_SEARCH = "web.search"
+    AUDIO_QA = "audio.qa"
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
@@ -1462,6 +1463,145 @@ def build_search_web_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_transcribe_and_answer_audio_tool() -> NativeTool:
+    """
+    Transcribes a real audio file and answers a question grounded in that
+    transcript, for real, via the EXISTING, already-verified
+    app.audio_mode.transcribe_audio() + app.audio_mode.ask_about_audio()
+    -- the same two functions orchestrator.py's audio_qa route already
+    calls in this same order (transcribe, then answer). This tool
+    supplies only `audio_path` and `question` and forwards their combined
+    structured result straight through; it adds no transcription logic,
+    no answer-generation logic, and no bypass of its own. audio_mode.py
+    is not touched.
+
+    Capability: a NEW constant, Capabilities.AUDIO_QA, not DOCUMENT_QA.
+    Checked deliberately, not defaulted: audio and documents are
+    genuinely different content sources with different pipelines
+    (Whisper transcription vs. hybrid document retrieval) -- the same
+    "don't fold a structurally distinct content source into an existing
+    capability just because both end in an LLM-generated answer"
+    principle that already keeps DOCUMENT_DISCOVERY out of DOCUMENT_QA
+    and WEB_SEARCH out of DOCUMENT_DISCOVERY. ask_about_audio() also
+    runs a real LLM call to synthesize a new answer grounded in --  but
+    not identical to -- the transcript, so this cannot be auto-ALLOW
+    either, the same disqualifier already applied to CODE_ANALYZE,
+    DOCUMENT_QA, DOCUMENT_DISCOVERY, and WEB_SEARCH.
+
+    Tier: approval_required (ASK) -- added to PermissionPolicy.default()
+    for the same "LLM synthesis over content is not a passive read"
+    reason as every capability above it. See permission_engine.py's
+    PermissionPolicy.default() docstring for the matching policy entry.
+
+    risk_level: LOW, reasoned fresh, not copied from discover_and_answer's
+    MEDIUM or search_web's MEDIUM -- this is genuinely closer in shape to
+    ask_document. The user's own framing for this task said it plainly:
+    reading audio the user explicitly provided is a human-selected input,
+    not an agent-chosen one. discover_and_answer's MEDIUM comes
+    specifically from the agent choosing which file to open across an
+    entire watched directory -- a decision-making autonomy risk this
+    tool does not share, since `audio_path` names one specific file the
+    request itself already identified, the same bounded-single-source
+    shape as ask_document's already-loaded document.
+
+    BUT: unlike ask_document (no path argument at all -- operates on
+    already-loaded state) and analyze_codebase (path fixed to the
+    sandbox, no argument), this tool DOES take a free path argument that
+    the PLANNING LLM fills in from the goal text -- there is currently no
+    file-upload mechanism on the Agent Runtime's task-creation API
+    (POST /api/v1/agent/tasks takes only a goal string), so "the request
+    already identified the file" means "the goal text named a path",
+    which the planner extracts, not a verified human file-picker
+    selection the way a real upload would be. That is a real, honestly-
+    acknowledged gap between this tool and ask_document's true "nothing
+    to choose" shape -- worth closing properly later with a real
+    upload-to-task mechanism, out of scope here. In the meantime, this
+    tool does NOT rely on trust alone to cover that gap: `pre_permission_check`
+    below reuses app.path_safety.is_path_hard_denied() -- the SAME
+    independent, pre-approval hard-exclusion layer read_unrestricted_file
+    uses -- on `audio_path`, so an adversarial or hallucinated path
+    aimed at system directories or another user's profile is refused
+    before the Permission Engine (and any approval) is ever reached, not
+    merely flagged for a human to notice. This is what keeps LOW honest
+    here rather than overstating the safety of a planner-filled path.
+
+    Design note on transcription failure: transcribe_audio() returns a
+    structured {"success": False, "error": ...} for a real operational
+    failure (missing file, unsupported format, no GROQ_API_KEY, a real
+    API error) -- never raises. This handler raises ToolInvocationError
+    on that case, same as analyze_codebase does for run_codebase_
+    analysis()'s failure shape; unlike ask_document's "no document
+    loaded" case, there is no valid "empty but successful" state here to
+    forward gracefully -- a named audio_path that can't be transcribed is
+    a real error, not an expected empty result. ask_about_audio() itself
+    never raises and never returns a failure shape (a failed LLM call
+    degrades to an explanatory "answer" string) -- its result is always
+    forwarded through as-is, no extra handling needed.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.audio_mode import transcribe_audio, ask_about_audio
+
+        audio_path = arguments.get("audio_path")
+        if not isinstance(audio_path, str) or not audio_path.strip():
+            raise ToolInvocationError("audio_path is required and must be a non-empty string.")
+        question = arguments.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise ToolInvocationError("question is required and must be a non-empty string.")
+
+        transcription = transcribe_audio(audio_path)
+        if not transcription.get("success"):
+            raise ToolInvocationError(transcription.get("error", "Audio transcription failed for an unknown reason."))
+
+        qa = ask_about_audio(question, transcription["text"])
+
+        return {
+            "success": True,
+            "transcript": transcription["text"],
+            "duration": transcription.get("duration"),
+            "language": transcription.get("language"),
+            "answer": qa["answer"],
+        }
+
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.path_safety import is_path_hard_denied
+
+        audio_path = arguments.get("audio_path")
+        if not isinstance(audio_path, str) or not audio_path.strip():
+            # Not a hard-denial -- let the handler's own validation raise
+            # a clear, ordinary error instead of a misleading exclusion message.
+            return False, ""
+        return is_path_hard_denied(audio_path)
+
+    definition = ToolDefinition(
+        name="transcribe_and_answer_audio",
+        description=(
+            "Transcribes a real audio file (e.g. a voice memo, meeting recording, "
+            "or clip the user explicitly provided) and answers a question grounded "
+            "in that transcript. Takes 'audio_path' (the path to the audio file) "
+            "and 'question' (the question to answer about it). Returns the "
+            "transcript, its duration and detected language, and the answer text."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "audio_path": {"type": "string", "description": "The path to the audio file to transcribe."},
+                "question": {"type": "string", "description": "The question to answer about the audio's content."},
+            },
+            "required": ["audio_path", "question"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.AUDIO_QA,
+        risk_level=RiskLevel.LOW,
+        pre_permission_check=_pre_check,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_read_unrestricted_file_tool() -> NativeTool:
     """
     Reads a single real file from ANYWHERE on the local filesystem -- not
@@ -1587,6 +1727,7 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_discover_and_answer_tool(), overwrite=overwrite)
     registry.register(build_analyze_codebase_tool(), overwrite=overwrite)
     registry.register(build_search_web_tool(), overwrite=overwrite)
+    registry.register(build_transcribe_and_answer_audio_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()
