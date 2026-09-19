@@ -48,6 +48,7 @@ class Capabilities:
     DOCUMENT_DISCOVERY = "document.discovery"
     WEB_SEARCH = "web.search"
     AUDIO_QA = "audio.qa"
+    DESKTOP_READ = "desktop.read"
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
@@ -1602,6 +1603,114 @@ def build_transcribe_and_answer_audio_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_list_open_applications_tool() -> NativeTool:
+    """
+    Lists the currently open, visible top-level windows on this machine's
+    desktop and the real application each belongs to, for real, via the
+    EXISTING, already-tested app.desktop_awareness.list_open_applications()
+    -- pywin32's raw Win32 API (already a real, committed dependency, see
+    requirements.txt's pywin32==312 pin; no new dependency added). This
+    tool takes no arguments and forwards that function's own structured
+    result straight through; it adds no window-enumeration logic of its
+    own and no bypass. desktop_awareness.py is not touched here.
+
+    Deliberately the SAFEST possible first slice of application
+    awareness, not the full "click and type" capability -- see the design
+    review this implements for the full comparison; summarized:
+
+    Capability: a NEW constant, Capabilities.DESKTOP_READ. Not folded
+    into anything existing -- same "a structurally distinct source gets
+    its own capability" principle behind DOCUMENT_DISCOVERY, AUDIO_QA,
+    and every other split from a superficially-similar sibling.
+
+    Tier: approval_required (ASK) -- for a DIFFERENT reason than every
+    other ASK-gated tool so far. ask_document/analyze_codebase/
+    transcribe_and_answer_audio are ASK-gated because they run real LLM
+    synthesis over content; this tool runs NO LLM call at all, it returns
+    raw structured data. By that dimension alone it would look ALLOW-
+    eligible, matching FILESYSTEM_READ/KNOWLEDGE_GRAPH_READ. What
+    disqualifies it is the OTHER property every auto-ALLOW capability
+    shares that this one doesn't: a bounded, pre-approved surface (a
+    fixed sandbox, a human-approved watched directory, an already-loaded
+    document). This tool's surface is the whole live desktop, system-
+    wide, with zero human curation of what's in scope before the agent
+    can see it -- the same structural gap that keeps discover_and_answer
+    and read_unrestricted_file out of allowed_capabilities regardless of
+    THEIR own separate reasons. Confirmed live, not theoretical: a real
+    run of this exact function during design review surfaced a real
+    unpublished document's filename and a real private conversation's
+    topic, from existing windows alone, zero agent effort beyond asking.
+
+    risk_level: MEDIUM -- a third, genuinely distinct justification, not
+    copied from either existing MEDIUM. Not LOW: LOW is reserved for a
+    bounded/pre-approved/human-provided source, which this tool doesn't
+    have. Not HIGH: HIGH (read_unrestricted_file) is reserved for full
+    arbitrary FILE CONTENT disclosure -- real risk of hitting a
+    credentials file. A window title is shallow metadata (an app name, a
+    filename, at most a line of text), a real but categorically shallower
+    disclosure per item than a full file read, so HIGH would overstate
+    it. MEDIUM matches discover_and_answer's and search_web's own tier,
+    but for neither of their reasons (agent file-selection autonomy;
+    unbounded external content + prompt injection) -- this tool's MEDIUM
+    comes from unbounded, unpre-approved EXPOSURE of the user's live
+    personal/professional context, confirmed real above.
+
+    No pre_permission_check: the hard-exclusion layer read_unrestricted_
+    file and transcribe_and_answer_audio reuse (app.path_safety) is
+    path-based -- there is no equivalent "directory to exclude" concept
+    for a full-desktop window snapshot; the whole point is enumerating
+    everything currently visible. A pattern-based "hide sensitive-looking
+    titles" filter was considered and deliberately rejected: trivially
+    defeated by a renamed window, and it would manufacture false
+    confidence. The real safety mechanism is the ASK gate itself -- a
+    human sees and approves the exact request before the agent ever gets
+    this snapshot, not a heuristic guessing what's sensitive.
+
+    Zero arguments, deliberately: unlike discover_and_answer (agent picks
+    a file) or transcribe_and_answer_audio (agent fills in a path), there
+    is no free-text input here for a prompt injection or a hallucinated
+    argument to manipulate -- every call returns the same kind of fixed,
+    deterministic full-desktop snapshot.
+
+    Structurally cannot act on any window: only EnumWindows, GetWindowText,
+    IsWindowVisible, GetWindowThreadProcessId, OpenProcess (the minimal
+    PROCESS_QUERY_LIMITED_INFORMATION access right), GetModuleFileNameEx,
+    and CloseHandle are used anywhere in desktop_awareness.py --
+    SetForegroundWindow, PostMessage/SendMessage, keybd_event/SendInput/
+    mouse_event, ShowWindow, DestroyWindow/CloseWindow/PostQuitMessage,
+    pywinauto, and UIAutomation are not imported or referenced anywhere
+    in that file, verified by a real static scan in
+    tests/test_desktop_awareness_no_act_capability.py, not just this
+    docstring's promise. Clicking, typing, focusing, or closing a window
+    is a structurally separate, later, more heavily audited capability
+    this design does not create any path toward.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.desktop_awareness import list_open_applications
+
+        return list_open_applications()
+
+    definition = ToolDefinition(
+        name="list_open_applications",
+        description=(
+            "Lists the currently open, visible windows on this machine's desktop "
+            "and the real application (process) each belongs to. Read-only -- "
+            "cannot click, focus, type into, minimize, or close any window. Takes "
+            "no arguments. Returns each window's title, owning process name, and "
+            "process ID."
+        ),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.DESKTOP_READ,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_read_unrestricted_file_tool() -> NativeTool:
     """
     Reads a single real file from ANYWHERE on the local filesystem -- not
@@ -1728,6 +1837,20 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_analyze_codebase_tool(), overwrite=overwrite)
     registry.register(build_search_web_tool(), overwrite=overwrite)
     registry.register(build_transcribe_and_answer_audio_tool(), overwrite=overwrite)
+
+    # Windows-only: app.desktop_awareness imports pywin32 (win32gui/
+    # win32process/win32api) at module level, and requirements.txt itself
+    # only installs pywin32 on Windows (`pywin32==312; sys_platform ==
+    # 'win32'`) -- on a real Linux deployment (this project's actual
+    # Render/HF Spaces targets), that import would raise ImportError.
+    # Rather than register a tool that fails confusingly at invocation
+    # time there, it's structurally absent on non-Windows platforms --
+    # same "nothing on the agent's callable surface to invoke" principle
+    # as ARK_ALLOW_FULL_DISK_ACCESS's gate below, just keyed on platform
+    # support instead of an opt-in flag.
+    import sys
+    if sys.platform == "win32":
+        registry.register(build_list_open_applications_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()

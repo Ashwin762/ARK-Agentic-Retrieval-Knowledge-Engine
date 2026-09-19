@@ -265,6 +265,30 @@ class PermissionPolicy:
           tool's own pre_permission_check (reusing app.path_safety's
           hard-exclusion layer) is what keeps that LOW honest, not this
           policy tier alone.
+        - DESKTOP_READ (the list_open_applications tool) is gated for a
+          DIFFERENT reason than every capability above it: it makes no
+          LLM call at all, it returns raw window-title/process-name data,
+          no synthesis. What disqualifies it from allowed_capabilities is
+          the property FILESYSTEM_READ/KNOWLEDGE_GRAPH_READ have that it
+          doesn't: a bounded, pre-approved surface. This tool's surface
+          is the whole live desktop, system-wide, with zero human
+          curation of what's in scope before the agent can see it -- the
+          same structural gap that keeps DOCUMENT_DISCOVERY and
+          FILESYSTEM_READ_UNRESTRICTED ask/opt-in-gated regardless of
+          their own separate reasons. risk_level is MEDIUM at the tool
+          (see build_list_open_applications_tool()'s own docstring) --
+          not LOW (no bounded/pre-approved source), not HIGH (a window
+          title is shallow metadata, not the full arbitrary file content
+          FILESYSTEM_READ_UNRESTRICTED can expose) -- for a third reason
+          distinct from DOCUMENT_DISCOVERY's and WEB_SEARCH's own MEDIUM:
+          unbounded, unpre-approved exposure of the user's live personal/
+          professional context, confirmed real during design review (a
+          real document's filename and a real conversation's topic, both
+          visible from window titles alone). No pre_permission_check:
+          there is no path-based hard-exclusion concept for a full-
+          desktop snapshot -- the ASK gate itself, a human reviewing the
+          exact request before any snapshot is taken, is the real
+          safety mechanism here, not a heuristic content filter.
         - FILESYSTEM_READ_UNRESTRICTED and FILESYSTEM_WRITE_UNRESTRICTED are
           the highest-risk capabilities in this policy: real access outside
           ARK's own sandbox, to the rest of the local disk. Their tools are
@@ -307,6 +331,7 @@ class PermissionPolicy:
                 Capabilities.DOCUMENT_DISCOVERY,
                 Capabilities.WEB_SEARCH,
                 Capabilities.AUDIO_QA,
+                Capabilities.DESKTOP_READ,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={
