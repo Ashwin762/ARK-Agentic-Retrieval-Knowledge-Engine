@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from api.schemas import ChatRequest, ChatResponse
 from api.ark_adapter import ARKEngineAdapter
@@ -116,6 +117,44 @@ host = LocalAgentHost(
 host.start()
 
 app.include_router(create_agent_api_router(host))
+
+# =============================================================================
+# Static showcase page: frontend/public/showcase/ mounted at /showcase.
+# Purely additive -- no existing route, CORS behavior, or rate limiting is
+# touched:
+#   - No path collision: every existing route is either "/", "/health", or
+#     under "/api/v1/..." (this file's own three routes, plus whatever
+#     create_agent_api_router(host) registers, all "/api/v1/agent/...").
+#     "/showcase" overlaps none of them, and FastAPI/Starlette would refuse
+#     to start on a genuine route conflict rather than silently shadow one
+#     -- there isn't one here regardless.
+#   - CORS: app.add_middleware(CORSMiddleware, ...) above wraps the whole
+#     ASGI app, mounted sub-apps included -- a request to /showcase passes
+#     through the same middleware stack as every other route. Moot in
+#     practice anyway: this page is meant to be opened directly in a
+#     browser (same-origin), not fetched cross-origin by the React app.
+#   - Rate limiting: enforce_task_submission_rate_limit is wired via
+#     Depends(...) on specific route handlers only (the three /api/v1/chat*
+#     routes below, and /api/v1/agent/tasks in agent_communication.py).
+#     StaticFiles is a raw ASGI app with no FastAPI dependency injection at
+#     all -- there is no mechanism for that Depends(...) to reach it, so it
+#     structurally cannot be rate-limited by the same logic, by omission
+#     rather than an explicit exemption.
+#
+# directory= is computed from this file's own real location, not a bare
+# relative "frontend/public/showcase" string -- works regardless of the
+# cwd uvicorn happens to be launched from, same principle as app.path_
+# safety.REPO_ROOT's own computation. check_dir defaults to True (verified
+# against this project's actual installed Starlette version): StaticFiles
+# itself raises at startup if the directory doesn't exist, fail-loud
+# rather than a silent 404 surprise at first request. html=True (verified
+# against the real installed Starlette API, not assumed) is what makes
+# /showcase itself resolve to index.html, not just /showcase/index.html.
+# =============================================================================
+_SHOWCASE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "public", "showcase"
+)
+app.mount("/showcase", StaticFiles(directory=_SHOWCASE_DIR, html=True), name="showcase")
 
 
 @app.get("/health")
