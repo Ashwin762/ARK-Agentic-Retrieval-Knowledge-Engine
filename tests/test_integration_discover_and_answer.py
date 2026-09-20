@@ -151,6 +151,20 @@ def _submit_task_with_retry(client: TestClient, payload: dict, max_attempts: int
     pytest.fail(f"Real planning LLM refused to produce a plan {max_attempts} times in a row: {last_data}")
 
 
+def _normalize_whitespace(text: str) -> str:
+    """
+    Collapses non-breaking/narrow-no-break space variants the real LLM's
+    answer text has been observed to emit (e.g. U+202F NARROW NO-BREAK
+    SPACE inside its "【Chunk 1, Page 1】" citation markers, U+00A0
+    NO-BREAK SPACE elsewhere) down to a regular space before a content
+    assertion. This is about normalizing cosmetic Unicode whitespace
+    choices the model makes in its own formatting, not about tolerating a
+    wrong answer -- the substring check after normalization still requires
+    the real words to be present and in order.
+    """
+    return text.replace(" ", " ").replace(" ", " ")
+
+
 @pytest.fixture
 def watched_dir_with_three_files(tmp_path):
     """A real, isolated watched directory with three real PDFs -- only one relevant to the tests' goal."""
@@ -291,7 +305,7 @@ def test_discover_and_answer_selects_the_right_file_after_approval(discover_stac
     real_result = ask_calls[0]["result"]
     print("\n=== Real spy call into doc_mode.ask_document ===")
     print({"question": ask_calls[0]["question"], "result": real_result})
-    assert "vault seven" in real_result["answer"].lower()
+    assert "vault seven" in _normalize_whitespace(real_result["answer"]).lower()
 
     # ── 6. The tool's own output reports which file was chosen (transparency) ─
     observation = resumed_task["result"]["observations"][-1]
@@ -300,7 +314,7 @@ def test_discover_and_answer_selects_the_right_file_after_approval(discover_stac
     print(tool_output)
     assert tool_output["chosen_file"] == "mission_briefing.pdf"
     assert 0.0 <= tool_output["confidence"] <= 1.0
-    assert "vault seven" in tool_output["answer"].lower()
+    assert "vault seven" in _normalize_whitespace(tool_output["answer"]).lower()
 
 
 def test_discover_and_answer_no_relevant_file_is_graceful_not_forced(discover_stack):
