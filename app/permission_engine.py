@@ -265,6 +265,32 @@ class PermissionPolicy:
           tool's own pre_permission_check (reusing app.path_safety's
           hard-exclusion layer) is what keeps that LOW honest, not this
           policy tier alone.
+        - AUDIO_DISCOVERY (the discover_and_answer_audio tool) is gated
+          for the SAME core reason DOCUMENT_DISCOVERY is -- not because it
+          copies that tier, but because the same structural factor is
+          genuinely present: the agent itself selects which audio file to
+          open from an entire human-approved watched directory (config/
+          watched_dirs.json's "watched_audio_directories"), rather than
+          transcribing a file the request already named. That is a wider
+          trust surface than AUDIO_QA's bounded single-file shape, the
+          same "agent-chosen vs. request-named" line that separates
+          DOCUMENT_DISCOVERY from DOCUMENT_QA above. It is its own
+          capability, not folded into AUDIO_QA or DOCUMENT_DISCOVERY, for
+          the same "don't blur a distinct trust boundary into an existing
+          capability" principle applied throughout this policy. risk_level
+          is MEDIUM at the tool (see build_discover_and_answer_audio_
+          tool()'s own docstring for the full comparison against both
+          AUDIO_QA and DOCUMENT_DISCOVERY) -- bounded to a pre-approved
+          watched directory, so not HIGH, but a directory-wide agent
+          selection, so not LOW either. One real difference from
+          DOCUMENT_DISCOVERY was considered and found not to move the
+          tier: app.audio_mode.transcribe_audio()/ask_about_audio() write
+          no persistent state anywhere (transcripts are returned to the
+          caller only), unlike DOCUMENT_DISCOVERY's process_document(),
+          which writes to retriever.py's vector store and graph_store.py's
+          knowledge graph -- but DOCUMENT_DISCOVERY's MEDIUM was reasoned
+          from directory-wide selection, not persistence, so that
+          difference doesn't change AUDIO_DISCOVERY's own tier.
         - DESKTOP_READ (the list_open_applications tool) is gated for a
           DIFFERENT reason than every capability above it: it makes no
           LLM call at all, it returns raw window-title/process-name data,
@@ -331,6 +357,7 @@ class PermissionPolicy:
                 Capabilities.DOCUMENT_DISCOVERY,
                 Capabilities.WEB_SEARCH,
                 Capabilities.AUDIO_QA,
+                Capabilities.AUDIO_DISCOVERY,
                 Capabilities.DESKTOP_READ,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },

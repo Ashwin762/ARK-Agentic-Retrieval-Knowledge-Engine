@@ -48,6 +48,7 @@ class Capabilities:
     DOCUMENT_DISCOVERY = "document.discovery"
     WEB_SEARCH = "web.search"
     AUDIO_QA = "audio.qa"
+    AUDIO_DISCOVERY = "audio.discovery"
     DESKTOP_READ = "desktop.read"
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
@@ -1603,6 +1604,281 @@ def build_transcribe_and_answer_audio_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def _select_relevant_audio_file(goal: str, candidates: List[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    """
+    One LLM call: given the goal and a numbered list of audio filenames
+    (names only -- no transcript or audio content is ever available to
+    this call, since nothing is transcribed until a file is chosen),
+    asks the model which ONE file is most relevant.
+
+    Deliberately NOT a reuse of discover_and_answer's own
+    _select_relevant_files(): that helper's prompt explicitly invites
+    selecting more than one file when a request "genuinely needs
+    information combined from multiple files", because
+    app.doc_mode.ask_across_documents() exists to honor that pick. There
+    is no audio equivalent of ask_across_documents() -- nothing in this
+    codebase combines multiple transcripts into one answer -- so reusing
+    that multi-select prompt verbatim here would let the LLM pick two
+    files while build_discover_and_answer_audio_tool()'s handler could
+    only ever act on one, silently dropping whatever the second pick was
+    for. This helper's prompt asks for at most one index from the start,
+    so the tool's real single-file capability and what the LLM is asked
+    to do actually match.
+
+    Returns the single matching candidate dict, or None if nothing is
+    relevant. Fails closed to None on any parse/call failure, a missing
+    selection, or an out-of-range index -- must never guess a file rather
+    than risk transcribing the wrong one.
+    """
+    import json
+    from langchain_core.messages import HumanMessage
+    from app.model_gateway import get_llm
+
+    listing = "\n".join(f"{i + 1}. {c['filename']}" for i, c in enumerate(candidates))
+    prompt = f"""You are choosing which ONE audio file, if any, is relevant to help with this request.
+
+Request: {goal}
+
+Available audio files (filenames only):
+{listing}
+
+Respond with ONLY valid JSON, no other text, in exactly this format:
+{{"selected_index": 2}}
+Select the single most relevant file only. If none of the files are relevant
+to the request, respond with exactly:
+{{"selected_index": null}}"""
+
+    try:
+        response = get_llm("file_relevance_selection", text_length=len(goal)).invoke(
+            [HumanMessage(content=prompt)])
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.lower().startswith("json"):
+                raw = raw[4:]
+        parsed = json.loads(raw)
+        idx = parsed.get("selected_index")
+        if idx is None:
+            return None
+        idx = int(idx)
+        if 1 <= idx <= len(candidates):
+            return candidates[idx - 1]
+        return None
+    except Exception as e:
+        print(f"[discover_and_answer_audio] Failed to select relevant audio file, treating as none relevant: {e}")
+        return None
+
+
+def build_discover_and_answer_audio_tool() -> NativeTool:
+    """
+    Searches ARK's human-approved watched AUDIO directories (see
+    app.watched_dirs_config.load_watched_audio_dirs()) for the single
+    audio file most relevant to a goal, then transcribes and answers the
+    goal grounded in that file -- via the EXISTING, unmodified
+    app.audio_mode.transcribe_audio() and ask_about_audio(), the same two
+    functions transcribe_and_answer_audio (this tool's sibling) and
+    orchestrator.py's audio_qa route already call, in the same order.
+    This tool adds exactly one new step in front of them: an LLM call
+    (_select_relevant_audio_file() above) that picks which ONE file to
+    open based on filenames alone -- nothing is transcribed until a file
+    is chosen -- from directories a human already approved at the folder
+    level via config/watched_dirs.json's "watched_audio_directories" key.
+    audio_mode.py is not touched.
+
+    Mirrors discover_and_answer's exact shape (list a watched directory
+    -> one LLM selection call over filenames only -> run the existing,
+    unmodified content pipeline on whatever was picked) but is
+    deliberately single-file only where discover_and_answer can select
+    several: see _select_relevant_audio_file()'s own docstring for why
+    (no audio equivalent of ask_across_documents() exists to combine
+    multiple transcripts, so the selection prompt itself never offers
+    more than one pick, rather than picking several and silently using
+    only the first).
+
+    Config: reuses app.watched_dirs_config.py -- the SAME module and the
+    SAME config/watched_dirs.json file discover_and_answer reads -- via
+    the new load_watched_audio_dirs(), which reads a separate top-level
+    "watched_audio_directories" key, not the existing "watched_
+    directories" list. A parallel key, not a shared one: a human
+    approving a folder for document discovery is a different decision
+    from approving it for audio discovery, and conflating the two would
+    let this tool silently start scanning directories nobody approved
+    for audio content specifically (see watched_dirs_config.py's own
+    module docstring). The validation behavior (skip missing/malformed
+    entries, skip paths that no longer exist, never raise) is identical
+    to load_watched_dirs()'s, via a shared private helper -- no logic is
+    duplicated, only the config key differs.
+
+    Capability: a NEW constant, Capabilities.AUDIO_DISCOVERY -- reasoned
+    fresh here, not defaulted to DOCUMENT_DISCOVERY's MEDIUM just because
+    the shape matches. The real question for risk_level is the same one
+    asked for every capability above it: what does this tool's OWN
+    behavior actually expose, compared to its nearest siblings on both
+    sides?
+      - Compared to AUDIO_QA (transcribe_and_answer_audio, LOW): that
+        tool's `audio_path` names one specific file the request itself
+        already identified -- a bounded, single-source shape close to
+        ask_document's already-loaded document. This tool does the
+        opposite: the AGENT ITSELF selects which file to open, from an
+        entire watched directory a human approved only at the folder
+        level, never the file level. That is a materially wider surface
+        than a single already-named file, the exact same "agent-chosen
+        vs. human-named" distinction that separates DOCUMENT_DISCOVERY
+        (MEDIUM) from DOCUMENT_QA/ask_document (LOW) -- so LOW is not the
+        honest ceiling here either, for the same real reason, not a
+        copied one.
+      - Compared to DOCUMENT_DISCOVERY (MEDIUM): this tool never reaches
+        HIGH for the same structural reason DOCUMENT_DISCOVERY doesn't --
+        its surface is bounded to a pre-approved watched directory, not
+        the unbounded confidentiality surface that earns
+        FILESYSTEM_READ_UNRESTRICTED its HIGH (see PermissionPolicy.
+        default()'s own docstring). A directory-wide, agent-driven
+        selection that is still bounded by human pre-approval is exactly
+        the MEDIUM band this policy already reserves for that shape --
+        landing here independently, not by assumption.
+      - One genuine difference from DOCUMENT_DISCOVERY, considered and
+        found NOT to move the tier: process_document() (discover_and_
+        answer's single-file path) writes real, persistent state to disk
+        -- retriever.py's vector store and graph_store.py's knowledge
+        graph -- while transcribe_audio()/ask_about_audio() write nothing
+        anywhere; audio_mode.py's own docstring states transcripts are
+        "returned to the caller only -- not embedded or indexed." That is
+        a real distinction (it is why this tool's integration test below
+        needs no vector_store/graph_store path-isolation fixture, unlike
+        test_integration_discover_and_answer.py's), but it doesn't bear
+        on risk_level: DOCUMENT_DISCOVERY's MEDIUM was never reasoned
+        from persistence, it was reasoned from directory-wide autonomous
+        selection -- a factor this tool shares in full.
+      - Selecting a single file only (vs. discover_and_answer's rare
+        multi-file branch) does not narrow the tier either: MEDIUM
+        already applies to discover_and_answer's own single-file case,
+        the overwhelming common path there too.
+    Conclusion: risk_level=MEDIUM, capability gated ASK -- the same
+    numeric tier as DOCUMENT_DISCOVERY, reached by tracing this tool's
+    own shape against its own nearest neighbors, not by copying the
+    label.
+
+    Tier: approval_required (ASK) -- see permission_engine.py's
+    PermissionPolicy.default() for the matching policy entry and its own
+    AUDIO_DISCOVERY-specific reasoning.
+
+    Design notes:
+    - "None relevant" is a first-class, expected outcome, not an error:
+      _select_relevant_audio_file() fails closed (returns None) on a
+      missing/empty selection, a parse failure, an out-of-range index, or
+      a call failure -- this tool must never force a bad pick just to
+      return *something*.
+    - No "confidence" field in this tool's output, unlike discover_and_
+      answer's: that field there is forwarded straight from doc_mode.
+      ask_document()'s own evaluator-based confidence score.
+      app.audio_mode.ask_about_audio() has no equivalent -- it returns
+      only {"answer": str} -- and transcribe_and_answer_audio (this
+      tool's sibling) reports no confidence field either. Fabricating a
+      constant confidence value here would misrepresent a real signal
+      that genuinely doesn't exist in this pipeline; matching audio_
+      mode.py's real output shape is more honest than matching discover_
+      and_answer's field list for consistency's own sake.
+    - No new capability to WRITE to config/watched_dirs.json exists
+      anywhere in this codebase (see watched_dirs_config.py's own
+      docstring) -- only a human editing that file directly can change
+      which directories are watched for either content type.
+    - ToolDefinition.description below is deliberately factual, with no
+      "denied"/"unsafe" framing -- checked live, same as every prior
+      tool, that this description does not itself trigger the planning
+      LLM's own refusal-to-plan behavior before ARK's permission logic
+      ever runs.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import os
+        from app.watched_dirs_config import load_watched_audio_dirs
+        from app.audio_mode import transcribe_audio, ask_about_audio
+
+        goal = arguments.get("goal")
+        if not isinstance(goal, str) or not goal.strip():
+            raise ToolInvocationError("goal is required and must be a non-empty string.")
+
+        watched = load_watched_audio_dirs()
+        if not watched:
+            return {
+                "chosen_file": None,
+                "chosen_file_directory": None,
+                "transcript": None,
+                "answer": "No watched audio directories are currently configured, or none exist on disk.",
+            }
+
+        candidates: List[Dict[str, str]] = []
+        for entry in watched:
+            try:
+                for name in sorted(os.listdir(entry["path"])):
+                    full_path = os.path.join(entry["path"], name)
+                    if os.path.isfile(full_path):
+                        candidates.append({"filename": name, "path": full_path, "directory": entry["path"]})
+            except OSError as e:
+                print(f"[discover_and_answer_audio] Could not list watched audio directory '{entry['path']}': {e}")
+
+        if not candidates:
+            return {
+                "chosen_file": None,
+                "chosen_file_directory": None,
+                "transcript": None,
+                "answer": "No files were found in any watched audio directory.",
+            }
+
+        chosen = _select_relevant_audio_file(goal, candidates)
+        if not chosen:
+            return {
+                "chosen_file": None,
+                "chosen_file_directory": None,
+                "transcript": None,
+                "answer": "No audio file in the watched directories appears relevant to this request.",
+            }
+
+        transcription = transcribe_audio(chosen["path"])
+        if not transcription.get("success"):
+            raise ToolInvocationError(
+                f"Selected audio file '{chosen['filename']}' could not be transcribed: "
+                f"{transcription.get('error', 'unknown error')}"
+            )
+
+        qa = ask_about_audio(goal, transcription["text"])
+
+        return {
+            "chosen_file": chosen["filename"],
+            "chosen_file_directory": chosen["directory"],
+            "transcript": transcription["text"],
+            "duration": transcription.get("duration"),
+            "language": transcription.get("language"),
+            "answer": qa["answer"],
+        }
+
+    definition = ToolDefinition(
+        name="discover_and_answer_audio",
+        description=(
+            "The right choice when NO audio file path has been given and the "
+            "request references audio content (e.g. 'according to the recording', "
+            "'what does the voice memo say'). Searches ARK's approved watched "
+            "audio directories for the single audio file most relevant to a "
+            "request, then transcribes it and answers the request grounded in "
+            "that transcript -- unlike transcribe_and_answer_audio, this genuinely "
+            "finds an audio file itself, it doesn't require one to already be "
+            "named. Takes 'goal' (the question or task to address). Returns which "
+            "file was chosen (or none, if nothing relevant was found), its "
+            "transcript, and the answer."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "The question or task to find a relevant watched audio file for and answer."},
+            },
+            "required": ["goal"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.AUDIO_DISCOVERY,
+        risk_level=RiskLevel.MEDIUM,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_list_open_applications_tool() -> NativeTool:
     """
     Lists the currently open, visible top-level windows on this machine's
@@ -1837,6 +2113,7 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     registry.register(build_analyze_codebase_tool(), overwrite=overwrite)
     registry.register(build_search_web_tool(), overwrite=overwrite)
     registry.register(build_transcribe_and_answer_audio_tool(), overwrite=overwrite)
+    registry.register(build_discover_and_answer_audio_tool(), overwrite=overwrite)
 
     # Windows-only: app.desktop_awareness imports pywin32 (win32gui/
     # win32process/win32api) at module level, and requirements.txt itself

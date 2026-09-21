@@ -1,7 +1,14 @@
 """
 Read-only loader for ARK's watched-directory configuration
-(config/watched_dirs.json) -- the list of folders a human has explicitly
-approved for the discover_and_answer tool to search filenames in.
+(config/watched_dirs.json) -- the folders a human has explicitly approved
+for ARK's discovery-style tools to search filenames in: "watched_directories"
+for discover_and_answer (document content), and the parallel
+"watched_audio_directories" for discover_and_answer_audio (audio content).
+These are two separate, independently human-curated lists in the same
+config file, not one shared list -- approving a folder of PDFs for document
+discovery is not the same decision as approving it for audio discovery, and
+conflating the two would let a discovery tool silently start scanning a
+directory nobody approved for that content type specifically.
 
 By design, this module contains no write/save function, and no write
 function to this config exists anywhere else in the codebase either.
@@ -18,17 +25,20 @@ import os
 CONFIG_PATH = os.path.abspath("./config/watched_dirs.json")
 
 
-def load_watched_dirs() -> list:
+def _load_entries(config_key: str) -> list:
     """
-    Loads config/watched_dirs.json and returns a list of
-    {"path": str, "label": str, "added_at": str} dicts -- one per entry
-    whose path is a real, currently-existing directory on this machine.
+    Shared loading/validation logic behind both load_watched_dirs() and
+    load_watched_audio_dirs(): reads CONFIG_PATH, pulls the list at
+    `config_key`, and returns {"path": str, "label": str, "added_at": str}
+    dicts for entries whose path is a real, currently-existing directory
+    on this machine.
 
     Entries whose path no longer exists (e.g. a folder was moved or
     deleted since it was added to the config) are skipped and logged,
-    never raised -- a stale entry must not crash any tool that depends
-    on this loader. A missing or malformed config file behaves the same
-    as an empty watch list, also without raising.
+    never raised -- a stale entry must not crash any tool that depends on
+    this loader. A missing config file, a malformed entry, or a missing/
+    invalid list at `config_key` all behave the same as an empty watch
+    list, also without raising.
     """
     if not os.path.exists(CONFIG_PATH):
         return []
@@ -37,23 +47,23 @@ def load_watched_dirs() -> list:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        print(f"[watched_dirs_config] Failed to read '{CONFIG_PATH}', treating as no watched directories: {e}")
+        print(f"[watched_dirs_config] Failed to read '{CONFIG_PATH}', treating '{config_key}' as empty: {e}")
         return []
 
-    entries = data.get("watched_directories") if isinstance(data, dict) else None
+    entries = data.get(config_key) if isinstance(data, dict) else None
     if not isinstance(entries, list):
-        print(f"[watched_dirs_config] '{CONFIG_PATH}' has no valid 'watched_directories' list, ignoring.")
+        print(f"[watched_dirs_config] '{CONFIG_PATH}' has no valid '{config_key}' list, ignoring.")
         return []
 
     valid = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"].strip():
-            print(f"[watched_dirs_config] Skipping malformed watched-directory entry: {entry!r}")
+            print(f"[watched_dirs_config] Skipping malformed '{config_key}' entry: {entry!r}")
             continue
 
         resolved_path = os.path.abspath(entry["path"])
         if not os.path.isdir(resolved_path):
-            print(f"[watched_dirs_config] Skipping watched directory that no longer exists: '{resolved_path}'")
+            print(f"[watched_dirs_config] Skipping '{config_key}' directory that no longer exists: '{resolved_path}'")
             continue
 
         valid.append({
@@ -63,3 +73,23 @@ def load_watched_dirs() -> list:
         })
 
     return valid
+
+
+def load_watched_dirs() -> list:
+    """
+    Loads config/watched_dirs.json's "watched_directories" list -- the
+    folders approved for discover_and_answer to search DOCUMENT filenames
+    in. See _load_entries() for the real validation/failure behavior.
+    """
+    return _load_entries("watched_directories")
+
+
+def load_watched_audio_dirs() -> list:
+    """
+    Loads config/watched_dirs.json's "watched_audio_directories" list --
+    the folders approved for discover_and_answer_audio to search AUDIO
+    filenames in. A separate key from "watched_directories" (see this
+    module's own docstring for why); same file, same validation behavior
+    via _load_entries().
+    """
+    return _load_entries("watched_audio_directories")
