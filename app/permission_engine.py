@@ -315,6 +315,39 @@ class PermissionPolicy:
           desktop snapshot -- the ASK gate itself, a human reviewing the
           exact request before any snapshot is taken, is the real
           safety mechanism here, not a heuristic content filter.
+        - DESKTOP_LAUNCH_APP (the launch_application tool) is ARK's first
+          real OS-level ACTION capability -- every capability above it
+          reads, synthesizes, or writes only within ARK's own sandbox or
+          an already-approved watched source; this one causes the OS to
+          start a real, independently-running process. Gated here for a
+          reason distinct from every capability above it: not "the agent
+          chooses from a bounded set" (DOCUMENT_DISCOVERY/AUDIO_DISCOVERY
+          already established that alone only earns MEDIUM), but "what
+          happens after the choice succeeds" -- a live process on the
+          user's real desktop, with the full privileges of the logged-in
+          Windows session, persisting until a human closes it. risk_level
+          is CRITICAL at the tool (see build_launch_application_tool()'s
+          own docstring for the full reasoning against DOCUMENT_
+          DISCOVERY, PYTHON_EXECUTE, and FILESYSTEM_READ_UNRESTRICTED,
+          none of which this tier was copied from) -- the first real use
+          of RiskLevel.CRITICAL in this policy, chosen specifically so
+          this capability can never be auto-allowed by ANY future policy
+          configuration (PermissionEngine.evaluate()'s own Step 3 forces
+          ASK for CRITICAL regardless of max_auto_allow_risk), not merely
+          by today's default. Bounded by TWO independent gates before any
+          launch is attempted: a human-edited, no-agent-writer allowlist
+          (config/launchable_apps.json, same principle as watched_dirs_
+          config.py) naming the closed set of apps that may ever launch,
+          and a SEPARATE hard-coded denylist (app.desktop_launch_safety,
+          NOT a reuse of app.path_safety's roots -- those roots are
+          exactly where legitimate launchable apps live) of dangerous
+          executable identities that stays refused even if a human
+          mistakenly allowlists one. No arguments/parameters reach the
+          launched process in this slice, eliminating injection as a
+          concern entirely; no further control, reading, or interaction
+          with what launches is possible, structurally proven (see tests/
+          test_launch_app_no_control_capability.py's AST-based scan,
+          same methodology as desktop_awareness's own).
         - FILESYSTEM_READ_UNRESTRICTED and FILESYSTEM_WRITE_UNRESTRICTED are
           the highest-risk capabilities in this policy: real access outside
           ARK's own sandbox, to the rest of the local disk. Their tools are
@@ -359,6 +392,7 @@ class PermissionPolicy:
                 Capabilities.AUDIO_QA,
                 Capabilities.AUDIO_DISCOVERY,
                 Capabilities.DESKTOP_READ,
+                Capabilities.DESKTOP_LAUNCH_APP,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={

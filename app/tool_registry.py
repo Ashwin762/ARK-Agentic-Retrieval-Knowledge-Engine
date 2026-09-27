@@ -50,6 +50,7 @@ class Capabilities:
     AUDIO_QA = "audio.qa"
     AUDIO_DISCOVERY = "audio.discovery"
     DESKTOP_READ = "desktop.read"
+    DESKTOP_LAUNCH_APP = "desktop.launch_app"
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
@@ -1987,6 +1988,199 @@ def build_list_open_applications_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_launch_application_tool() -> NativeTool:
+    """
+    Launches one specific, pre-approved application on Windows, via the
+    EXISTING, unmodified app.launch_app.launch_application() -- ARK's
+    first real OS-level ACTION capability (every prior tool reads,
+    synthesizes, or writes only within ARK's own sandbox/watched dirs;
+    this one causes the OS to start a real, independently-running
+    process). Deliberately narrow: starts a process, reports a
+    best-effort confirmation it started, and does nothing else -- no
+    arguments, no further control, no reading its window. See app.
+    launch_app's own module docstring for the full structural boundary
+    this design commits to, and tests/test_launch_app_no_control_
+    capability.py for the static proof it holds.
+
+    Capability: a NEW constant, Capabilities.DESKTOP_LAUNCH_APP -- not
+    reused or folded into DESKTOP_READ (list_open_applications). Reasoned
+    fresh, not by analogy:
+      - Against DOCUMENT_DISCOVERY/AUDIO_DISCOVERY (MEDIUM, "the agent
+        selects from a pre-approved set"): that analogy is tempting
+        because this tool ALSO selects from a human-curated allowlist,
+        but it fails on the dimension risk_level actually measures for
+        this policy -- what happens after selection succeeds. Discovery
+        selecting a file means an LLM reads bytes and returns text.
+        Selecting an app_id here means a real, independently-running OS
+        process now exists on the user's live desktop, with the full
+        privileges of the logged-in Windows session, for as long as a
+        human doesn't close it -- a state change, not information
+        return. No capability rated MEDIUM or below anywhere in this
+        policy has an OS-level side effect outside ARK's own sandbox or
+        an already-approved read source; this one's entire purpose is
+        exactly that.
+      - Against PYTHON_EXECUTE (run_sandbox_python, MEDIUM, the only
+        other capability that causes code to run): read live, not
+        assumed -- app/code_executor.py's own module comment states
+        "this is NOT a sandbox," and its real enforcement is a static
+        AST import-allowlist ({pandas, matplotlib, numpy, json, csv,
+        datetime, math, statistics, collections}) that deliberately
+        excludes os/subprocess/socket/ctypes -- the actual OS-escape
+        vectors. PYTHON_EXECUTE's MEDIUM is earned specifically BECAUSE
+        the thing that would make it OS-level has been engineered out of
+        its universe. This tool's entire job is the thing PYTHON_EXECUTE
+        was built to exclude, and it does so certainly, by design, on
+        every successful call -- not conditional on a static check
+        having no gaps. Inheriting MEDIUM here would rate "the
+        capability engineered to never touch the OS" the same as "the
+        capability whose job is to touch the OS."
+      - Against FILESYSTEM_READ_UNRESTRICTED (HIGH, "largest
+        confidentiality surface of any ask-gated capability"): that is a
+        READ ceiling. This tool does not read anything; it executes.
+        Read vs. execute is the standard access-control distinction
+        precisely because execute can cause unbounded NEW effects a read
+        cannot -- anchoring to a read-surface number here would still be
+        analogy, just to a higher one.
+
+    risk_level: CRITICAL -- the first real use of this tier anywhere in
+    ARK's tool set. Checked against permission_engine.py's own real
+    mechanics, not assumed: PermissionEngine.evaluate()'s Step 3 forces
+    ASK for any CRITICAL-risk tool regardless of policy, including a
+    hypothetical future policy that raises max_auto_allow_risk past HIGH
+    -- a durable structural floor, not merely a fact about today's
+    default policy (which would keep a HIGH-risk tool at ASK too, but
+    only because max_auto_allow_risk=LOW today; that's configuration,
+    not a promise about tomorrow's configuration). Given this is
+    deliberately ARK's first OS-level action capability, the durable
+    guarantee -- "this category can never be quietly auto-approved by a
+    future policy change" -- is judged worth spending here specifically.
+
+    Tier: approval_required (ASK) -- see permission_engine.py's
+    PermissionPolicy.default() for the matching policy entry.
+
+    Two independent gates run before any launch is attempted:
+      1. app.launchable_apps_config.get_launchable_app(app_id) -- the
+         human-edited allowlist (config/launchable_apps.json). No write
+         function exists anywhere in this codebase for that file, same
+         "no agent-reachable writer" principle as watched_dirs_config.py
+         -- only a human editing it directly can ever add an app.
+      2. app.desktop_launch_safety.is_executable_hard_denied() -- a
+         SEPARATE, hard-coded, non-configurable denylist of dangerous
+         executable identities (cmd.exe, powershell.exe, wscript.exe,
+         rundll32.exe, and other LOLBins), refused even if a human
+         mistakenly adds one to the allowlist. Deliberately NOT app.
+         path_safety.is_path_hard_denied() -- that function's excluded
+         roots (C:\\Windows, C:\\Program Files, ...) are exactly where
+         legitimate launchable apps live, so reusing it would block real
+         apps, not protect against dangerous ones. Checked in BOTH
+         `pre_permission_check` below (before the Permission Engine or
+         any approval is ever reached) AND inside app.launch_app.
+         launch_application() itself -- a deliberate departure from this
+         codebase's usual "check once, in the tool wrapper only" pattern
+         (audio_mode.py/path_safety.py's read_unrestricted_file/
+         transcribe_and_answer_audio precedent), because this
+         capability's stakes justify a launch function that is safe even
+         if a future caller ever reaches it outside the tool-registry
+         path, not one that depends solely on being invoked through this
+         wrapper.
+      `pre_permission_check` here does NOT treat an unrecognized app_id
+      as a hard denial -- same reasoning as transcribe_and_answer_audio's
+      own `_pre_check`: let the handler's own validation raise a clear,
+      ordinary "not an approved app" error instead of a misleading
+      exclusion message for what is really just an unknown/invalid id.
+
+    Design note on the schema: `app_id` is a closed identifier looked up
+    against the allowlist, never a raw path or filename -- there is no
+    code path from planner-authored or document-derived text to a real
+    filesystem path anywhere in this tool. The description text below is
+    built from the CURRENT allowlist at registration time (same "read
+    once at process startup" limitation every tool already has, since
+    register_default_tools() only runs once) so the planner can see
+    which app_ids actually exist right now; editing config/
+    launchable_apps.json while the server is running changes what the
+    HANDLER will accept immediately (it reloads fresh on every call,
+    same as watched_dirs_config.py), but the planner won't see a newly
+    added app in its own tool description until the process restarts.
+
+    Design note on failures: every failure path from launch_application()
+    (unknown app_id, hard-denied executable, or a real OS launch error)
+    raises ToolInvocationError here, unlike discover_and_answer's
+    graceful "nothing relevant" result -- there is no legitimate "empty"
+    outcome for this tool the way an unmatched search has one: the
+    schema already describes a closed, enumerable set, so a request this
+    handler can't satisfy is a real error worth surfacing loudly, not an
+    expected empty case.
+
+    ToolDefinition.description below is deliberately factual, with no
+    "denied"/"unsafe" framing -- checked live, same as every prior tool,
+    that this description does not itself trigger the planning LLM's own
+    refusal-to-plan behavior before ARK's permission logic ever runs.
+    """
+    from app.launchable_apps_config import load_launchable_apps
+
+    current_apps = load_launchable_apps()
+    if current_apps:
+        apps_listing = "; ".join(f"'{a['id']}' ({a['label']})" for a in current_apps)
+        apps_clause = f"Currently approved app_id values: {apps_listing}."
+    else:
+        apps_clause = (
+            "No applications are currently approved to launch (config/launchable_apps.json "
+            "is empty) -- this tool cannot successfully launch anything right now."
+        )
+
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.launch_app import launch_application
+
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ToolInvocationError("app_id is required and must be a non-empty string.")
+
+        result = launch_application(app_id)
+        if not result.get("success"):
+            raise ToolInvocationError(result.get("error", "launch_application failed for an unknown reason."))
+        return result
+
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.launchable_apps_config import get_launchable_app
+        from app.desktop_launch_safety import is_executable_hard_denied
+
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            # Not a hard-denial -- let the handler's own validation raise
+            # a clear, ordinary error instead of a misleading exclusion message.
+            return False, ""
+        entry = get_launchable_app(app_id)
+        if entry is None:
+            return False, ""
+        return is_executable_hard_denied(entry["path"])
+
+    definition = ToolDefinition(
+        name="launch_application",
+        description=(
+            "Launches one specific, pre-approved application (e.g. 'open Notepad'). "
+            "Takes 'app_id', a short identifier for which approved application to "
+            "start -- never a raw path. " + apps_clause + " Starts the process and "
+            "returns immediately; cannot control, read, or interact with the "
+            "launched application any further, and takes no arguments to pass to it."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "string",
+                    "description": "The identifier of the pre-approved application to launch.",
+                },
+            },
+            "required": ["app_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_LAUNCH_APP,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_pre_check,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_read_unrestricted_file_tool() -> NativeTool:
     """
     Reads a single real file from ANYWHERE on the local filesystem -- not
@@ -2128,6 +2322,11 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     import sys
     if sys.platform == "win32":
         registry.register(build_list_open_applications_tool(), overwrite=overwrite)
+        # Same platform gate, same reasoning: app.launch_app and app.
+        # desktop_launch_safety import win32process/win32api at module
+        # level, so this tool is structurally absent (not merely denied)
+        # on the real Linux deployment target.
+        registry.register(build_launch_application_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()
