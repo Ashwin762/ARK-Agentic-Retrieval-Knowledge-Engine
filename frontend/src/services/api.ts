@@ -244,6 +244,35 @@ export async function cancelTask(taskId: string, reason?: string): Promise<any> 
   return response.json();
 }
 
+/**
+ * Asks the backend's live-tool-registry-based router which flow should
+ * handle a chat message: "agent" (the Agent Runtime task flow) or "chat"
+ * (the existing orchestrator chat flow). Replaces the old hardcoded
+ * AGENT_TOOL_TRIGGER_WORDS keyword list -- see app.intent_router's own
+ * docstring for the real routing/attachment-preservation reasoning.
+ *
+ * Never throws on a routing failure -- falls back to "chat" locally too
+ * (on top of the backend's own fail-safe-to-chat behavior), so a network
+ * hiccup degrades to the old chat experience rather than blocking the
+ * whole send.
+ */
+export async function routeIntent(message: string, hasAttachment: boolean): Promise<'agent' | 'chat'> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/v1/agent/route-intent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ message, has_attachment: hasAttachment }),
+    });
+    if (!response.ok) return 'chat';
+    const data = await response.json();
+    return data.route === 'agent' ? 'agent' : 'chat';
+  } catch {
+    return 'chat';
+  }
+}
+
 export async function createAgentTask(goal: string): Promise<any> {
   const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks`, {
     method: 'POST',

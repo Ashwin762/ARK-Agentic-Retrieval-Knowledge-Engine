@@ -191,6 +191,19 @@ class ToolDefinition:
     express (e.g. "is this specific path hard-excluded, regardless of
     who approves it"). Returns (True, reason) to refuse unconditionally
     -- no approval is ever created for a request refused this way.
+
+    description_provider is optional and defaults to None for every
+    existing tool (zero behavior change). When set, `.description`
+    calls it fresh on EVERY access instead of returning the static text
+    passed to `description` above -- for a tool whose real description
+    depends on human-edited config (e.g. launch_application's currently-
+    approved app list, discover_and_answer's currently-watched
+    directories), so a planning or routing prompt built after that
+    config changes sees the real, current text without a process
+    restart. `description` (the static string) is still required and
+    still validated non-empty below -- it's the safe fallback used if
+    the provider itself raises, so a temporarily malformed config file
+    can degrade a tool's description, never crash a prompt build.
     """
     def __init__(
         self,
@@ -201,6 +214,7 @@ class ToolDefinition:
         capability: str = Capabilities.MCP_INVOKE,
         risk_level: Union[RiskLevel, str] = RiskLevel.MEDIUM,
         pre_permission_check: Optional[Callable[[Dict[str, Any]], Tuple[bool, str]]] = None,
+        description_provider: Optional[Callable[[], str]] = None,
     ):
         if not isinstance(name, str) or not name.strip():
             raise ToolRegistrationError("Tool name must be a non-empty string.")
@@ -224,14 +238,29 @@ class ToolDefinition:
 
         if pre_permission_check is not None and not callable(pre_permission_check):
             raise ToolRegistrationError("pre_permission_check must be callable if provided.")
+        if description_provider is not None and not callable(description_provider):
+            raise ToolRegistrationError("description_provider must be callable if provided.")
 
         self.name = name.strip()
-        self.description = description.strip()
+        self._static_description = description.strip()
+        self.description_provider = description_provider
         self.input_schema = input_schema
         self.output_schema = output_schema or {"type": "object"}
         self.capability = capability.strip()
         self.risk_level = risk_level
         self.pre_permission_check = pre_permission_check
+
+    @property
+    def description(self) -> str:
+        """Live text when description_provider is set (re-evaluated on every access); otherwise the static text passed at construction."""
+        if self.description_provider is not None:
+            try:
+                live = self.description_provider()
+                if isinstance(live, str) and live.strip():
+                    return live.strip()
+            except Exception as e:
+                print(f"[tool_registry] description_provider for '{self.name}' failed, using static description: {type(e).__name__}: {e}")
+        return self._static_description
 
     def to_dict(self) -> Dict[str, Any]:
         """Serializes definition for agent discovery and inspection."""
@@ -1192,6 +1221,35 @@ def build_discover_and_answer_tool() -> NativeTool:
       LLM's own refusal-to-plan behavior before ARK's permission logic
       ever runs.
     """
+    def _describe_discover_and_answer() -> str:
+        # Re-evaluated on every access via ToolDefinition.description_provider
+        # -- a human editing config/watched_dirs.json's "watched_directories"
+        # while the server is running is reflected in the very next planning/
+        # routing prompt built, no restart needed.
+        from app.watched_dirs_config import load_watched_dirs
+
+        watched = load_watched_dirs()
+        if watched:
+            listing = "; ".join(
+                f"'{w['path']}'" + (f" ({w['label']})" if w.get("label") else "") for w in watched
+            )
+            watched_clause = f" Currently watched directories: {listing}."
+        else:
+            watched_clause = " No directories are currently watched -- this tool cannot find anything right now."
+        return (
+            "The right choice when NO document has been uploaded yet and the "
+            "request references document content (e.g. 'according to the X "
+            "document', 'what does the report say'). Searches ARK's approved "
+            "watched directories for the file most relevant to a request (or, "
+            "when the request genuinely needs it, more than one file), then "
+            "answers the request using that content -- unlike ask_document, this "
+            "genuinely finds and loads a real file itself, it doesn't require one "
+            "to already be loaded. Takes 'goal' (the question or task to "
+            "address). Returns which file(s) were chosen (or none, if nothing "
+            "relevant was found), the answer, a confidence score, and supporting "
+            "source excerpts." + watched_clause
+        )
+
     async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         import os
         from app.watched_dirs_config import load_watched_dirs
@@ -1280,19 +1338,7 @@ def build_discover_and_answer_tool() -> NativeTool:
 
     definition = ToolDefinition(
         name="discover_and_answer",
-        description=(
-            "The right choice when NO document has been uploaded yet and the "
-            "request references document content (e.g. 'according to the X "
-            "document', 'what does the report say'). Searches ARK's approved "
-            "watched directories for the file most relevant to a request (or, "
-            "when the request genuinely needs it, more than one file), then "
-            "answers the request using that content -- unlike ask_document, this "
-            "genuinely finds and loads a real file itself, it doesn't require one "
-            "to already be loaded. Takes 'goal' (the question or task to "
-            "address). Returns which file(s) were chosen (or none, if nothing "
-            "relevant was found), the answer, a confidence score, and supporting "
-            "source excerpts."
-        ),
+        description=_describe_discover_and_answer(),
         input_schema={
             "type": "object",
             "properties": {
@@ -1303,6 +1349,7 @@ def build_discover_and_answer_tool() -> NativeTool:
         },
         capability=Capabilities.DOCUMENT_DISCOVERY,
         risk_level=RiskLevel.MEDIUM,
+        description_provider=_describe_discover_and_answer,
     )
     return NativeTool(definition, handler=handler)
 
@@ -1789,6 +1836,34 @@ def build_discover_and_answer_audio_tool() -> NativeTool:
       LLM's own refusal-to-plan behavior before ARK's permission logic
       ever runs.
     """
+    def _describe_discover_and_answer_audio() -> str:
+        # Re-evaluated on every access via ToolDefinition.description_provider
+        # -- a human editing config/watched_dirs.json's "watched_audio_
+        # directories" while the server is running is reflected in the very
+        # next planning/routing prompt built, no restart needed.
+        from app.watched_dirs_config import load_watched_audio_dirs
+
+        watched = load_watched_audio_dirs()
+        if watched:
+            listing = "; ".join(
+                f"'{w['path']}'" + (f" ({w['label']})" if w.get("label") else "") for w in watched
+            )
+            watched_clause = f" Currently watched audio directories: {listing}."
+        else:
+            watched_clause = " No audio directories are currently watched -- this tool cannot find anything right now."
+        return (
+            "The right choice when NO audio file path has been given and the "
+            "request references audio content (e.g. 'according to the recording', "
+            "'what does the voice memo say'). Searches ARK's approved watched "
+            "audio directories for the single audio file most relevant to a "
+            "request, then transcribes it and answers the request grounded in "
+            "that transcript -- unlike transcribe_and_answer_audio, this genuinely "
+            "finds an audio file itself, it doesn't require one to already be "
+            "named. Takes 'goal' (the question or task to address). Returns which "
+            "file was chosen (or none, if nothing relevant was found), its "
+            "transcript, and the answer." + watched_clause
+        )
+
     async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         import os
         from app.watched_dirs_config import load_watched_audio_dirs
@@ -1854,18 +1929,7 @@ def build_discover_and_answer_audio_tool() -> NativeTool:
 
     definition = ToolDefinition(
         name="discover_and_answer_audio",
-        description=(
-            "The right choice when NO audio file path has been given and the "
-            "request references audio content (e.g. 'according to the recording', "
-            "'what does the voice memo say'). Searches ARK's approved watched "
-            "audio directories for the single audio file most relevant to a "
-            "request, then transcribes it and answers the request grounded in "
-            "that transcript -- unlike transcribe_and_answer_audio, this genuinely "
-            "finds an audio file itself, it doesn't require one to already be "
-            "named. Takes 'goal' (the question or task to address). Returns which "
-            "file was chosen (or none, if nothing relevant was found), its "
-            "transcript, and the answer."
-        ),
+        description=_describe_discover_and_answer_audio(),
         input_schema={
             "type": "object",
             "properties": {
@@ -1876,6 +1940,7 @@ def build_discover_and_answer_audio_tool() -> NativeTool:
         },
         capability=Capabilities.AUDIO_DISCOVERY,
         risk_level=RiskLevel.MEDIUM,
+        description_provider=_describe_discover_and_answer_audio,
     )
     return NativeTool(definition, handler=handler)
 
@@ -2116,16 +2181,28 @@ def build_launch_application_tool() -> NativeTool:
     that this description does not itself trigger the planning LLM's own
     refusal-to-plan behavior before ARK's permission logic ever runs.
     """
-    from app.launchable_apps_config import load_launchable_apps
+    def _describe_launch_application() -> str:
+        # Re-evaluated on every access via ToolDefinition.description_provider
+        # (see that property's own docstring) -- a human editing config/
+        # launchable_apps.json while the server is running is reflected in
+        # the very next planning/routing prompt built, no restart needed.
+        from app.launchable_apps_config import load_launchable_apps
 
-    current_apps = load_launchable_apps()
-    if current_apps:
-        apps_listing = "; ".join(f"'{a['id']}' ({a['label']})" for a in current_apps)
-        apps_clause = f"Currently approved app_id values: {apps_listing}."
-    else:
-        apps_clause = (
-            "No applications are currently approved to launch (config/launchable_apps.json "
-            "is empty) -- this tool cannot successfully launch anything right now."
+        current_apps = load_launchable_apps()
+        if current_apps:
+            apps_listing = "; ".join(f"'{a['id']}' ({a['label']})" for a in current_apps)
+            apps_clause = f"Currently approved app_id values: {apps_listing}."
+        else:
+            apps_clause = (
+                "No applications are currently approved to launch (config/launchable_apps.json "
+                "is empty) -- this tool cannot successfully launch anything right now."
+            )
+        return (
+            "Launches one specific, pre-approved application (e.g. 'open Notepad'). "
+            "Takes 'app_id', a short identifier for which approved application to "
+            "start -- never a raw path. " + apps_clause + " Starts the process and "
+            "returns immediately; cannot control, read, or interact with the "
+            "launched application any further, and takes no arguments to pass to it."
         )
 
     async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -2156,13 +2233,7 @@ def build_launch_application_tool() -> NativeTool:
 
     definition = ToolDefinition(
         name="launch_application",
-        description=(
-            "Launches one specific, pre-approved application (e.g. 'open Notepad'). "
-            "Takes 'app_id', a short identifier for which approved application to "
-            "start -- never a raw path. " + apps_clause + " Starts the process and "
-            "returns immediately; cannot control, read, or interact with the "
-            "launched application any further, and takes no arguments to pass to it."
-        ),
+        description=_describe_launch_application(),
         input_schema={
             "type": "object",
             "properties": {
@@ -2177,6 +2248,7 @@ def build_launch_application_tool() -> NativeTool:
         capability=Capabilities.DESKTOP_LAUNCH_APP,
         risk_level=RiskLevel.CRITICAL,
         pre_permission_check=_pre_check,
+        description_provider=_describe_launch_application,
     )
     return NativeTool(definition, handler=handler)
 

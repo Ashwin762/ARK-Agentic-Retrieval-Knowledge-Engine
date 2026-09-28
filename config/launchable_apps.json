@@ -1,3 +1,16 @@
 {
-  "launchable_apps": []
+  "launchable_apps": [
+    {
+      "id": "notepad",
+      "label": "Notepad",
+      "path": "C:\\Windows\\System32\\notepad.exe",
+      "added_at": "2026-09-27T00:00:00Z"
+    },
+    {
+      "id": "calculator",
+      "label": "Calculator",
+      "path": "C:\\Windows\\System32\\calc.exe",
+      "added_at": "2026-09-27T00:00:00Z"
+    }
+  ]
 }

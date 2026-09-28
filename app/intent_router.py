@@ -1,0 +1,110 @@
+"""
+Decides which of ARK's two request-handling flows should handle a chat
+message: the Agent Runtime's task/tool flow ("agent") or the existing
+orchestrator chat flow ("chat"). Replaces the frontend's old hardcoded
+AGENT_TOOL_TRIGGER_WORDS keyword list (App.tsx) -- built from the LIVE
+tool registry instead, so a newly registered tool is routable with no
+code change here or in the frontend.
+
+STRUCTURAL BOUNDARY: this module ONLY picks which existing flow handles
+a message. It never approves, executes, or bypasses anything -- the
+Permission Engine (app.permission_engine) remains the only real gate for
+actions, completely untouched by this module. A message routed to
+"agent" still goes through the real planner, the real ExecutionBoundary,
+and the real Permission Engine exactly as before; routing it there is
+not itself a form of approval.
+
+Attachment behavior is preserved EXACTLY as it was under the old
+frontend gate: a message with a file attached always routes to "chat" --
+the orchestrator chat's own upload endpoint (POST /api/v1/chat/upload)
+is the real, tested path for images/audio; the Agent Runtime's task-
+submission API (POST /api/v1/agent/tasks) takes only a goal string, no
+file, today. This is a real, deterministic short-circuit, not an LLM
+decision -- there is nothing to classify when a file is attached, so it
+costs no LLM call and cannot be second-guessed by one.
+
+Fails safe: any real error (LLM call failure, unparseable response) logs
+the real cause and returns "chat" -- the pre-existing, lower-capability
+path -- never "agent". A wrong "chat" routing means a real capability is
+momentarily unreachable through plain English, which is the same
+symptom this module was written to fix and is always recoverable by
+naming the tool explicitly; a wrong "agent" routing would mean an
+unrelated message reaches task planning for no reason. Erring toward
+"chat" is the safer default of the two.
+"""
+
+import json
+import logging
+from typing import Any
+
+logger = logging.getLogger("ark.intent_router")
+
+AGENT_ROUTE = "agent"
+CHAT_ROUTE = "chat"
+
+_ROUTER_SYSTEM_PROMPT = (
+    "You decide which of ARK's two request-handling paths should handle a user's message.\n"
+    "- \"agent\": the message asks for a real action or task that one of the tools listed "
+    "below performs -- e.g. launching a specific application, working with sandbox files, "
+    "running code, searching watched documents or audio recordings, checking what's open on "
+    "the desktop.\n"
+    "- \"chat\": everything else -- general conversation, questions the tools below don't "
+    "cover, or a request about a document/image already attached to this conversation.\n"
+    "Respond with ONLY valid JSON in exactly this format, no other text:\n"
+    '{"route": "agent"} or {"route": "chat"}'
+)
+
+
+def _format_tools_for_router_prompt(tool_registry: Any) -> str:
+    """
+    Real, current tool names + descriptions from the LIVE registry --
+    the same tool_registry.list_tools() the planner's own prompt
+    (AgentRuntime._format_available_tools_for_prompt) already uses, so
+    registering a new tool changes this prompt automatically, with no
+    edit to this function.
+    """
+    tools = tool_registry.list_tools()
+    if not tools:
+        return "No tools are currently registered."
+    lines = [f"- {t.get('name', '')}: {t.get('description', '')}" for t in tools]
+    return "\n".join(lines)
+
+
+def decide_route(message: str, has_attachment: bool, tool_registry: Any) -> str:
+    """
+    Returns AGENT_ROUTE or CHAT_ROUTE. Never raises -- any failure is
+    logged and treated as CHAT_ROUTE (see module docstring on why that's
+    the safe default direction).
+    """
+    if has_attachment:
+        return CHAT_ROUTE
+
+    if not isinstance(message, str) or not message.strip():
+        return CHAT_ROUTE
+
+    tools_desc = _format_tools_for_router_prompt(tool_registry)
+    user_content = f"User message: {message}\n\nRegistered tools:\n{tools_desc}"
+
+    try:
+        from langchain_core.messages import HumanMessage, SystemMessage
+        from app.model_gateway import get_llm
+
+        llm = get_llm("intent_routing", text_length=len(user_content))
+        response = llm.invoke([
+            SystemMessage(content=_ROUTER_SYSTEM_PROMPT),
+            HumanMessage(content=user_content),
+        ])
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.lower().startswith("json"):
+                raw = raw[4:]
+        parsed = json.loads(raw)
+        route = parsed.get("route") if isinstance(parsed, dict) else None
+        if route in (AGENT_ROUTE, CHAT_ROUTE):
+            return route
+        logger.warning(f"[intent_router] Unparseable/unexpected route value {route!r} for message {message!r}, falling back to '{CHAT_ROUTE}'.")
+        return CHAT_ROUTE
+    except Exception as e:
+        logger.warning(f"[intent_router] Routing decision failed ({type(e).__name__}: {e}) for message {message!r}, falling back to '{CHAT_ROUTE}'.")
+        return CHAT_ROUTE

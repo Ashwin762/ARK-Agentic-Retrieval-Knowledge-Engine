@@ -112,6 +112,13 @@ def launch_application(app_id: str) -> dict:
             "path": entry["path"],
             "pid": pid,
             "still_running_immediately_after_launch": still_running,
+            # Plain-language, user-facing text -- no PID/path -- consumed
+            # by app.agent_runtime._summarize_observation() (and the
+            # frontend's own formatAgentTaskOutput) in preference to the
+            # raw structured fields above, same "message" convention any
+            # tool can opt into for a nicer result than a generic
+            # "'launch_application' completed successfully." fallback.
+            "message": f"Opened {entry['label']}.",
         }
     except Exception as e:
         return {"success": False, "error": f"Failed to launch '{app_id}' -- {type(e).__name__}: {e}"}

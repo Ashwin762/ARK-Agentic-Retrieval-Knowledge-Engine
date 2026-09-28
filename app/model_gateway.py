@@ -74,6 +74,7 @@ STRONG = "STRONG"
 TASK_ROUTING = {
     "simple_chat":          (FAST,   0.7),
     "query_classification": (FAST,   0.0),
+    "intent_routing":       (FAST,   0.0),
     "planning":             (FAST,   0.0),
     "query_rewrite":        (FAST,   0.0),
     "fact_extraction":      (FAST,   0.0),

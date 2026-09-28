@@ -50,6 +50,7 @@ from app.local_agent import (
     HostConfigError,
 )
 from app.rate_limiter import enforce_task_submission_rate_limit
+from app.intent_router import decide_route as decide_route_intent
 from app.approval_manager import (
     ApprovalManager,
     ApprovalRequest,
@@ -373,6 +374,12 @@ class TaskCancelRequest(BaseModel):
     reason: Optional[str] = Field(default=None, description="Optional cancellation reason.")
 
 
+class RouteIntentRequest(BaseModel):
+    """Request schema for the plain-English routing decision (see /route-intent below)."""
+    message: str = Field(..., description="The user's chat message, verbatim.")
+    has_attachment: bool = Field(default=False, description="Whether a file is attached to this message.")
+
+
 ALLOWED_LOOPBACK_ORIGINS = {"127.0.0.1", "localhost", "::1", "testclient"}
 
 
@@ -429,6 +436,40 @@ def create_agent_api_router(
             "is_running": host.is_running,
             "config": host.config.to_dict(),
         }
+
+    @router.post("/route-intent")
+    def route_intent(
+        payload: RouteIntentRequest,
+        dependencies=Depends(verify_loopback_and_auth),
+        _rate_limit=Depends(enforce_task_submission_rate_limit),
+    ):
+        """
+        Decides whether a chat message should be handled by the Agent
+        Runtime task flow or the existing orchestrator chat flow -- see
+        app.intent_router.decide_route()'s own docstring for the full
+        reasoning. Built from the LIVE tool registry (host.agent_runtime.
+        tool_registry), not a hardcoded keyword list, so a newly
+        registered tool is routable through this endpoint with no code
+        change here.
+
+        Zero tool-execution surface: this endpoint reads the registry and
+        makes one classification call, nothing more -- it cannot approve,
+        execute, or bypass anything, and no Permission Engine evaluation
+        happens here (that only ever happens once a task is actually
+        submitted to /tasks and reaches a real tool step).
+
+        Rate-limited the same as /tasks: this now runs on every chat
+        message (replacing what used to be a free, local keyword check in
+        the frontend), and it costs one real FAST-tier LLM call per
+        message, so it should not be exempt from the same per-IP
+        protection real task submission already has.
+        """
+        route = decide_route_intent(
+            message=payload.message,
+            has_attachment=payload.has_attachment,
+            tool_registry=host.agent_runtime.tool_registry,
+        )
+        return {"route": route}
 
     @router.post("/tasks")
     def submit_task(

@@ -170,6 +170,63 @@ class AgentObservation:
         }
 
 
+def _summarize_observation(obs: "AgentObservation") -> str:
+    """
+    Plain-language, human-facing summary of a single observation -- no
+    raw internal fields (PIDs, paths, JSON blobs) leak through here
+    unless a tool chose to put them in its own 'message' or 'answer'
+    text. Real failures are reported honestly (the real error message),
+    never disguised as success.
+    """
+    if not obs.success:
+        if isinstance(obs.error, dict) and isinstance(obs.error.get("message"), str) and obs.error["message"].strip():
+            return obs.error["message"]
+        return f"'{obs.tool_name}' failed." if obs.tool_name else "That didn't work."
+
+    output = obs.output
+    if isinstance(output, dict):
+        for key in ("message", "answer"):
+            val = output.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+    if isinstance(output, str) and output.strip():
+        return output
+    if obs.tool_name:
+        return f"'{obs.tool_name}' completed successfully."
+    return "Done."
+
+
+def _derive_final_answer(observations: List["AgentObservation"]) -> Optional[str]:
+    """
+    Plain-language message for the user, derived from the ACTUAL step
+    results -- not simply "the last observation in the list", which can
+    be a no-tool reasoning/narration step whose text was written by the
+    planner in advance and may not reflect what a real, earlier tool
+    call actually did (the real bug this function exists to fix: a
+    plan's second, no-tool step pre-announced failure, then ran and was
+    shown to the user, even though the plan's first step -- a real
+    launch_application call -- had already succeeded).
+
+    Rule: among all observations, use the LAST one that came from a
+    REAL tool call (tool_name is not None) -- skipping any trailing
+    no-tool reasoning-step observations, successful or not, that follow
+    it. Reported honestly either way: if that real tool call itself
+    failed, its real failure is what's surfaced, not overridden to look
+    successful. Only when NO observation ever involved a real tool call
+    (a pure-reasoning plan) does this fall back to the true last
+    observation, since there is no real tool result to prefer instead.
+
+    This is the deterministic, runtime-level backstop for planner rule
+    7 in _create_plan's system prompt (no pre-planned contingency
+    steps) -- it holds even if a future plan violates that rule anyway.
+    """
+    if not observations:
+        return None
+    tool_observations = [o for o in observations if o.tool_name]
+    target = tool_observations[-1] if tool_observations else observations[-1]
+    return _summarize_observation(target)
+
+
 class AgentStep:
     """Represents a single planned operation in the execution plan."""
     def __init__(
@@ -470,7 +527,14 @@ class AgentRuntime:
             "currently loaded and the goal references document content (e.g. 'according to the "
             "X document', 'in the report', 'what does the file say'), prefer discover_and_answer "
             "-- it will find and use a real file. Only use ask_document when a document has "
-            "actually been loaded in this session; it does not search for files itself."
+            "actually been loaded in this session; it does not search for files itself.\n"
+            "7. Never plan a step that pre-emptively announces failure, an alternative outcome, "
+            "or a fallback message based on an assumption that an earlier tool step might not "
+            "succeed -- even if a tool's description sounds uncertain or limited. Plan ONLY the "
+            "steps needed for the intended, successful path. If a tool step genuinely fails when "
+            "it runs, that is handled automatically afterward by re-planning with the real error -- "
+            "never by a contingency step you write into the plan in advance, which could end up "
+            "running (and being shown to the user) even after the step before it actually succeeded."
         )
 
         user_content = (
@@ -917,7 +981,7 @@ class AgentRuntime:
 
         if verification.success:
             state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified")
-            final_answer = verification.explanation
+            final_answer = _derive_final_answer(observations)
         else:
             state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
 
@@ -1247,7 +1311,7 @@ class AgentRuntime:
 
         if verification.success:
             state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified")
-            final_answer = verification.explanation
+            final_answer = _derive_final_answer(observations)
         else:
             state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
 
@@ -1628,7 +1692,7 @@ class AgentRuntime:
 
         if verification.success:
             state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified after approval")
-            final_answer = verification.explanation
+            final_answer = _derive_final_answer(observations)
         else:
             state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
             final_answer = None
@@ -2007,7 +2071,7 @@ class AgentRuntime:
 
         if verification.success:
             state = self._transition(state, AgentStatus.COMPLETED, trace, detail="Goal successfully completed and verified after approval")
-            final_answer = verification.explanation
+            final_answer = _derive_final_answer(observations)
         else:
             state = self._transition(state, AgentStatus.FAILED, trace, detail="Goal verification failed")
             final_answer = None

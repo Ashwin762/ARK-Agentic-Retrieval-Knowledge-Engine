@@ -5,6 +5,7 @@ import { ChatInput } from './components/ChatInput';
 import {
   streamChatMessage,
   createAgentTask,
+  routeIntent,
   streamAgentEvents,
   getApproval,
   approveRequest,
@@ -14,27 +15,36 @@ import {
 } from './services/api';
 import { translateAgentEvent } from './utils/translateAgentEvent';
 
-// Small, boring keyword check -- not a classifier. If the goal mentions
-// anything one of ARK's real tools works with, try the real Agent
-// Runtime first; otherwise go straight to the existing orchestrator
-// chat path. The user just types naturally either way.
-const AGENT_TOOL_TRIGGER_WORDS = [
-  'sandbox', 'file', 'files', 'folder', 'directory',
-  'write', 'delete', 'remove',
-  'python', 'script', 'code',
-  'document', 'documents', 'watched',
-  'discover', 'find',
-];
-
-function looksLikeAgentToolRequest(text: string): boolean {
-  const lower = text.toLowerCase();
-  return AGENT_TOOL_TRIGGER_WORDS.some((w) => lower.includes(w));
+/**
+ * Picks which observation to render: the LAST one that came from a
+ * REAL tool call (tool_name set), skipping any trailing no-tool
+ * reasoning/narration observation that follows it. Mirrors the
+ * backend's own app.agent_runtime._derive_final_answer() selection
+ * rule exactly (that function is the authoritative fix and is
+ * deterministically tested there; this is the matching client-side
+ * pick so the live-rendered message agrees with it) -- real bug this
+ * fixes: a plan's second, no-tool step pre-announcing failure ran
+ * (and was shown) even after the plan's first step, a real
+ * launch_application call, had already succeeded.
+ */
+function pickResultObservation(observations: any[]): any | null {
+  if (!observations || observations.length === 0) return null;
+  const toolObservations = observations.filter((o) => o && o.tool_name);
+  return toolObservations.length > 0 ? toolObservations[toolObservations.length - 1] : observations[observations.length - 1];
 }
 
 function formatAgentTaskOutput(output: any, finalAnswerFallback?: string | null): string {
   if (output == null) return finalAnswerFallback || 'Done.';
   if (typeof output === 'string') return output;
   if (typeof output === 'object') {
+    // 'message' is the plain-language convention a tool opts into when
+    // its raw structured fields (PIDs, paths, ...) aren't fit to show a
+    // user directly -- checked before 'answer' (the older, still-used
+    // convention for document/audio Q&A tools) so a tool can provide
+    // either without the two ever conflicting.
+    if (typeof output.message === 'string' && output.message.trim()) {
+      return output.message;
+    }
     if (typeof output.answer === 'string') {
       return output.chosen_file ? `${output.answer}\n\n(from: ${output.chosen_file})` : output.answer;
     }
@@ -57,8 +67,8 @@ function settleAgentTask(task: any, opts: { viaHumanDeny?: boolean } = {}): { co
   }
   if (task.status === 'completed') {
     const observations = task.result?.observations || [];
-    const lastOutput = observations.length > 0 ? observations[observations.length - 1].output : null;
-    return { content: formatAgentTaskOutput(lastOutput, task.result?.final_answer), isError: false };
+    const resultObservation = pickResultObservation(observations);
+    return { content: formatAgentTaskOutput(resultObservation?.output ?? null, task.result?.final_answer), isError: false };
   }
   return {
     content: `Something went wrong: ${task.error || task.result?.failure_reason || 'The task did not complete.'}`,
@@ -292,7 +302,12 @@ export const App: React.FC = () => {
     setMessages([...messages, userMsg, initialAssistantMsg]);
     setIsLoading(true);
 
-    if (!file && looksLikeAgentToolRequest(text)) {
+    // Backend, live-tool-registry-based decision -- see app.intent_router.
+    // Preserves the old behavior for attachments exactly: has_attachment
+    // deterministically routes to "chat" there, no LLM call spent on it.
+    const route = await routeIntent(text, !!file);
+
+    if (route === 'agent') {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantMsgId
