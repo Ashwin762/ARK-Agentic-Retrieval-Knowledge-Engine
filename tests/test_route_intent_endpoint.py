@@ -97,6 +97,55 @@ def test_route_intent_llm_failure_returns_chat_not_a_500(monkeypatch):
     assert resp.json() == {"route": "chat"}
 
 
+def test_route_intent_burst_does_not_reduce_tasks_budget(monkeypatch):
+    """
+    /route-intent has its own rate-limit bucket (app.rate_limiter.
+    route_intent_limiter), separate from task_submission_limiter -- a
+    burst of routing calls must never eat into /tasks' real submission
+    budget. Real regression this pins: before this fix, both endpoints
+    shared task_submission_limiter (max 10/60s), so routing alone could
+    exhaust the budget real task submissions needed.
+    """
+    from app.rate_limiter import RATE_LIMIT_MAX_REQUESTS, ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS
+
+    monkeypatch.setattr(model_gateway, "get_llm", lambda *a, **k: _FakeLLM('{"route": "agent"}'))
+    client = _build_client()
+
+    # Burn well more than task_submission_limiter's own ceiling, entirely
+    # on /route-intent.
+    burst_count = RATE_LIMIT_MAX_REQUESTS * 2
+    for _ in range(burst_count):
+        r = client.post("/api/v1/agent/route-intent", json={"message": "Open Notepad.", "has_attachment": False})
+        assert r.status_code == 200, r.text
+    assert burst_count > RATE_LIMIT_MAX_REQUESTS, "test setup: burst must exceed /tasks' own ceiling to be meaningful"
+    assert burst_count < ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS, "test setup: burst must stay inside route-intent's own ceiling"
+
+    # /tasks must still have its full, untouched budget -- exactly
+    # RATE_LIMIT_MAX_REQUESTS calls should succeed (not 429) even though
+    # route-intent was just hit twice that many times.
+    for i in range(RATE_LIMIT_MAX_REQUESTS):
+        r = client.post("/api/v1/agent/tasks", json={"goal": f"Use the launch_application tool, attempt {i}."})
+        assert r.status_code != 429, f"task submission #{i + 1} was wrongly rate-limited by route-intent's burst: {r.text}"
+
+
+def test_route_intent_bucket_itself_returns_429_when_exhausted(monkeypatch):
+    """The route-intent bucket is still a real limiter -- it must 429 once its OWN ceiling is exceeded."""
+    from app.rate_limiter import ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS
+
+    monkeypatch.setattr(model_gateway, "get_llm", lambda *a, **k: _FakeLLM('{"route": "chat"}'))
+    client = _build_client()
+
+    statuses = []
+    for _ in range(ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS + 5):
+        r = client.post("/api/v1/agent/route-intent", json={"message": "hi", "has_attachment": False})
+        statuses.append(r.status_code)
+
+    assert statuses[:ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS] == [200] * ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS
+    assert 429 in statuses[ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS:], (
+        f"expected a real 429 once the route-intent bucket's own ceiling was exceeded, got: {statuses}"
+    )
+
+
 def test_route_intent_prompt_uses_the_live_registry(monkeypatch):
     """The real HTTP request reaches the real, live tool registry -- not a hardcoded list."""
     captured = []

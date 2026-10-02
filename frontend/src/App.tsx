@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChatMessage, HistoryTurn, TraceEvent } from './types/chat';
+import { ChatMessage, HistoryTurn, TraceEvent, EvidenceItem } from './types/chat';
 import { ChatWindow } from './components/ChatWindow';
 import { ChatInput } from './components/ChatInput';
 import {
@@ -14,6 +14,7 @@ import {
   cancelTask,
 } from './services/api';
 import { translateAgentEvent } from './utils/translateAgentEvent';
+import { mapAgentResultToEvidence } from './utils/mapAgentResultToEvidence';
 
 /**
  * Picks which observation to render: the LAST one that came from a
@@ -58,21 +59,34 @@ function formatAgentTaskOutput(output: any, finalAnswerFallback?: string | null)
 }
 
 /** Turns a terminal (or human-denied) task response into message content. */
-function settleAgentTask(task: any, opts: { viaHumanDeny?: boolean } = {}): { content: string; isError: boolean } {
+function settleAgentTask(
+  task: any,
+  opts: { viaHumanDeny?: boolean } = {}
+): { content: string; isError: boolean; confidence: number | null; evidence: EvidenceItem[] } {
   if (opts.viaHumanDeny) {
-    return { content: 'Denied -- I stopped before doing that.', isError: false };
+    return { content: 'Denied -- I stopped before doing that.', isError: false, confidence: null, evidence: [] };
   }
   if (task.status === 'stopped' && typeof task.error === 'string' && task.error.includes('blocked by policy (DENY)')) {
-    return { content: `Not allowed: ${task.error}`, isError: false };
+    return { content: `Not allowed: ${task.error}`, isError: false, confidence: null, evidence: [] };
   }
   if (task.status === 'completed') {
     const observations = task.result?.observations || [];
     const resultObservation = pickResultObservation(observations);
-    return { content: formatAgentTaskOutput(resultObservation?.output ?? null, task.result?.final_answer), isError: false };
+    const output = resultObservation?.output ?? null;
+    // Reuses the SAME orchestrator-path rendering (VerificationPanel/
+    // EvidencePanel in MessageBubble.tsx) -- no new UI. Only populated
+    // when the tool's own real output actually carries these fields
+    // (search_web, ask_document, discover_and_answer); a tool like
+    // launch_application that carries neither yields {confidence: null,
+    // evidence: []}, which those components already render as nothing.
+    const { confidence, evidence } = mapAgentResultToEvidence(output);
+    return { content: formatAgentTaskOutput(output, task.result?.final_answer), isError: false, confidence, evidence };
   }
   return {
     content: `Something went wrong: ${task.error || task.result?.failure_reason || 'The task did not complete.'}`,
     isError: true,
+    confidence: null,
+    evidence: [],
   };
 }
 
@@ -126,7 +140,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    const { content, isError } = settleAgentTask(task, opts);
+    const { content, isError, confidence, evidence } = settleAgentTask(task, opts);
     setMessages((prev) =>
       prev.map((m) =>
         m.id === messageId
@@ -134,6 +148,8 @@ export const App: React.FC = () => {
               ...m,
               content,
               isError,
+              confidence,
+              evidence,
               isStreaming: false,
               agentTask: m.agentTask
                 ? { ...m.agentTask, isTerminal: true, pendingApproval: null }

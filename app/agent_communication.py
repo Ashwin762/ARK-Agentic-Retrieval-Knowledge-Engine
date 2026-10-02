@@ -49,7 +49,7 @@ from app.local_agent import (
     TaskNotFoundError as HostTaskNotFoundError,
     HostConfigError,
 )
-from app.rate_limiter import enforce_task_submission_rate_limit
+from app.rate_limiter import enforce_task_submission_rate_limit, enforce_route_intent_rate_limit
 from app.intent_router import decide_route as decide_route_intent
 from app.approval_manager import (
     ApprovalManager,
@@ -441,7 +441,7 @@ def create_agent_api_router(
     def route_intent(
         payload: RouteIntentRequest,
         dependencies=Depends(verify_loopback_and_auth),
-        _rate_limit=Depends(enforce_task_submission_rate_limit),
+        _rate_limit=Depends(enforce_route_intent_rate_limit),
     ):
         """
         Decides whether a chat message should be handled by the Agent
@@ -458,11 +458,17 @@ def create_agent_api_router(
         happens here (that only ever happens once a task is actually
         submitted to /tasks and reaches a real tool step).
 
-        Rate-limited the same as /tasks: this now runs on every chat
-        message (replacing what used to be a free, local keyword check in
-        the frontend), and it costs one real FAST-tier LLM call per
-        message, so it should not be exempt from the same per-IP
-        protection real task submission already has.
+        Rate-limited, but with its OWN bucket (enforce_route_intent_rate_
+        limit / app.rate_limiter.route_intent_limiter), NOT task_
+        submission_limiter -- confirmed live during verification that
+        sharing the task-submission bucket halved real per-message
+        capacity (every message costs a routing call AND a downstream
+        call from the same 10-request/60s pool). Not exempt from limiting
+        either: this still costs one real FAST-tier LLM call per message
+        in public mode, which is exactly what a limiter exists to bound
+        -- it just gets its own, larger ceiling (default 30/60s, see
+        ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS) appropriate to a cheap
+        classification call rather than a full planning/generation one.
         """
         route = decide_route_intent(
             message=payload.message,

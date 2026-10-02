@@ -38,6 +38,19 @@ def _env_or_default(name: str, default: str) -> str:
 RATE_LIMIT_MAX_REQUESTS = int(_env_or_default("ARK_RATE_LIMIT_MAX_REQUESTS", "10"))
 RATE_LIMIT_WINDOW_SECONDS = float(_env_or_default("ARK_RATE_LIMIT_WINDOW_SECONDS", "60"))
 
+# /route-intent's own ceiling -- deliberately NOT the same env var as
+# task submission's: routing is a cheap FAST-tier classification call,
+# not a full planning/generation call, so it earns a real, separate,
+# higher default rather than either sharing task_submission_limiter's
+# budget (which halved real task/chat capacity the moment routing
+# started costing a real LLM call -- confirmed live, see the verification
+# pass that found this) or being exempt from limiting entirely (still a
+# real per-call cost in public mode, which is exactly what a limiter
+# exists to bound). Same window default as task submission (60s) --
+# reusing RATE_LIMIT_WINDOW_SECONDS, not a third env var, since nothing
+# about the two buckets' time windows needs to differ, only their ceilings.
+ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS = int(_env_or_default("ARK_ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS", "30"))
+
 
 class FixedWindowRateLimiter:
     """Simple per-key fixed-window request counter, thread-safe."""
@@ -76,6 +89,12 @@ class FixedWindowRateLimiter:
 # submission endpoint.
 task_submission_limiter = FixedWindowRateLimiter(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SECONDS)
 
+# Separate instance for POST /route-intent specifically -- a genuinely
+# different bucket, not a shared key on task_submission_limiter, so a
+# burst of routing decisions can never eat into the budget real task or
+# chat submissions need, and vice versa.
+route_intent_limiter = FixedWindowRateLimiter(ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SECONDS)
+
 
 def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
@@ -93,6 +112,25 @@ def enforce_task_submission_rate_limit(request: Request) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
                 f"Rate limit exceeded: max {RATE_LIMIT_MAX_REQUESTS} requests per "
+                f"{RATE_LIMIT_WINDOW_SECONDS:.0f}s per client. Please slow down and try again shortly."
+            ),
+        )
+
+
+def enforce_route_intent_rate_limit(request: Request) -> None:
+    """
+    FastAPI dependency: raises HTTP 429 if this client's IP has exceeded
+    the per-IP routing-decision rate limit. Deliberately NOT the same
+    limiter/key as enforce_task_submission_rate_limit -- see route_intent_
+    limiter's own comment above for why routing needs its own bucket
+    rather than sharing or being exempt from one.
+    """
+    key = _client_key(request)
+    if not route_intent_limiter.allow(key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Rate limit exceeded: max {ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS} routing requests per "
                 f"{RATE_LIMIT_WINDOW_SECONDS:.0f}s per client. Please slow down and try again shortly."
             ),
         )

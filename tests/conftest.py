@@ -19,22 +19,29 @@ import pytest
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
     """
-    app.rate_limiter.task_submission_limiter is a real, process-wide,
-    in-memory singleton (by design -- it has to persist across requests
-    within one real deployment to actually rate-limit anything). Starlette's
-    TestClient always reports request.client.host as the literal string
-    "testclient" (see agent_communication.py's own ALLOWED_LOOPBACK_ORIGINS),
-    so every TestClient-based test across the whole suite would otherwise
-    share ONE rate-limit bucket and start tripping it after ~10 calls --
-    a real regression, but purely a testing artifact: real deployments see
+    app.rate_limiter.task_submission_limiter and route_intent_limiter are
+    real, process-wide, in-memory singletons (by design -- they have to
+    persist across requests within one real deployment to actually rate-
+    limit anything). Starlette's TestClient always reports request.client.
+    host as the literal string "testclient" (see agent_communication.py's
+    own ALLOWED_LOOPBACK_ORIGINS), so every TestClient-based test across
+    the whole suite would otherwise share ONE rate-limit bucket per
+    limiter and start tripping it after a handful of calls -- a real
+    regression, but purely a testing artifact: real deployments see
     genuinely distinct client IPs, so this collision never happens outside
-    tests. Reset before every test so each one starts with a clean budget,
-    same as it would against a real, distinct real-world client.
+    tests. Reset both limiters before every test so each one starts with a
+    clean budget, same as it would against a real, distinct real-world
+    client. route_intent_limiter is included here for the same reason
+    task_submission_limiter already was: shared limiter state across tests
+    caused false 429s once before (that's why this fixture exists at all);
+    the same mistake for the newer, separate bucket would reproduce it.
     """
-    from app.rate_limiter import task_submission_limiter
+    from app.rate_limiter import task_submission_limiter, route_intent_limiter
     task_submission_limiter.reset()
+    route_intent_limiter.reset()
     yield
     task_submission_limiter.reset()
+    route_intent_limiter.reset()
 
 
 # ── Opt-in gate for @pytest.mark.integration tests ──────────────────
