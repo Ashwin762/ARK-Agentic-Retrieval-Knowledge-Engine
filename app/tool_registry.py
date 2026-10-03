@@ -51,6 +51,8 @@ class Capabilities:
     AUDIO_DISCOVERY = "audio.discovery"
     DESKTOP_READ = "desktop.read"
     DESKTOP_LAUNCH_APP = "desktop.launch_app"
+    DESKTOP_UI_QUERY = "desktop.ui_query"
+    DESKTOP_INPUT = "desktop.input"
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
@@ -2253,6 +2255,239 @@ def build_launch_application_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+# =============================================================================
+# Phase 3 desktop input (DESKTOP_UI_QUERY + DESKTOP_INPUT)
+# =============================================================================
+
+def _input_targets_clause() -> str:
+    """Live 'currently approved input-target apps' clause for descriptions."""
+    from app.input_target_apps_config import load_input_target_apps
+
+    apps = load_input_target_apps()
+    if apps:
+        listing = "; ".join(f"'{a['id']}' ({a['label']}, {a['process_image']})" for a in apps)
+        return f" Currently approved input-target apps: {listing}."
+    return (
+        " No applications are currently approved for input (config/input_target_apps.json is "
+        "empty) -- these tools cannot act on anything right now."
+    )
+
+
+def _desktop_input_pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Hard deny floor (app.desktop_input_safety), checked BEFORE the
+    Permission Engine. An unknown app_id is NOT a hard denial -- let the
+    handler raise an ordinary 'not approved' error (same convention as
+    launch_application's own pre-check). A KNOWN app_id whose allowlisted
+    process image is on the deny floor IS refused here, which is what makes
+    the deny floor beat a poisoned allowlist entry.
+    """
+    from app.input_target_apps_config import get_input_target_app
+    from app.desktop_input_safety import is_input_target_hard_denied
+
+    app_id = arguments.get("app_id")
+    if not isinstance(app_id, str) or not app_id.strip():
+        return False, ""
+    entry = get_input_target_app(app_id)
+    if entry is None:
+        return False, ""
+    return is_input_target_hard_denied(entry["process_image"])
+
+
+def build_list_window_controls_tool() -> NativeTool:
+    """
+    Read-only: lists the ACTIONABLE controls (buttons, edits, menu items,
+    check boxes, radio buttons, combo boxes, split buttons) of ONE
+    allowlisted application window, via the EXISTING, unmodified
+    app.desktop_input.list_actionable_controls() (UI Automation, comtypes).
+    Returns each control's type, Name, AutomationId and IsEnabled -- never
+    any field/document VALUE or text, and never Text/Document/ListItem/
+    DataItem/TreeItem/Hyperlink elements.
+
+    Capability: a NEW constant, Capabilities.DESKTOP_UI_QUERY -- reasoned
+    fresh, NOT folded into DESKTOP_READ or DESKTOP_INPUT. Distinct from
+    DESKTOP_READ (list_open_applications), which enumerates the WHOLE
+    desktop's top-level windows: this reads the INTERNAL actionable-control
+    structure of ONE human-allowlisted app, and only exists at all when the
+    input capability is switched on (same ARK_ALLOW_DESKTOP_INPUT gate).
+    It is the read-only reconnaissance precursor to input -- "what can I
+    press / type into here" -- so it earns its own capability rather than
+    riding on either neighbor.
+
+    Tier: approval_required (ASK). risk_level: MEDIUM -- it makes no LLM
+    call, no change, and reads only identity/state (not content), so not
+    HIGH; but it is input-adjacent reconnaissance, gated behind the input
+    flag and scoped to pre-approved apps, so not LOW either. Same hard deny
+    floor (pre_permission_check) as the input tools, so it can never be
+    pointed at a shell/browser/settings surface even for reconnaissance.
+    """
+    def _describe() -> str:
+        return (
+            "Lists the actionable controls (buttons, text fields, menu items, etc.) of one "
+            "pre-approved application window, so a later action can target one by name. "
+            "Read-only: returns each control's type, name, identifier and whether it is "
+            "enabled -- never the text or value inside any field. Takes 'app_id' (which "
+            "approved app to inspect)." + _input_targets_clause()
+        )
+
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.desktop_input import list_actionable_controls
+
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ToolInvocationError("app_id is required and must be a non-empty string.")
+        result = list_actionable_controls(app_id)
+        if not result.get("success"):
+            raise ToolInvocationError(result.get("error", "Could not list window controls."))
+        return result
+
+    definition = ToolDefinition(
+        name="list_window_controls",
+        description=_describe(),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "app_id": {"type": "string", "description": "The identifier of the pre-approved input-target application."},
+            },
+            "required": ["app_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_UI_QUERY,
+        risk_level=RiskLevel.MEDIUM,
+        pre_permission_check=_desktop_input_pre_check,
+        description_provider=_describe,
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_invoke_ui_element_tool() -> NativeTool:
+    """
+    Presses (Invokes) ONE pre-approved actionable element in ONE
+    allowlisted window, via the EXISTING, unmodified
+    app.desktop_input.invoke_element() (UI Automation InvokePattern). The
+    action targets an ELEMENT reference, not OS focus, so focus theft
+    cannot mistarget it. One element per approval.
+
+    Capability: Capabilities.DESKTOP_INPUT. risk_level: CRITICAL -- reasoned
+    fresh in the Phase 3 design, NOT inherited from DESKTOP_LAUNCH_APP:
+    launch is bounded to a closed set of OUTCOMES (one known app starts);
+    input can do anything a human could do inside the window, including
+    things that escape every sandbox ARK controls. CRITICAL (never
+    auto-allowable under any policy), opt-in behind ARK_ALLOW_DESKTOP_INPUT
+    (structurally absent otherwise), Windows-only, allowlist-gated, with a
+    hard deny floor checked both here (pre_permission_check) and again at
+    action time inside the module (defense in depth). Every action
+    re-validates window + element identity and the enabled/not-password
+    gates immediately before firing and fails closed (TargetWindowChanged /
+    TargetElementChanged) with nothing sent on any mismatch.
+    """
+    def _describe() -> str:
+        return (
+            "Presses one specific, pre-approved control (e.g. a button or menu item) in one "
+            "pre-approved application window -- the equivalent of a single click on that one "
+            "control. Takes 'app_id' (which approved app), and 'automation_id' (preferred) or "
+            "'name' to identify the control. Presses exactly one control; cannot type text "
+            "(use set_ui_value for that) and cannot target anything outside the approved app."
+            + _input_targets_clause()
+        )
+
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.desktop_input import invoke_element
+
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ToolInvocationError("app_id is required and must be a non-empty string.")
+        automation_id = arguments.get("automation_id") or ""
+        name = arguments.get("name") or ""
+        if not automation_id and not name:
+            raise ToolInvocationError("Provide 'automation_id' (preferred) or 'name' to identify the element to press.")
+        return invoke_element(app_id, automation_id=automation_id, name=name)
+
+    definition = ToolDefinition(
+        name="invoke_ui_element",
+        description=_describe(),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "app_id": {"type": "string", "description": "The identifier of the pre-approved input-target application."},
+                "automation_id": {"type": "string", "description": "The AutomationId of the control to press (preferred identifier)."},
+                "name": {"type": "string", "description": "The Name of the control to press (fallback when no AutomationId)."},
+            },
+            "required": ["app_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_INPUT,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_desktop_input_pre_check,
+        description_provider=_describe,
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_set_ui_value_tool() -> NativeTool:
+    """
+    REPLACES the entire contents of ONE pre-approved editable field in ONE
+    allowlisted window with a literal string, via the EXISTING, unmodified
+    app.desktop_input.set_value_element() (UI Automation ValuePattern.
+    SetValue). Element-targeted (not focus-based). One field per approval,
+    literal text only.
+
+    Capability: Capabilities.DESKTOP_INPUT, risk_level CRITICAL -- same
+    reasoning as invoke_ui_element above. Additional per-action gates
+    beyond Invoke's: the field must support ValuePattern (null-checked),
+    must NOT be read-only, and must NOT be a password field -- all
+    re-validated immediately before SetValue, failing closed with nothing
+    sent on any mismatch. SetValue REPLACES rather than inserts (live-
+    verified), and UIA exposes no way to tell a field is empty without
+    reading its contents (which this capability must never do), so the
+    approval always states that it replaces all existing text.
+    """
+    def _describe() -> str:
+        return (
+            "Replaces ALL existing text in one specific, pre-approved editable field in one "
+            "pre-approved application window with the literal text provided. THIS REPLACES THE "
+            "ENTIRE CONTENTS of the field, not appends. Takes 'app_id', 'text' (the literal "
+            "text to put in the field), and 'automation_id' (preferred) or 'name' to identify "
+            "the field. Refuses password fields and read-only fields." + _input_targets_clause()
+        )
+
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.desktop_input import set_value_element
+
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ToolInvocationError("app_id is required and must be a non-empty string.")
+        text = arguments.get("text")
+        if not isinstance(text, str):
+            raise ToolInvocationError("text is required and must be a string.")
+        automation_id = arguments.get("automation_id") or ""
+        name = arguments.get("name") or ""
+        if not automation_id and not name:
+            raise ToolInvocationError("Provide 'automation_id' (preferred) or 'name' to identify the field.")
+        return set_value_element(app_id, text, automation_id=automation_id, name=name)
+
+    definition = ToolDefinition(
+        name="set_ui_value",
+        description=_describe(),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "app_id": {"type": "string", "description": "The identifier of the pre-approved input-target application."},
+                "text": {"type": "string", "description": "The literal text to place in the field (replaces all existing contents)."},
+                "automation_id": {"type": "string", "description": "The AutomationId of the field (preferred identifier)."},
+                "name": {"type": "string", "description": "The Name of the field (fallback when no AutomationId)."},
+            },
+            "required": ["app_id", "text"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_INPUT,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_desktop_input_pre_check,
+        description_provider=_describe,
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_read_unrestricted_file_tool() -> NativeTool:
     """
     Reads a single real file from ANYWHERE on the local filesystem -- not
@@ -2399,6 +2634,19 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
         # level, so this tool is structurally absent (not merely denied)
         # on the real Linux deployment target.
         registry.register(build_launch_application_tool(), overwrite=overwrite)
+
+        # Phase 3 desktop input: Windows-only AND opt-in behind
+        # ARK_ALLOW_DESKTOP_INPUT. With the flag unset, these three tools
+        # are NEVER registered -- structurally absent, nothing on the
+        # agent's callable surface to invoke, gate, or deny (same
+        # posture as ARK_ALLOW_FULL_DISK_ACCESS below). The input tools
+        # can act outside every ARK sandbox, so they stay off unless an
+        # operator has explicitly turned them on on this machine.
+        import os as _os_desktop_input
+        if _os_desktop_input.getenv("ARK_ALLOW_DESKTOP_INPUT", "").strip().lower() in {"1", "true", "yes"}:
+            registry.register(build_list_window_controls_tool(), overwrite=overwrite)
+            registry.register(build_invoke_ui_element_tool(), overwrite=overwrite)
+            registry.register(build_set_ui_value_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()

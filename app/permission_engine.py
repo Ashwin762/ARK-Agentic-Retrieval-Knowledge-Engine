@@ -393,6 +393,8 @@ class PermissionPolicy:
                 Capabilities.AUDIO_DISCOVERY,
                 Capabilities.DESKTOP_READ,
                 Capabilities.DESKTOP_LAUNCH_APP,
+                Capabilities.DESKTOP_UI_QUERY,
+                Capabilities.DESKTOP_INPUT,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={
