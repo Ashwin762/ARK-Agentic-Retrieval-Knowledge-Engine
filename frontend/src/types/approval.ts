@@ -23,6 +23,9 @@ export interface ApprovalRequestInfo {
   resolved_at?: number | null;
   consumed_at?: number | null;
   resolution_reason?: string | null;
+  // Tool-defined, plain-language warning to show the human (joined from the
+  // tool registry by the /approvals serializer; not part of the hashed artifact).
+  approval_warning?: string | null;
 }
 
 export interface ApprovalDecisionPayload {

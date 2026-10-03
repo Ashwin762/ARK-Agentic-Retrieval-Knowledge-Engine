@@ -81,6 +81,12 @@ class TargetElementChanged(DesktopInputError):
     """The approved element is gone, changed identity, or failed a safety gate at action time."""
 
 
+class AmbiguousTarget(DesktopInputError):
+    """More than one live window of the allowlisted app is open -- an approval binds to the app,
+    not a specific window instance (until Phase 3b adds window references), so acting would
+    have to GUESS which window. Refuses instead of choosing. Nothing is sent."""
+
+
 # ---------------------------------------------------------------------------
 # Lazy UIA bootstrap -- comtypes is imported only when actually used, so
 # importing this module (e.g. for the AST scan, or on a machine without
@@ -148,36 +154,66 @@ def _owning_image(element) -> str:
         return ""
 
 
-def _find_target_window(iuia, UIA, process_image: str):
+def _matching_top_windows(iuia, UIA, process_image: str) -> list:
     """
-    First top-level window whose real app content is owned by
+    ALL top-level windows whose real app content is owned by
     `process_image`. Handles both the classic case (the top-level window
     itself is owned by the app, e.g. Notepad.exe) and the packaged/UWP
     case (the top-level ApplicationFrameWindow is owned by the shared host
     ApplicationFrameHost.exe, but its DIRECT child CoreWindow is owned by
     the real app, e.g. CalculatorApp.exe).
 
+    Returns a LIST (not first-match) so callers can enforce single-instance:
+    an approval binds to the app, not a specific window, so with >1 live
+    window the caller must refuse rather than guess which one.
+
     Deliberately checks only the top-level window and its DIRECT children
     -- never a full-subtree descendant search, which is both expensive on
     complex windows and wrong here (the first Button descendant of an
     ApplicationFrameWindow is a title-bar button owned by the HOST, not
-    the app). Returns the top-level element to act within, or None.
+    the app).
     """
     walker = iuia.CreateTreeWalker(iuia.CreateTrueCondition())
     top = walker.GetFirstChildElement(iuia.GetRootElement())
+    matches = []
     while top:
         try:
             if _owning_image(top) == process_image:
-                return top
-            child = walker.GetFirstChildElement(top)
-            while child:
-                if _owning_image(child) == process_image:
-                    return top
-                child = walker.GetNextSiblingElement(child)
+                matches.append(top)
+            else:
+                child = walker.GetFirstChildElement(top)
+                while child:
+                    if _owning_image(child) == process_image:
+                        matches.append(top)
+                        break
+                    child = walker.GetNextSiblingElement(child)
         except Exception:
             pass
         top = walker.GetNextSiblingElement(top)
-    return None
+    return matches
+
+
+def _count_tab_items(iuia, UIA, window):
+    """
+    Number of TabItem controls in `window` (count only -- never reads tab
+    names/content). Returns an int, or None if the count could not be
+    taken. Live-verified reliable on Win11 Notepad (reports 1 for a single
+    tab, 2 for two). set_value_element uses this to refuse writing when a
+    window has more than one tab, because UIA gives no guarantee that the
+    editor element it resolves is the tab that was showing when the human
+    approved (each tab's editor has a distinct RuntimeId, and the resolved
+    element is not tied to the visible tab) -- so a mid-approval tab switch
+    could land the text in the wrong document. Refusing is the safe choice
+    until Phase 3b adds per-element/window references.
+    """
+    try:
+        res = window.FindAll(
+            UIA.TreeScope_Descendants,
+            iuia.CreatePropertyCondition(UIA.UIA_ControlTypePropertyId, UIA.UIA_TabItemControlTypeId),
+        )
+        return res.Length if res is not None else 0
+    except Exception:
+        return None  # fail closed: caller treats an uncertain count as "refuse"
 
 
 def _find_element(iuia, UIA, window, automation_id: str, name: str):
@@ -236,12 +272,35 @@ def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str):
     iuia, UIA = _uia()
     expected_image = entry["process_image"]
 
-    window = _find_target_window(iuia, UIA, expected_image)
-    if window is None:
+    windows = _matching_top_windows(iuia, UIA, expected_image)
+    if len(windows) == 0:
         raise TargetWindowChanged(
             f"No live window owned by approved process '{expected_image}' for app '{app_id}' "
             f"was found at action time -- it may have been closed or replaced. Nothing was sent."
         )
+    if len(windows) > 1:
+        raise AmbiguousTarget(
+            f"{len(windows)} live windows of app '{app_id}' ('{expected_image}') are open -- the "
+            f"approval binds to the app, not a specific window, so ARK will not guess which one. "
+            f"Close the extra window(s) and try again. Nothing was sent."
+        )
+    window = windows[0]
+
+    # set_ui_value only: refuse when the window has more than one tab. UIA
+    # does not tie the resolved editor element to the VISIBLE tab, and a
+    # mid-approval tab switch could land the text in the wrong document
+    # (each tab's editor has a distinct RuntimeId). Count only; never read
+    # tab names. An uncertain count (None) also refuses (fail closed).
+    if kind == "setvalue":
+        n_tabs = _count_tab_items(iuia, UIA, window)
+        if n_tabs is None or n_tabs > 1:
+            raise AmbiguousTarget(
+                f"The target window for app '{app_id}' has "
+                f"{'an uncertain number of' if n_tabs is None else n_tabs} tabs open; set_ui_value "
+                f"refuses to write when more than one tab is present, because it cannot guarantee "
+                f"the text would land in the tab that was showing at approval. Close extra tabs and "
+                f"try again. Nothing was sent."
+            )
 
     # Deny floor re-checked against the LIVE window class + element owner.
     try:
@@ -336,9 +395,15 @@ def list_actionable_controls(app_id: str) -> dict:
         return {"success": False, "error": f"'{app_id}' is not a currently-approved input-target app."}
 
     iuia, UIA = _uia()
-    window = _find_target_window(iuia, UIA, entry["process_image"])
-    if window is None:
+    windows = _matching_top_windows(iuia, UIA, entry["process_image"])
+    if len(windows) == 0:
         return {"success": False, "error": f"No live window owned by '{entry['process_image']}' for app '{app_id}' was found."}
+    if len(windows) > 1:
+        return {"success": False, "error": (
+            f"{len(windows)} live windows of app '{app_id}' ('{entry['process_image']}') are open -- "
+            f"ARK will not guess which one to inspect. Close the extra window(s) and try again."
+        )}
+    window = windows[0]
 
     invokable = _invokable_type_ids(UIA)
     settable = _settable_type_ids(UIA)

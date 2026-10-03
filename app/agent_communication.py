@@ -578,6 +578,25 @@ def create_agent_api_router(
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    def _serialize_approval(req) -> Dict[str, Any]:
+        """
+        approval.to_dict() PLUS a non-hashed 'approval_warning' joined from
+        the live tool registry by tool_name. The warning is the single
+        source of truth on the ToolDefinition (so the card and the tool
+        can't drift); it is NOT part of the hashed approval artifact --
+        this attaches it only to the API response the UI renders, leaving
+        approval_manager.py and calculate_action_hash untouched.
+        """
+        data = req.to_dict()
+        warning = None
+        try:
+            tool = host.agent_runtime.tool_registry.get(data.get("tool_name"))
+            warning = getattr(tool.definition, "approval_warning", None)
+        except Exception:
+            warning = None
+        data["approval_warning"] = warning
+        return data
+
     @router.get("/approvals")
     def list_approvals(
         status_filter: Optional[str] = Query(None, alias="status"),
@@ -593,7 +612,7 @@ def create_agent_api_router(
             status=status_filter,
             limit=limit,
         )
-        return [r.to_dict() for r in reqs]
+        return [_serialize_approval(r) for r in reqs]
 
     @router.get("/approvals/{approval_id}")
     def get_approval(
@@ -608,7 +627,7 @@ def create_agent_api_router(
             )
         try:
             req = host.approval_manager.get_request(approval_id)
-            return req.to_dict()
+            return _serialize_approval(req)
         except ApprovalNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

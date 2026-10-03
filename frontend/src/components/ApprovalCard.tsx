@@ -108,16 +108,13 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
           </span>
         </div>
 
-        {/* set_ui_value always REPLACES the whole field (UIA ValuePattern.SetValue
-            has no insert mode, and the empty-vs-nonempty state can't be read
-            without reading the field, which the capability must never do). The
-            human must see this in plain words before approving. */}
-        {approval.tool_name === 'set_ui_value' && (
+        {/* Tool-defined warning (single source of truth on the ToolDefinition,
+            attached by the /approvals serializer). Rendered verbatim so the
+            card and the tool can never drift. */}
+        {approval.approval_warning && (
           <div className="approval-field">
             <span className="field-label">⚠️ Note:</span>
-            <span className="field-value reason-text">
-              This REPLACES ALL existing text in the target field (it does not append).
-            </span>
+            <span className="field-value reason-text">{approval.approval_warning}</span>
           </div>
         )}
 

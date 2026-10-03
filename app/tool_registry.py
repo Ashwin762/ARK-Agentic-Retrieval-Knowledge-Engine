@@ -217,6 +217,7 @@ class ToolDefinition:
         risk_level: Union[RiskLevel, str] = RiskLevel.MEDIUM,
         pre_permission_check: Optional[Callable[[Dict[str, Any]], Tuple[bool, str]]] = None,
         description_provider: Optional[Callable[[], str]] = None,
+        approval_warning: Optional[str] = None,
     ):
         if not isinstance(name, str) or not name.strip():
             raise ToolRegistrationError("Tool name must be a non-empty string.")
@@ -243,6 +244,9 @@ class ToolDefinition:
         if description_provider is not None and not callable(description_provider):
             raise ToolRegistrationError("description_provider must be callable if provided.")
 
+        if approval_warning is not None and not isinstance(approval_warning, str):
+            raise ToolRegistrationError("approval_warning must be a string if provided.")
+
         self.name = name.strip()
         self._static_description = description.strip()
         self.description_provider = description_provider
@@ -251,6 +255,12 @@ class ToolDefinition:
         self.capability = capability.strip()
         self.risk_level = risk_level
         self.pre_permission_check = pre_permission_check
+        # Optional plain-language warning the approval UI should show the
+        # human for THIS tool (single source of truth -- the card renders
+        # whatever the definition declares, so the two can't drift). Does
+        # NOT enter the hashed approval artifact; attached at the /approvals
+        # serializer by tool_name lookup. See agent_communication.py.
+        self.approval_warning = approval_warning.strip() if isinstance(approval_warning, str) and approval_warning.strip() else None
 
     @property
     def description(self) -> str:
@@ -273,6 +283,7 @@ class ToolDefinition:
             "output_schema": self.output_schema,
             "capability": self.capability,
             "risk_level": self.risk_level.value if isinstance(self.risk_level, RiskLevel) else str(self.risk_level),
+            "approval_warning": self.approval_warning,
         }
 
     def __repr__(self) -> str:
@@ -2484,6 +2495,7 @@ def build_set_ui_value_tool() -> NativeTool:
         risk_level=RiskLevel.CRITICAL,
         pre_permission_check=_desktop_input_pre_check,
         description_provider=_describe,
+        approval_warning="This REPLACES ALL existing text in the target field (it does not append).",
     )
     return NativeTool(definition, handler=handler)
 

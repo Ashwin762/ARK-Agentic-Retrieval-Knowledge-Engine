@@ -162,7 +162,7 @@ def test_discovery_surfaces_invokable_and_writable_settable_only(monkeypatch):
     ]))
 
     monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
-    monkeypatch.setattr(di, "_find_target_window", lambda iuia, UIA, image: window)
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [window])
     monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
                         lambda app_id: {"id": app_id, "label": "Fake", "process_image": "fake.exe", "added_at": ""})
 
@@ -181,7 +181,7 @@ def test_discovery_truncates_name_to_64(monkeypatch):
     long_name = "x" * 200
     window = _link(_FakeEl(0, children=[_FakeEl(_FakeUIA.UIA_ButtonControlTypeId, name=long_name, autoid="b")]))
     monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
-    monkeypatch.setattr(di, "_find_target_window", lambda iuia, UIA, image: window)
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [window])
     monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
                         lambda app_id: {"id": app_id, "label": "Fake", "process_image": "fake.exe", "added_at": ""})
     result = di.list_actionable_controls("fake")
@@ -195,7 +195,8 @@ def test_ispassword_true_is_refused(monkeypatch):
     pw_el = _FakeEl(_FakeUIA.UIA_EditControlTypeId, name="pw", autoid="pwfld", enabled=True)
 
     monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
-    monkeypatch.setattr(di, "_find_target_window", lambda iuia, UIA, image: object())
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object()])
+    monkeypatch.setattr(di, "_count_tab_items", lambda iuia, UIA, window: 1)
     monkeypatch.setattr(di, "_find_element", lambda iuia, UIA, window, autoid, name: pw_el)
     monkeypatch.setattr(di, "_owning_image", lambda el: "fake.exe")
     monkeypatch.setattr(di, "_is_password", lambda UIA, el: True)  # the element is a password field
@@ -214,7 +215,8 @@ def test_window_class_attr_access_is_guarded(monkeypatch):
         CurrentClassName = property(lambda self: (_ for _ in ()).throw(Exception("boom")))
     el = _FakeEl(_FakeUIA.UIA_EditControlTypeId, name="f", autoid="f", enabled=True)
     monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
-    monkeypatch.setattr(di, "_find_target_window", lambda iuia, UIA, image: _NoClass())
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [_NoClass()])
+    monkeypatch.setattr(di, "_count_tab_items", lambda iuia, UIA, window: 1)
     monkeypatch.setattr(di, "_find_element", lambda iuia, UIA, window, autoid, name: el)
     monkeypatch.setattr(di, "_owning_image", lambda e: "fake.exe")
     monkeypatch.setattr(di, "_is_password", lambda UIA, e: False)
@@ -225,3 +227,79 @@ def test_window_class_attr_access_is_guarded(monkeypatch):
     # ValuePattern, so it fails closed with TargetElementChanged, not a raw AttributeError.
     with pytest.raises(di.TargetElementChanged):
         di.set_value_element("fake", "x", automation_id="f")
+
+
+# ---------------------------------------------------------------------------
+# Single-instance enforcement: >1 matching window -> AmbiguousTarget, nothing sent
+# ---------------------------------------------------------------------------
+def test_two_matching_windows_invoke_is_ambiguous_and_sends_nothing(monkeypatch):
+    find_calls = []
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object(), object()])
+    monkeypatch.setattr(di, "_find_element", lambda *a, **k: find_calls.append(1))  # must never run
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "Fake", "process_image": "fake.exe", "added_at": ""})
+    with pytest.raises(di.AmbiguousTarget) as exc:
+        di.invoke_element("fake", automation_id="x")
+    assert "2 live windows" in str(exc.value)
+    assert not find_calls, "element lookup / action must not run when the target is ambiguous"
+
+
+def test_two_matching_windows_setvalue_is_ambiguous(monkeypatch):
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object(), object()])
+    monkeypatch.setattr(di, "_find_element", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "Fake", "process_image": "fake.exe", "added_at": ""})
+    with pytest.raises(di.AmbiguousTarget):
+        di.set_value_element("fake", "text", automation_id="x")
+
+
+def test_two_matching_windows_discovery_is_refused(monkeypatch):
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object(), object()])
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "Fake", "process_image": "fake.exe", "added_at": ""})
+    result = di.list_actionable_controls("fake")
+    assert result["success"] is False
+    assert "2 live windows" in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# set_ui_value refuses a multi-tab window (count only); invoke is not gated by tabs
+# ---------------------------------------------------------------------------
+def test_setvalue_refuses_when_more_than_one_tab(monkeypatch):
+    find_calls = []
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object()])
+    monkeypatch.setattr(di, "_count_tab_items", lambda iuia, UIA, window: 2)
+    monkeypatch.setattr(di, "_find_element", lambda *a, **k: find_calls.append(1))  # must not run
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "Notepad", "process_image": "notepad.exe", "added_at": ""})
+    with pytest.raises(di.AmbiguousTarget) as exc:
+        di.set_value_element("notepad", "text", name="Text editor")
+    assert "tabs open" in str(exc.value)
+    assert not find_calls
+
+
+def test_setvalue_refuses_when_tab_count_uncertain(monkeypatch):
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object()])
+    monkeypatch.setattr(di, "_count_tab_items", lambda iuia, UIA, window: None)  # count failed
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "Notepad", "process_image": "notepad.exe", "added_at": ""})
+    with pytest.raises(di.AmbiguousTarget):
+        di.set_value_element("notepad", "text", name="Text editor")
+
+
+def test_invoke_is_not_blocked_by_tab_count(monkeypatch):
+    # invoke proceeds past the (setvalue-only) tab gate: with 2 tabs it must NOT raise
+    # AmbiguousTarget; here it reaches element lookup and fails with TargetElementChanged instead.
+    monkeypatch.setattr(di, "_uia", lambda: (_FakeIUIA(), _FakeUIA))
+    monkeypatch.setattr(di, "_matching_top_windows", lambda iuia, UIA, image: [object()])
+    monkeypatch.setattr(di, "_count_tab_items", lambda iuia, UIA, window: 2)
+    monkeypatch.setattr(di, "_find_element", lambda *a, **k: None)  # element not found
+    monkeypatch.setattr("app.input_target_apps_config.get_input_target_app",
+                        lambda app_id: {"id": app_id, "label": "App", "process_image": "app.exe", "added_at": ""})
+    with pytest.raises(di.TargetElementChanged):
+        di.invoke_element("app", automation_id="btn")
