@@ -697,6 +697,27 @@ class LocalAgentHost:
                     task_id=task.task_id,
                     data={"final_answer": result.final_answer},
                 )
+            elif result.status == AgentStatus.WAITING_FOR_APPROVAL:
+                # A resumed task can suspend AGAIN for a further approval -- e.g.
+                # a plan whose steps are each ASK-gated (launch -> discovery ->
+                # the Phase 3b action sequence). Surface it as a fresh pending
+                # approval exactly as submit_task does, picking the NEWEST
+                # approval_requested event from the accumulated trace; marking
+                # it FAILED here (the old behaviour) would strand a perfectly
+                # valid consent request.
+                task.status = LocalTaskStatus.WAITING_FOR_APPROVAL
+                task.error = result.failure_reason or "Awaiting user approval."
+                task.pending_approval_id = None
+                for evt in reversed(result.trace):
+                    if getattr(evt, "event_type", "") == "approval_requested" and getattr(evt, "data", None):
+                        task.pending_approval_id = evt.data.get("approval_id")
+                        break
+                self._emit_event(
+                    event_type=HostEventType.APPROVAL_REQUESTED,
+                    detail=f"Task '{task.task_id}' is waiting for further consent (approval: {task.pending_approval_id})",
+                    task_id=task.task_id,
+                    data={"approval_id": task.pending_approval_id},
+                )
             elif result.status == AgentStatus.STOPPED:
                 task.status = LocalTaskStatus.STOPPED
                 task.error = result.failure_reason or "Task execution was stopped."
@@ -783,6 +804,23 @@ class LocalAgentHost:
                     detail=f"Task '{task.task_id}' completed successfully after approval",
                     task_id=task.task_id,
                     data={"final_answer": result.final_answer},
+                )
+            elif result.status == AgentStatus.WAITING_FOR_APPROVAL:
+                # See resume_task: a resumed task may suspend again for a
+                # further approval (launch -> discovery -> the Phase 3b
+                # sequence). Re-surface it as pending, not FAILED.
+                task.status = LocalTaskStatus.WAITING_FOR_APPROVAL
+                task.error = result.failure_reason or "Awaiting user approval."
+                task.pending_approval_id = None
+                for evt in reversed(result.trace):
+                    if getattr(evt, "event_type", "") == "approval_requested" and getattr(evt, "data", None):
+                        task.pending_approval_id = evt.data.get("approval_id")
+                        break
+                self._emit_event(
+                    event_type=HostEventType.APPROVAL_REQUESTED,
+                    detail=f"Task '{task.task_id}' is waiting for further consent (approval: {task.pending_approval_id})",
+                    task_id=task.task_id,
+                    data={"approval_id": task.pending_approval_id},
                 )
             elif result.status == AgentStatus.STOPPED:
                 task.status = LocalTaskStatus.STOPPED

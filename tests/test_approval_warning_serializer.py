@@ -13,7 +13,8 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from app.tool_registry import (
-    ToolRegistry, build_set_ui_value_tool, build_ask_document_tool, Capabilities, RiskLevel,
+    ToolRegistry, build_set_ui_value_tool, build_ask_document_tool,
+    build_run_ui_sequence_tool, Capabilities, RiskLevel,
 )
 from app.permission_engine import PermissionEngine, PermissionPolicy
 from app.execution_boundary import ExecutionBoundary
@@ -27,6 +28,7 @@ def _client_and_approvals():
     registry = ToolRegistry()
     registry.register(build_set_ui_value_tool())
     registry.register(build_ask_document_tool())
+    registry.register(build_run_ui_sequence_tool())
 
     approval_manager = ApprovalManager()
     engine = PermissionEngine(PermissionPolicy.default(), approval_manager=approval_manager)
@@ -78,3 +80,58 @@ def test_list_approvals_also_attaches_warning():
     assert resp.status_code == 200, resp.text
     rows = resp.json()
     assert rows and rows[0]["approval_warning"] == "This REPLACES ALL existing text in the target field (it does not append)."
+
+
+# ---------------------------------------------------------------------------
+# Phase 3b follow-up: the "replace overwrites" caveat on a run_ui_sequence card
+# is shown ONLY when the sequence actually has a replace entry, and that entry
+# is marked.
+# ---------------------------------------------------------------------------
+def _seq_ref(name, control_type="button", app_label="Calculator"):
+    from app.desktop_input import make_reference
+    return make_reference({
+        "window_hwnd": 1, "element_pid": 2, "element_create_time": "t",
+        "process_image": "calculatorapp.exe", "runtime_id": [1, 2], "automation_id": "",
+        "name": name, "control_type": control_type, "app_label": app_label,
+    })
+
+
+def _seq_request(am, task_id, actions):
+    return am.create_request(
+        task_id=task_id, tool_name="run_ui_sequence", capability=Capabilities.DESKTOP_INPUT,
+        risk_level=RiskLevel.CRITICAL, arguments={"actions": actions}, reason="needs approval",
+    )
+
+
+def test_press_only_sequence_has_no_replace_warning():
+    client, am = _client_and_approvals()
+    req = _seq_request(am, "tseq1", [
+        {"reference": _seq_ref("Seven"), "action": "invoke"},
+        {"reference": _seq_ref("Plus"), "action": "invoke"},
+    ])
+    data = client.get(f"/api/v1/agent/approvals/{req.approval_id}").json()
+    # Always-true warning only; no "overwrites" caveat anywhere.
+    assert data["approval_warning"] == "This performs every listed action in order in the approved window."
+    assert "overwrite" not in data["approval_warning"].lower()
+    assert all("overwrite" not in line.lower() for line in data["sequence_preview"])
+    assert data["sequence_preview"] == ['Press "Seven" (in Calculator)', 'Press "Plus" (in Calculator)']
+
+
+def test_sequence_with_replace_shows_caveat_and_marks_that_entry():
+    client, am = _client_and_approvals()
+    req = _seq_request(am, "tseq2", [
+        {"reference": _seq_ref("Seven"), "action": "invoke"},
+        {"reference": _seq_ref("Text editor", control_type="document", app_label="Notepad"),
+         "action": "setvalue", "text": "hello"},
+    ])
+    data = client.get(f"/api/v1/agent/approvals/{req.approval_id}").json()
+    # The caveat appears now that a replace entry exists...
+    assert "overwrites ALL existing text" in data["approval_warning"]
+    assert data["approval_warning"].startswith("This performs every listed action in order")
+    # ...only the replace entry is marked; the press entry is not.
+    press_line, replace_line = data["sequence_preview"]
+    assert press_line == 'Press "Seven" (in Calculator)'
+    assert "overwrite" not in press_line.lower()
+    assert replace_line.startswith('Replace the text of "Text editor" with: ')
+    assert "overwrites ALL existing text in this field" in replace_line
+    assert "(in Notepad)" in replace_line

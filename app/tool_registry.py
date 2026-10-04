@@ -2500,6 +2500,101 @@ def build_set_ui_value_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+def build_run_ui_sequence_tool() -> NativeTool:
+    """
+    Phase 3b: executes an ordered list of reference-bound UI actions
+    (press / replace-text) in one allowlisted window, via the EXISTING,
+    unmodified app.desktop_input.run_sequence(). Each action names its
+    target by a signed discovery REFERENCE (not app_id/name) -- the
+    reference enters the action hash, and at execution each entry is
+    re-validated against its live window+element immediately before acting,
+    stopping on the first failure and reporting exactly which entries
+    completed. Refuses (never truncates) a list over the cap, and respects
+    max_tool_calls / max_runtime (the runtime supplies the remaining budget
+    via app.desktop_input.set_sequence_budget).
+
+    Capability DESKTOP_INPUT, risk CRITICAL -- a sequence is >= one single
+    action in power, so it inherits the same tier, opt-in flag, Windows-only
+    gate and hard deny floor. The deny floor is re-checked here
+    (pre_permission_check) against each reference's owning process image,
+    and again inside run_sequence's per-entry re-validation.
+    """
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.desktop_input import decode_reference
+        from app.desktop_input_safety import is_input_target_hard_denied
+
+        actions = arguments.get("actions")
+        if not isinstance(actions, list):
+            return False, ""
+        for a in actions:
+            ref = a.get("reference") if isinstance(a, dict) else None
+            if not isinstance(ref, str):
+                continue
+            try:
+                f = decode_reference(ref)  # bad refs are left for the handler to reject
+            except Exception:
+                continue
+            denied, reason = is_input_target_hard_denied(f.get("process_image", ""))
+            if denied:
+                return True, reason
+        return False, ""
+
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.desktop_input import run_sequence, _take_sequence_budget
+
+        actions = arguments.get("actions")
+        if not isinstance(actions, list) or not actions:
+            raise ToolInvocationError("actions must be a non-empty list.")
+        time_budget_s, max_entries = _take_sequence_budget()
+        result = run_sequence(actions, time_budget_s=time_budget_s, max_entries_by_calls=max_entries)
+        # A partial/failed sequence is a real, honest result (not an exception):
+        # it reports which entries completed. Surface it as the tool output.
+        return result
+
+    definition = ToolDefinition(
+        name="run_ui_sequence",
+        description=(
+            "Performs a short, ordered list of pre-approved UI actions (press a control, or "
+            "replace a field's text) in one approved application window, as a single approved "
+            "sequence. Each action targets a control by a 'reference' obtained from "
+            "list_window_controls. Takes 'actions': an ordered list of "
+            "{reference, action: 'invoke'|'setvalue', text (for setvalue only)}. Stops at the "
+            "first step that can't be validated and reports which completed."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "description": "Ordered list of actions to perform.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "reference": {"type": "string", "description": "Opaque control reference from list_window_controls."},
+                            "action": {"type": "string", "enum": ["invoke", "setvalue"]},
+                            "text": {"type": "string", "description": "Literal text to set (setvalue only; replaces all existing text)."},
+                        },
+                        "required": ["reference", "action"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["actions"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_INPUT,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_pre_check,
+        # Always-true part only. The "a replace step overwrites all existing
+        # text" caveat is relevant ONLY when the sequence actually contains a
+        # replace (setvalue) entry, so the /approvals serializer adds it
+        # conditionally and marks the specific entry -- it is not baked in here
+        # where it would show even for a press-only sequence.
+        approval_warning="This performs every listed action in order in the approved window.",
+    )
+    return NativeTool(definition, handler=handler)
+
+
 def build_read_unrestricted_file_tool() -> NativeTool:
     """
     Reads a single real file from ANYWHERE on the local filesystem -- not
@@ -2659,6 +2754,7 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
             registry.register(build_list_window_controls_tool(), overwrite=overwrite)
             registry.register(build_invoke_ui_element_tool(), overwrite=overwrite)
             registry.register(build_set_ui_value_tool(), overwrite=overwrite)
+            registry.register(build_run_ui_sequence_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()

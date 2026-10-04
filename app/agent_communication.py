@@ -595,6 +595,47 @@ def create_agent_api_router(
         except Exception:
             warning = None
         data["approval_warning"] = warning
+
+        # Phase 3b: for a run_ui_sequence approval, render a per-action
+        # preview from the SIGNED references themselves (describe_reference
+        # decodes name/control_type/app_label out of the HMAC'd token), never
+        # from any planner-supplied label. A forged/tampered token yields no
+        # describable fields, so it simply shows as unreadable here and is
+        # refused at execution -- the card can never show a trusted label for
+        # an untrusted target.
+        if data.get("tool_name") == "run_ui_sequence":
+            preview = []
+            has_replace = False
+            try:
+                from app.desktop_input import describe_reference
+                actions = (data.get("arguments") or {}).get("actions") or []
+                for a in actions:
+                    desc = describe_reference(a.get("reference", "")) if isinstance(a, dict) else {}
+                    target = desc.get("name") or desc.get("automation_id") or "(unreadable reference)"
+                    act = (a or {}).get("action")
+                    suffix = f" (in {desc['app_label']})" if desc.get("app_label") else ""
+                    if act == "setvalue":
+                        has_replace = True
+                        # Mark THIS entry as the overwriting one -- the caveat
+                        # rides on the specific step it applies to.
+                        label = (f"Replace the text of \"{target}\" with: {(a or {}).get('text', '')!r} "
+                                 f"— overwrites ALL existing text in this field{suffix}")
+                    elif act == "invoke":
+                        label = f"Press \"{target}\"{suffix}"
+                    else:
+                        label = f"{act}: \"{target}\"{suffix}"
+                    preview.append(label)
+            except Exception:
+                preview = []
+                has_replace = False
+            data["sequence_preview"] = preview
+            # The replace-overwrites caveat is shown ONLY when a replace entry
+            # is actually present; a press-only sequence keeps just the
+            # always-true "performs every listed action in order" warning.
+            if has_replace:
+                base = data.get("approval_warning") or ""
+                caveat = "A 'replace' step below overwrites ALL existing text in its field (marked)."
+                data["approval_warning"] = (f"{base} {caveat}".strip()) if base else caveat
         return data
 
     @router.get("/approvals")

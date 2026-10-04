@@ -26,6 +26,9 @@ export interface ApprovalRequestInfo {
   // Tool-defined, plain-language warning to show the human (joined from the
   // tool registry by the /approvals serializer; not part of the hashed artifact).
   approval_warning?: string | null;
+  // Phase 3b: for a run_ui_sequence approval, one human-facing line per action,
+  // rendered server-side from the SIGNED discovery references (not planner text).
+  sequence_preview?: string[] | null;
 }
 
 export interface ApprovalDecisionPayload {

@@ -44,11 +44,26 @@ password, not read-only, pattern supported). Any mismatch fails closed
 with TargetWindowChanged / TargetElementChanged and NEVER retargets.
 """
 
+import base64
+import hashlib
+import hmac
+import json
 import os
+import secrets
+import time
 
 import win32api
 import win32con
 import win32process
+
+# Per-process secret for signing discovery references (Phase 3b). Generated
+# fresh at import, held only in memory -- NEVER logged and NEVER put in any
+# tool output, description, or anything sent to the LLM. A reference minted
+# by one process cannot be verified by another (restart invalidates all
+# outstanding references), which is the intended lifetime: references are
+# only meant to survive within one task's discover->approve->act flow.
+_REFERENCE_SECRET = secrets.token_bytes(32)
+MAX_SEQUENCE_ENTRIES = 10
 
 
 # Control types the DISCOVERY tool may surface, split by how they are judged:
@@ -83,8 +98,73 @@ class TargetElementChanged(DesktopInputError):
 
 class AmbiguousTarget(DesktopInputError):
     """More than one live window of the allowlisted app is open -- an approval binds to the app,
-    not a specific window instance (until Phase 3b adds window references), so acting would
-    have to GUESS which window. Refuses instead of choosing. Nothing is sent."""
+    not a specific window instance, so acting would have to GUESS which window. For discovery
+    (which takes no reference) this still refuses. Reference-bearing sequence actions are NOT
+    ambiguous (the reference names a specific window by hwnd), so they do not hit this."""
+
+
+class BadReference(DesktopInputError):
+    """A discovery reference failed HMAC verification (forged/tampered) or could not be decoded."""
+
+
+class SequenceTooLong(DesktopInputError):
+    """A sequence exceeds MAX_SEQUENCE_ENTRIES -- refused, never truncated."""
+
+
+# ---------------------------------------------------------------------------
+# Signed discovery references (Phase 3b)
+# ---------------------------------------------------------------------------
+def make_reference(fields: dict) -> str:
+    """
+    Encodes an opaque, HMAC-signed reference string from a discovery
+    element's identity. `fields` carries window identity (window_hwnd,
+    element_pid, element_create_time, process_image), element identity
+    (runtime_id, automation_id, name, control_type) and the app's
+    allowlist label. The token is base64(json) + '.' + hex(HMAC) -- the
+    body is not secret (it is identity, not a credential), but the HMAC
+    means only this process can MINT a valid token, so a fabricated or
+    tampered reference fails verification before any window is touched.
+    """
+    body = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sig = hmac.new(_REFERENCE_SECRET, body, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(body).decode("ascii") + "." + sig
+
+
+def decode_reference(token: str) -> dict:
+    """Verifies the HMAC and returns the fields dict, or raises BadReference."""
+    if not isinstance(token, str) or "." not in token:
+        raise BadReference("reference is not a valid token string.")
+    b64, _, sig = token.rpartition(".")
+    try:
+        body = base64.urlsafe_b64decode(b64.encode("ascii"))
+    except Exception:
+        raise BadReference("reference body could not be decoded.")
+    expected = hmac.new(_REFERENCE_SECRET, body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        raise BadReference("reference signature is invalid (forged, tampered, or from a prior process).")
+    try:
+        return json.loads(body.decode("utf-8"))
+    except Exception:
+        raise BadReference("reference body is not valid JSON.")
+
+
+def describe_reference(token: str) -> dict:
+    """
+    Decodes a reference and returns the human-facing bits ONLY (name,
+    control_type, app_label) -- used server-side by the /approvals
+    serializer to render the sequence card from the signed token, never
+    from planner-supplied text. Returns {} if the token is invalid.
+    """
+    try:
+        f = decode_reference(token)
+        return {
+            "name": f.get("name", ""),
+            "automation_id": f.get("automation_id", ""),
+            "control_type": f.get("control_type", ""),
+            "app_label": f.get("app_label", ""),
+        }
+    except Exception:
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +232,47 @@ def _owning_image(element) -> str:
         return _resolve_image(element.CurrentProcessId)
     except Exception:
         return ""
+
+
+def _process_create_time(pid: int):
+    """
+    Stable string form of `pid`'s creation time, via GetProcessTimes --
+    identity only. Defeats PID reuse in references: a recycled PID has a
+    different creation time. Returns "" on failure (fails closed at the
+    reference check, since a token's create_time won't match "").
+    """
+    try:
+        h = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        try:
+            times = win32process.GetProcessTimes(h)
+        finally:
+            win32api.CloseHandle(h)
+        ct = times.get("CreationTime") if isinstance(times, dict) else None
+        return str(ct) if ct is not None else ""
+    except Exception:
+        return ""
+
+
+def _native_hwnd(el):
+    try:
+        return int(el.CurrentNativeWindowHandle)
+    except Exception:
+        return 0
+
+
+def _resolve_window_by_hwnd(iuia, UIA, hwnd: int):
+    """The live top-level window whose NativeWindowHandle == hwnd, or None. A reference pins a
+    specific window instance by hwnd, so (unlike discovery) this does not need single-instance."""
+    walker = iuia.CreateTreeWalker(iuia.CreateTrueCondition())
+    top = walker.GetFirstChildElement(iuia.GetRootElement())
+    while top:
+        try:
+            if _native_hwnd(top) == hwnd:
+                return top
+        except Exception:
+            pass
+        top = walker.GetNextSiblingElement(top)
+    return None
 
 
 def _matching_top_windows(iuia, UIA, process_image: str) -> list:
@@ -405,9 +526,11 @@ def list_actionable_controls(app_id: str) -> dict:
         )}
     window = windows[0]
 
+    win_hwnd = _native_hwnd(window)
     invokable = _invokable_type_ids(UIA)
     settable = _settable_type_ids(UIA)
-    controls = []
+    controls = []            # planner-facing (handles + metadata, NO tokens)
+    handle_references = {}    # runtime-only: handle -> signed reference token
     walker = iuia.CreateTreeWalker(iuia.CreateTrueCondition())
 
     stack = [window]
@@ -417,13 +540,32 @@ def list_actionable_controls(app_id: str) -> dict:
         while child and len(controls) < MAX_CONTROLS_RETURNED:
             try:
                 ct = child.CurrentControlType
-                include = ct in invokable or (ct in settable and _supports_writable_value(UIA, child))
+                settable_here = ct in settable and _supports_writable_value(UIA, child)
+                include = ct in invokable or settable_here
                 if include:
+                    handle = f"c{len(controls) + 1}"
+                    ctype = child.CurrentLocalizedControlType or str(ct)
+                    cname = (child.CurrentName or "")[:MAX_NAME_LEN]
+                    caid = child.CurrentAutomationId or ""
                     controls.append({
-                        "control_type": child.CurrentLocalizedControlType or str(ct),
-                        "name": (child.CurrentName or "")[:MAX_NAME_LEN],
-                        "automation_id": child.CurrentAutomationId or "",
+                        "handle": handle,
+                        "control_type": ctype,
+                        "name": cname,
+                        "automation_id": caid,
                         "is_enabled": bool(child.CurrentIsEnabled),
+                        "settable": bool(settable_here),
+                    })
+                    el_pid = child.CurrentProcessId
+                    handle_references[handle] = make_reference({
+                        "window_hwnd": win_hwnd,
+                        "element_pid": el_pid,
+                        "element_create_time": _process_create_time(el_pid),
+                        "process_image": entry["process_image"],
+                        "runtime_id": list(child.GetRuntimeId() or ()),
+                        "automation_id": caid,
+                        "name": child.CurrentName or "",
+                        "control_type": ctype,
+                        "app_label": entry["label"],
                     })
                 stack.append(child)
             except Exception:
@@ -435,6 +577,10 @@ def list_actionable_controls(app_id: str) -> dict:
         "app_id": app_id,
         "label": entry["label"],
         "process_image": entry["process_image"],
+        # Runtime-only handle->token map. The agent runtime pops this into
+        # task state and strips it so the planner NEVER sees a signed token
+        # (it works with the short handles in `controls`).
+        "_handle_references": handle_references,
         "count": len(controls),
         "controls": controls,
         "capped": len(controls) >= MAX_CONTROLS_RETURNED,
@@ -470,4 +616,182 @@ def set_value_element(app_id: str, text: str, automation_id: str = "", name: str
         "element_name": identity["name"],
         "element_automation_id": identity["automation_id"],
         "message": f"Replaced the contents of {label} in {identity['app_label']}.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3b: reference-bound sequence execution
+# ---------------------------------------------------------------------------
+# Per-call budget the runtime sets immediately before executing a sequence
+# step (the tool handler cannot read the runtime's context, so this is the
+# channel). Change 5: entries count against max_tool_calls and the runtime
+# deadline is checked before each entry -- the runtime computes the remaining
+# budget and the executor enforces it.
+_SEQUENCE_BUDGET = {}
+
+
+def set_sequence_budget(time_budget_s=None, max_entries=None):
+    _SEQUENCE_BUDGET["time_budget_s"] = time_budget_s
+    _SEQUENCE_BUDGET["max_entries"] = max_entries
+
+
+def _take_sequence_budget():
+    return _SEQUENCE_BUDGET.pop("time_budget_s", None), _SEQUENCE_BUDGET.pop("max_entries", None)
+
+
+def _revalidate_reference(token: str, kind: str):
+    """
+    Decode + verify a signed reference and re-resolve its EXACT window and
+    element live, confirming every identity field (hwnd, element pid +
+    creation time, owning image + deny floor, RuntimeId, AutomationId,
+    Name, ControlType) and the per-element gates (enabled, not password;
+    for setvalue: not read-only, supports ValuePattern, and the window has
+    at most one tab). Returns (element, pattern, label). Raises
+    BadReference / TargetWindowChanged / TargetElementChanged / AmbiguousTarget
+    on any mismatch -- nothing is acted on.
+    """
+    from app.desktop_input_safety import is_input_target_hard_denied
+
+    f = decode_reference(token)  # raises BadReference if forged/tampered
+    iuia, UIA = _uia()
+
+    window = _resolve_window_by_hwnd(iuia, UIA, f["window_hwnd"])
+    if window is None:
+        raise TargetWindowChanged(f"The referenced window (hwnd={f['window_hwnd']}) is gone. Nothing was sent.")
+
+    if kind == "setvalue":
+        n_tabs = _count_tab_items(iuia, UIA, window)
+        if n_tabs is None or n_tabs > 1:
+            raise AmbiguousTarget(
+                f"The referenced window has {'an uncertain number of' if n_tabs is None else n_tabs} tabs; "
+                f"set_ui_value refuses to write with more than one tab. Nothing was sent."
+            )
+
+    try:
+        win_class = window.CurrentClassName or ""
+    except Exception:
+        win_class = ""
+
+    el = _find_element(iuia, UIA, window, f.get("automation_id", ""), f.get("name", ""))
+    if el is None:
+        raise TargetElementChanged("The referenced element is no longer present. Nothing was sent.")
+
+    # Exact identity match against the signed token.
+    if list(el.GetRuntimeId() or ()) != list(f.get("runtime_id") or []):
+        raise TargetElementChanged("The referenced element's RuntimeId changed (stale reference). Nothing was sent.")
+    if (el.CurrentAutomationId or "") != f.get("automation_id", ""):
+        raise TargetElementChanged("The referenced element's AutomationId no longer matches. Nothing was sent.")
+    if (el.CurrentName or "") != f.get("name", ""):
+        raise TargetElementChanged("The referenced element's Name no longer matches. Nothing was sent.")
+
+    live_image = _owning_image(el)
+    denied, reason = is_input_target_hard_denied(live_image, win_class)
+    if denied:
+        raise TargetElementChanged(f"The referenced target is hard-denied at action time: {reason} Nothing was sent.")
+    if live_image != f.get("process_image"):
+        raise TargetElementChanged("The referenced element's owning process no longer matches. Nothing was sent.")
+    if _resolve_image(el.CurrentProcessId) and _process_create_time(el.CurrentProcessId) != f.get("element_create_time"):
+        raise TargetElementChanged("The referenced process was replaced (creation time differs). Nothing was sent.")
+
+    try:
+        if not bool(el.CurrentIsEnabled):
+            raise TargetElementChanged("The referenced element is disabled at action time. Nothing was sent.")
+    except TargetElementChanged:
+        raise
+    except Exception:
+        raise TargetElementChanged("Could not confirm the referenced element is enabled. Nothing was sent.")
+
+    if _is_password(UIA, el):
+        raise TargetElementChanged("The referenced element is (or became) a password field -- refusing input.")
+
+    if kind == "invoke":
+        raw = el.GetCurrentPattern(UIA.UIA_InvokePatternId)
+        if not raw:
+            raise TargetElementChanged("The referenced element does not support Invoke. Nothing was sent.")
+        pattern = raw.QueryInterface(UIA.IUIAutomationInvokePattern)
+    elif kind == "setvalue":
+        raw = el.GetCurrentPattern(UIA.UIA_ValuePatternId)
+        if not raw:
+            raise TargetElementChanged("The referenced field does not support SetValue. Nothing was sent.")
+        pattern = raw.QueryInterface(UIA.IUIAutomationValuePattern)
+        try:
+            if bool(pattern.CurrentIsReadOnly):
+                raise TargetElementChanged("The referenced field is read-only. Nothing was sent.")
+        except TargetElementChanged:
+            raise
+        except Exception:
+            raise TargetElementChanged("Could not confirm the referenced field is writable. Nothing was sent.")
+    else:
+        raise DesktopInputError(f"internal: unknown action kind {kind!r}")
+
+    label = (f.get("name") or f.get("automation_id") or "element")
+    return el, pattern, f"{label} in {f.get('app_label', '')}".strip()
+
+
+def run_sequence(actions: list, time_budget_s: float = None, max_entries_by_calls: int = None) -> dict:
+    """
+    Executes an ordered list of reference-bound actions, re-validating each
+    immediately before acting, stopping on the FIRST failure, and reporting
+    exactly which entries completed. Each entry:
+      {"reference": <token>, "action": "invoke"|"setvalue", "text": <str?>}
+
+    Refuses (never truncates) a list longer than MAX_SEQUENCE_ENTRIES.
+    `time_budget_s` (remaining runtime) and `max_entries_by_calls` (remaining
+    tool-call budget) come from the runtime; hitting either stops the
+    sequence mid-way and is reported like any other partial completion.
+    """
+    if not isinstance(actions, list) or not actions:
+        raise DesktopInputError("actions must be a non-empty list.")
+    if len(actions) > MAX_SEQUENCE_ENTRIES:
+        raise SequenceTooLong(
+            f"This sequence has {len(actions)} steps, more than the maximum of {MAX_SEQUENCE_ENTRIES}. "
+            f"Refused (not truncated) -- split it into smaller approved sequences."
+        )
+
+    start = time.perf_counter()
+    completed = []
+    for i, entry in enumerate(actions):
+        # Bounded limits checked BEFORE each entry (change 5).
+        if max_entries_by_calls is not None and i >= max_entries_by_calls:
+            return _seq_result(False, completed, i, len(actions),
+                               f"Stopped before step {i + 1}: per-task tool-call limit reached.")
+        if time_budget_s is not None and (time.perf_counter() - start) > time_budget_s:
+            return _seq_result(False, completed, i, len(actions),
+                               f"Stopped before step {i + 1}: per-task time limit reached.")
+
+        action = entry.get("action")
+        token = entry.get("reference")
+        if action not in ("invoke", "setvalue"):
+            return _seq_result(False, completed, i, len(actions),
+                               f"Stopped at step {i + 1}: unknown action {action!r}.")
+        try:
+            if action == "invoke":
+                el, pattern, label = _revalidate_reference(token, kind="invoke")
+                pattern.Invoke()
+                completed.append(f"Pressed {label}")
+            else:
+                text = entry.get("text")
+                if not isinstance(text, str):
+                    return _seq_result(False, completed, i, len(actions),
+                                       f"Stopped at step {i + 1}: setvalue requires literal 'text'.")
+                el, pattern, label = _revalidate_reference(token, kind="setvalue")
+                pattern.SetValue(text)
+                completed.append(f"Replaced the contents of {label}")
+        except DesktopInputError as e:
+            return _seq_result(False, completed, i, len(actions), f"Stopped at step {i + 1}: {e}")
+        time.sleep(0.15)  # let each UIA action settle before the next
+
+    return _seq_result(True, completed, len(actions), len(actions), "Sequence completed.")
+
+
+def _seq_result(success: bool, completed: list, stopped_at_index: int, total: int, message: str) -> dict:
+    return {
+        "success": success,
+        "entries_total": total,
+        "entries_executed": len(completed),
+        "stopped_at_step": None if success else stopped_at_index + 1,
+        "completed": completed,
+        "message": (message if success else message)
+                   + (f" Completed {len(completed)}/{total}: " + "; ".join(completed) + "." if completed else
+                      (" No steps were executed." if not success else "")),
     }

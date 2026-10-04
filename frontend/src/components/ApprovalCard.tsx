@@ -118,6 +118,21 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
           </div>
         )}
 
+        {/* Phase 3b: for a run_ui_sequence approval, the exact ordered list of
+            actions, each line rendered server-side from the SIGNED discovery
+            reference (never from planner-supplied text). Approving authorizes
+            precisely these steps, in this order. */}
+        {approval.sequence_preview && approval.sequence_preview.length > 0 && (
+          <div className="approval-field">
+            <span className="field-label">Actions to perform (in order):</span>
+            <ol className="approval-sequence-list">
+              {approval.sequence_preview.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ol>
+          </div>
+        )}
+
         <div className="approval-field">
           <span className="field-label">Reason:</span>
           <span className="field-value reason-text">{approval.reason}</span>

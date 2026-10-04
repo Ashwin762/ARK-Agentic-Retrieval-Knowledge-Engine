@@ -33,6 +33,12 @@ from app.tool_registry import ToolRegistry, ToolDefinition
 from app.permission_engine import Decision
 from app.execution_boundary import ExecutionBoundary, ExecutionResult, ExecutionRequest
 
+# Phase 3b desktop-input sequence tools (referenced by name only; importing
+# the tool modules here is unnecessary and would couple planning to pywin32).
+_DISCOVERY_TOOL = "list_window_controls"
+_SEQUENCE_TOOL = "run_ui_sequence"
+_MAX_SEQUENCE_ENTRIES = 10
+
 
 # =============================================================================
 # 1. State Machine & Status Enum
@@ -534,7 +540,14 @@ class AgentRuntime:
             "steps needed for the intended, successful path. If a tool step genuinely fails when "
             "it runs, that is handled automatically afterward by re-planning with the real error -- "
             "never by a contingency step you write into the plan in advance, which could end up "
-            "running (and being shown to the user) even after the step before it actually succeeded."
+            "running (and being shown to the user) even after the step before it actually succeeded.\n"
+            "8. Desktop UI input: if the goal needs pressing buttons or typing into an app's window, "
+            "the ONLY steps you may plan are (optionally) launch_application, then list_window_controls "
+            "to inspect the window. STOP THERE -- do NOT plan invoke_ui_element, set_ui_value or "
+            "run_ui_sequence steps yourself, and do not guess control names or ids. After "
+            "list_window_controls runs, the concrete input actions are planned automatically from the "
+            "controls it actually returns. Any input steps you write after a list_window_controls step "
+            "will be discarded."
         )
 
         user_content = (
@@ -595,12 +608,163 @@ class AgentRuntime:
         if not steps:
             raise AgentPlanningError("Plan contained zero executable steps.")
 
+        # Phase 3b: an initial plan STOPS AT DISCOVERY. If it contains a
+        # list_window_controls step, every step after the first such one is
+        # discarded and never executed -- the concrete input actions are
+        # built AFTER discovery succeeds, from the references it actually
+        # returned (see _maybe_plan_sequence), not guessed up front. No-op
+        # for every plan that doesn't contain discovery.
+        for idx, st in enumerate(steps):
+            if st.tool_name == _DISCOVERY_TOOL:
+                steps = steps[: idx + 1]
+                break
+
         return AgentPlan(
             goal=goal,
             steps=steps,
             summary=parsed.get("summary", f"Plan for {goal}"),
             replan_count=replan_count,
         )
+
+    def _plan_ui_sequence(self, goal: str, controls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Phase 3b constrained sequence-planning call: given the goal and the
+        actionable controls discovery actually returned (handles + metadata,
+        NEVER signed tokens), produce an ordered list of concrete actions,
+        each naming a control by its short HANDLE. Literal text only. The
+        runtime -- not the planner -- expands handles into signed references
+        and enforces the cap, so the planner cannot invent a target.
+        """
+        listing = "\n".join(
+            f"  {c.get('handle')}: {c.get('control_type')} \"{c.get('name')}\""
+            f"{' [settable]' if c.get('settable') else ''}"
+            f"{'' if c.get('is_enabled', True) else ' [disabled]'}"
+            for c in controls
+        )
+        system_prompt = (
+            "You turn a goal into a short ordered list of UI actions on controls that were just "
+            "discovered in one application window. Use ONLY the control handles listed. For a "
+            "button/menu item use {\"handle\": \"c3\", \"action\": \"invoke\"}. For a settable "
+            "field use {\"handle\": \"c5\", \"action\": \"setvalue\", \"text\": \"literal text\"} "
+            "(this REPLACES all its text). Rules: use only listed handles; literal text only (no "
+            "placeholders); keep it minimal and correctly ordered; at most "
+            f"{_MAX_SEQUENCE_ENTRIES} actions. Respond with ONLY JSON: "
+            "{\"actions\": [ ... ]}."
+        )
+        user_content = f"Goal: {goal}\n\nDiscovered controls:\n{listing}"
+        llm = self._get_llm("planning", text_length=len(user_content))
+        response = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_content)])
+        raw = response.content if hasattr(response, "content") else str(response)
+        parsed = self._extract_json(raw)
+        if not parsed or not isinstance(parsed, dict) or not isinstance(parsed.get("actions"), list):
+            raise AgentPlanningError(f"Sequence planner did not return an 'actions' list: {parsed}")
+        actions = []
+        for a in parsed["actions"]:
+            if not isinstance(a, dict):
+                continue
+            entry = {"handle": str(a.get("handle", "")).strip(), "action": a.get("action")}
+            if entry["action"] == "setvalue":
+                entry["text"] = a.get("text", "")
+            actions.append(entry)
+        return actions
+
+    def _maybe_plan_sequence(self, goal: str, discovery_obs: "AgentObservation") -> Optional["AgentStep"]:
+        """
+        If `discovery_obs` is a successful list_window_controls observation,
+        plan a concrete action sequence from the references it returned and
+        return a run_ui_sequence AgentStep with FULL signed references in its
+        arguments (so they enter the action hash). Over the cap or an
+        unknown handle -> a no-tool step reporting the refusal (never
+        truncates, never acts). Returns None when there is nothing to do
+        (not a discovery obs, discovery failed, or planning produced nothing).
+
+        Strips the runtime-only `_handle_references` map out of the stored
+        observation so no signed token is ever shown to the planner or the UI.
+        """
+        if discovery_obs is None or discovery_obs.tool_name != _DISCOVERY_TOOL or not discovery_obs.success:
+            return None
+        output = discovery_obs.output
+        if not isinstance(output, dict) or not output.get("success"):
+            return None
+
+        handle_refs = output.pop("_handle_references", {}) or {}
+        controls = output.get("controls", []) or []
+        if not controls:
+            return None
+
+        try:
+            actions = self._plan_ui_sequence(goal, controls)
+        except Exception as e:
+            return AgentStep(step_id="seq", description=f"Could not plan actions from the discovered controls: {e}",
+                             tool_name=None, arguments={}, expected_outcome="")
+
+        if not actions:
+            return None
+        if len(actions) > _MAX_SEQUENCE_ENTRIES:
+            return AgentStep(
+                step_id="seq",
+                description=(f"The planned action sequence has {len(actions)} steps, more than the "
+                            f"limit of {_MAX_SEQUENCE_ENTRIES}. Refused (not truncated)."),
+                tool_name=None, arguments={}, expected_outcome="",
+            )
+
+        expanded = []
+        for a in actions:
+            ref = handle_refs.get(a.get("handle"))
+            if not ref:
+                return AgentStep(
+                    step_id="seq",
+                    description=(f"The planned sequence referenced a control handle "
+                                f"({a.get('handle')!r}) that was not in this discovery result. Refused."),
+                    tool_name=None, arguments={}, expected_outcome="",
+                )
+            e = {"reference": ref, "action": a["action"]}
+            if a["action"] == "setvalue":
+                e["text"] = a.get("text", "")
+            expanded.append(e)
+
+        return AgentStep(
+            step_id="seq",
+            description=f"Perform {len(expanded)} approved UI action(s) in sequence.",
+            tool_name=_SEQUENCE_TOOL,
+            arguments={"actions": expanded},
+            expected_outcome="The approved UI actions are performed in order.",
+        )
+
+    def _set_sequence_budget_if_needed(self, step: "AgentStep", tool_calls_count: int, start_time: float) -> None:
+        """Before executing a run_ui_sequence step, hand the executor the remaining
+        tool-call and time budget (change 5). No-op for every other tool. Lazy import:
+        desktop_input pulls in pywin32, and a sequence step only ever exists on Windows
+        with the flag set."""
+        if step is None or step.tool_name != _SEQUENCE_TOOL:
+            return
+        try:
+            from app import desktop_input
+            remaining_calls = max(0, self.limits.max_tool_calls - (tool_calls_count - 1))
+            remaining_time = max(0.0, self.limits.max_runtime_seconds - (time.perf_counter() - start_time))
+            desktop_input.set_sequence_budget(time_budget_s=remaining_time, max_entries=remaining_calls)
+        except Exception:
+            pass
+
+    def _after_pending_step(self, step, obs, goal, plan, trace, tool_calls_count, replans_count):
+        """Phase 3b post-processing after a step completes successfully:
+        (a) count each executed sequence entry against max_tool_calls;
+        (b) after discovery succeeds, plan the concrete sequence and append it.
+        No-op for every non-desktop-input step -- existing flows are unchanged."""
+        if step.tool_name == _SEQUENCE_TOOL and obs.success and isinstance(obs.output, dict):
+            tool_calls_count += max(0, int(obs.output.get("entries_executed", 1) or 1) - 1)
+        if step.tool_name == _DISCOVERY_TOOL and obs.success and replans_count < self.limits.max_replans:
+            seq_step = self._maybe_plan_sequence(goal, obs)
+            if seq_step is not None:
+                plan.steps.append(seq_step)
+                replans_count += 1
+                trace.append(AgentTraceEvent(
+                    state=AgentStatus.REPLANNING,
+                    event_type="replan_created",
+                    detail=f"Planned UI action sequence from discovery (step '{seq_step.step_id}', tool={seq_step.tool_name})",
+                    data={"step_id": seq_step.step_id, "tool_name": seq_step.tool_name},
+                ))
+        return tool_calls_count, replans_count
 
     def _extract_json(self, text: str) -> Optional[Dict[str, Any]]:
         """Defensively extracts JSON dictionary from model response."""
@@ -1434,6 +1598,7 @@ class AgentRuntime:
             data={"tool_name": pending_step.tool_name, "arguments": pending_step.arguments, "approval_id": approval_id},
         ))
 
+        self._set_sequence_budget_if_needed(pending_step, tool_calls_count, start_time)
         exec_result: ExecutionResult = self.execution_boundary.execute(
             tool_name=pending_step.tool_name,
             arguments=pending_step.arguments,
@@ -1470,6 +1635,8 @@ class AgentRuntime:
             )
 
         pending_step.status = "completed"
+        tool_calls_count, replans_count = self._after_pending_step(
+            pending_step, obs, goal, plan, trace, tool_calls_count, replans_count)
 
         # Check runtime deadline after step
         elapsed = time.perf_counter() - start_time
@@ -1813,6 +1980,7 @@ class AgentRuntime:
             data={"tool_name": pending_step.tool_name, "arguments": pending_step.arguments, "approval_id": approval_id},
         ))
 
+        self._set_sequence_budget_if_needed(pending_step, tool_calls_count, start_time)
         exec_result: ExecutionResult = await self.execution_boundary.execute_async(
             tool_name=pending_step.tool_name,
             arguments=pending_step.arguments,
@@ -1849,6 +2017,8 @@ class AgentRuntime:
             )
 
         pending_step.status = "completed"
+        tool_calls_count, replans_count = self._after_pending_step(
+            pending_step, obs, goal, plan, trace, tool_calls_count, replans_count)
 
         # Check runtime deadline after step
         elapsed = time.perf_counter() - start_time
