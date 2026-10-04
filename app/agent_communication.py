@@ -608,12 +608,18 @@ def create_agent_api_router(
             has_replace = False
             try:
                 from app.desktop_input import describe_reference
+                # Phase 4: the element Name / AutomationId / app label decoded from
+                # the signed token are attacker-controllable UI text. Neutralize the
+                # DISPLAYED copy (collapse newlines/control chars, cap length) so an
+                # element named to look like a "SYSTEM:" instruction renders as one
+                # inert line on the human's card. The signed token is unchanged.
+                from app.agent_runtime import _neutralize_untrusted_label as _neut
                 actions = (data.get("arguments") or {}).get("actions") or []
                 for a in actions:
                     desc = describe_reference(a.get("reference", "")) if isinstance(a, dict) else {}
-                    target = desc.get("name") or desc.get("automation_id") or "(unreadable reference)"
+                    target = _neut(desc.get("name") or desc.get("automation_id") or "(unreadable reference)")
                     act = (a or {}).get("action")
-                    suffix = f" (in {desc['app_label']})" if desc.get("app_label") else ""
+                    suffix = f" (in {_neut(desc['app_label'])})" if desc.get("app_label") else ""
                     if act == "setvalue":
                         has_replace = True
                         # Mark THIS entry as the overwriting one -- the caveat
