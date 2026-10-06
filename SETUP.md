@@ -90,6 +90,39 @@ interrupt it.
   pip install pywin32
   ```
 
+## Optional: Browser Automation (Phase 5, read-only slice)
+
+ARK can optionally drive a dedicated, sandboxed, throwaway Chromium browser to navigate to a
+URL and read a page's content — never your real browser, never your real cookies/logins. This
+is opt-in and off by default; skip this section unless you intend to use it.
+
+1. Install the Python package (already pinned in `requirements.txt`, Windows-only marker):
+   ```
+   pip install -r requirements.txt
+   ```
+   This installs `playwright` itself, but **not** the actual browser binary.
+   `playwright`'s package bundles a **Node.js driver** inside the wheel — a second language
+   runtime living in this project's dependency tree, not just a thin Python binding.
+2. Download the Chromium browser binary (one-time, requires internet):
+   ```
+   playwright install chromium
+   ```
+   This downloads **~150 MB** (the Chromium build itself, plus a headless-shell variant and
+   FFmpeg) into `%LOCALAPPDATA%\ms-playwright\`. It is **not** part of `pip install` and is
+   never triggered automatically — run it explicitly once.
+3. Set the opt-in flag for the server process, and edit the (empty-by-default) domain
+   allowlist before anything will actually navigate:
+   ```
+   set ARK_ALLOW_BROWSER=1
+   ```
+   Add the domain(s) you want ARK allowed to visit to `config/browser_allowed_domains.json`
+   (e.g. `"example.com"`). With an empty allowlist, `browser_navigate` refuses every request —
+   there is no "open browsing" mode.
+
+Without `ARK_ALLOW_BROWSER` set, the three browser tools (`browser_navigate`,
+`browser_discover`, `browser_read_page`) never register at all — nothing on the agent's
+callable surface to invoke, gate, or deny. This slice is read-only (no click/type).
+
 ## Optional: Running Against a Local Ollama Server Instead of Groq
 
 ARK includes a second LLM provider implementation for [Ollama](https://ollama.com/), for

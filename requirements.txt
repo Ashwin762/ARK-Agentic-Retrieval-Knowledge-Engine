@@ -13,6 +13,18 @@ matplotlib==3.10.7
 mcp==1.29.0
 pywin32==312; sys_platform == 'win32'
 comtypes==1.4.17; sys_platform == 'win32'
+# Phase 5 (read-only slice): controlled, sandboxed browser automation.
+# playwright's own wheel bundles a Node.js driver (not pure-Python); on
+# Windows it ships as a single ABI-agnostic py3-none-win_amd64 wheel, so it
+# is NOT blocked by the Python version the way a compiled extension would
+# be. Its one compiled dependency, greenlet, is pinned to a version
+# confirmed to have a win_amd64 wheel for this project's Python. Installing
+# this package does NOT download the actual Chromium browser binary -- run
+# `playwright install chromium` once after `pip install -r requirements.txt`
+# (see SETUP.md for the real download size and what it does).
+playwright==1.63.0; sys_platform == 'win32'
+greenlet==3.5.6; sys_platform == 'win32'
+pyee==13.0.1; sys_platform == 'win32'
 groq==0.37.1
 pandas==3.0.5
 tabulate==0.10.0

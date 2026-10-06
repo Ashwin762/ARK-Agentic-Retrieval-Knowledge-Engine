@@ -395,6 +395,7 @@ class PermissionPolicy:
                 Capabilities.DESKTOP_LAUNCH_APP,
                 Capabilities.DESKTOP_UI_QUERY,
                 Capabilities.DESKTOP_INPUT,
+                Capabilities.BROWSER_CONTROL,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
             },
             denied_capabilities={
