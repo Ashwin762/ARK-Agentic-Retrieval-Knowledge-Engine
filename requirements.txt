@@ -25,6 +25,22 @@ comtypes==1.4.17; sys_platform == 'win32'
 playwright==1.63.0; sys_platform == 'win32'
 greenlet==3.5.6; sys_platform == 'win32'
 pyee==13.0.1; sys_platform == 'win32'
+# Voice interface: local wake-word detection (openwakeword, ONNX inference,
+# no cloud call per detection -- see app/voice_wake.py), bounded mic capture
+# (sounddevice), and local offline TTS (pyttsx3 -> Windows SAPI5, reusing
+# the pywin32/comtypes already pinned above). openwakeword's own real
+# transitive COMPILED dependencies are pinned explicitly here too
+# (onnxruntime, scipy, scikit-learn) since those -- not openwakeword's own
+# pure-Python wheel -- are the ones with real platform/Python-version wheel
+# risk, confirmed to have win_amd64 wheels for this project's Python before
+# being added. Installing these does NOT download the wake-word model
+# files themselves -- run `python -m app.voice_setup` once (see SETUP.md).
+openwakeword==0.6.0; sys_platform == 'win32'
+onnxruntime==1.30.0; sys_platform == 'win32'
+scipy==1.18.1; sys_platform == 'win32'
+scikit-learn==1.9.0; sys_platform == 'win32'
+sounddevice==0.5.6; sys_platform == 'win32'
+pyttsx3==2.99; sys_platform == 'win32'
 groq==0.37.1
 pandas==3.0.5
 tabulate==0.10.0

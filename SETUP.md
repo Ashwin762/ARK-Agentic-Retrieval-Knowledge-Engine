@@ -123,6 +123,45 @@ Without `ARK_ALLOW_BROWSER` set, the three browser tools (`browser_navigate`,
 `browser_discover`, `browser_read_page`) never register at all — nothing on the agent's
 callable surface to invoke, gate, or deny. This slice is read-only (no click/type).
 
+## Optional: Voice Interface (wake word + speech in/out)
+
+A separate local process (`app/voice_client.py`) that talks to this same backend exactly as
+the web frontend does — a second client of the loopback-only agent API, not a new capability.
+Off by default; skip this section unless you intend to use it.
+
+1. Install the Python packages (already pinned in `requirements.txt`, Windows-only markers):
+   ```
+   pip install -r requirements.txt
+   ```
+   This installs `openwakeword` (local wake-word scoring) plus its real compiled dependencies
+   (`onnxruntime`, `scipy`, `scikit-learn`), `sounddevice` (microphone capture), and `pyttsx3`
+   (local text-to-speech via Windows SAPI5). **None of this downloads the actual wake-word
+   model files.**
+2. Download the wake-word model files (one-time, confirmed live to be **~8 MB**: the
+   `hey_jarvis` keyword model plus its shared embedding/melspectrogram/VAD support models,
+   both ONNX and TFLite variants):
+   ```
+   python -m app.voice_setup
+   ```
+   `app/voice_client.py` will also run this automatically on first startup if the files are
+   missing — loudly (a printed/spoken message first), never silently.
+3. Start the backend normally, then in a separate terminal:
+   ```
+   python -m app.voice_client
+   ```
+   Say **"Hey Jarvis"** (the shipped wake word — a genuinely custom "Hey ARK" model is
+   deliberately deferred, not half-built; see the design report) or press **SPACE** in that
+   console window (push-to-talk, works independently of the wake word) to issue a command.
+
+**The safety rule that matters most:** a spoken "yes" is accepted as consent only for LOW and
+MEDIUM risk approvals. For CRITICAL and HIGH risk approvals, voice announces the request for
+awareness but never accepts a spoken decision — you must click the approval card on screen.
+This is enforced in code (`app/voice_approval.accepts_spoken_consent`), not just worded this
+way in a prompt.
+
+Voice holds no capability the web client lacks: every action a spoken command triggers still
+goes through the exact same routing, planning, and ASK/DENY/approval gate a typed message does.
+
 ## Optional: Running Against a Local Ollama Server Instead of Groq
 
 ARK includes a second LLM provider implementation for [Ollama](https://ollama.com/), for
