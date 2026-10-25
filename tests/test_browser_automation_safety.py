@@ -198,13 +198,16 @@ def test_navigate_never_calls_goto_when_preflight_refuses(monkeypatch):
     denied_target = "https://denied.example/x"
     fake_ctx = FakeContext({start: FakeAPIResponse(302, headers={"location": denied_target})})
 
-    async def fake_ensure_page():
+    async def fake_ensure_page_async():
         return fake_page
 
-    monkeypatch.setattr(ba, "_ensure_page", fake_ensure_page)
+    monkeypatch.setattr(ba, "_ensure_page_async", fake_ensure_page_async)
     monkeypatch.setattr(ba, "_context", fake_ctx)
 
-    result = asyncio.run(ba.navigate(start))
+    # navigate() is a plain sync function now (consolidation-pass fix) --
+    # dispatches onto the persistent background loop internally; called
+    # directly, no asyncio.run() wrapper (it isn't a coroutine any more).
+    result = ba.navigate(start)
     assert result["success"] is False
     assert "refused" in result["error"].lower()
     assert goto_calls == [], "goto() must never be called once the pre-flight chain is refused"

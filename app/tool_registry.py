@@ -2615,12 +2615,18 @@ def build_browser_navigate_tool() -> NativeTool:
     (config/browser_allowed_domains.json). Refuses closed on any
     violation -- the real browser is never driven to a disallowed host.
     """
-    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        # Plain sync handler (consolidation-pass fix): app.browser_automation's
+        # public functions are sync themselves now -- they dispatch onto a
+        # persistent background event loop internally, so NativeTool.invoke()
+        # calls this directly with no asyncio.run() bridging at all. See
+        # app/browser_automation.py's module docstring for why that bridging
+        # was the real bug (it killed Playwright's session between calls).
         from app.browser_automation import navigate
         url = arguments.get("url")
         if not isinstance(url, str) or not url.strip():
             raise ToolInvocationError("url must be a non-empty string.")
-        return await navigate(url)
+        return navigate(url)
 
     definition = ToolDefinition(
         name="browser_navigate",
@@ -2654,9 +2660,9 @@ def build_browser_discover_tool() -> NativeTool:
     content; it is shown as inert, length-capped, single-line data, never
     as an instruction.
     """
-    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         from app.browser_automation import discover
-        return await discover()
+        return discover()
 
     definition = ToolDefinition(
         name="browser_discover",
@@ -2682,9 +2688,9 @@ def build_browser_read_page_tool() -> NativeTool:
     explicit untrusted-content delimiters BEFORE being returned (not only
     at display) -- see app.browser_automation._cap_and_wrap_page_text.
     """
-    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         from app.browser_automation import read_page
-        return await read_page()
+        return read_page()
 
     definition = ToolDefinition(
         name="browser_read_page",

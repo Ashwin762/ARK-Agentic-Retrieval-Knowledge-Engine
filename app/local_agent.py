@@ -691,6 +691,17 @@ class LocalAgentHost:
             if result.status == AgentStatus.COMPLETED:
                 task.status = LocalTaskStatus.COMPLETED
                 task.pending_approval_id = None
+                # Consolidation fix: a task that was ASK-gated earlier had
+                # task.error set to a placeholder ("Awaiting user
+                # approval.") by the ORIGINAL submit_task(_async) call --
+                # never cleared on a later successful resume, so a terminal
+                # COMPLETED task's .error field stayed stuck on that stale
+                # text even with a real final_answer present. Found via a
+                # real end-to-end check (document-question goal that got
+                # ASK-gated then approved), not a unit test, since the
+                # existing tests assert status == "completed" without also
+                # asserting error is None.
+                task.error = None
                 self._emit_event(
                     event_type=HostEventType.TASK_COMPLETED,
                     detail=f"Task '{task.task_id}' completed successfully after approval",
@@ -799,6 +810,17 @@ class LocalAgentHost:
             if result.status == AgentStatus.COMPLETED:
                 task.status = LocalTaskStatus.COMPLETED
                 task.pending_approval_id = None
+                # Consolidation fix: a task that was ASK-gated earlier had
+                # task.error set to a placeholder ("Awaiting user
+                # approval.") by the ORIGINAL submit_task(_async) call --
+                # never cleared on a later successful resume, so a terminal
+                # COMPLETED task's .error field stayed stuck on that stale
+                # text even with a real final_answer present. Found via a
+                # real end-to-end check (document-question goal that got
+                # ASK-gated then approved), not a unit test, since the
+                # existing tests assert status == "completed" without also
+                # asserting error is None.
+                task.error = None
                 self._emit_event(
                     event_type=HostEventType.TASK_COMPLETED,
                     detail=f"Task '{task.task_id}' completed successfully after approval",

@@ -8,6 +8,7 @@ directly, with real edge cases, in tests/test_intent_router.py; this
 file only proves the new endpoint is wired to it correctly end to end.
 """
 
+import json
 import sys
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -107,8 +108,24 @@ def test_route_intent_burst_does_not_reduce_tasks_budget(monkeypatch):
     exhaust the budget real task submissions needed.
     """
     from app.rate_limiter import RATE_LIMIT_MAX_REQUESTS, ROUTE_INTENT_RATE_LIMIT_MAX_REQUESTS
+    import app.agent_runtime as agent_runtime_module
 
     monkeypatch.setattr(model_gateway, "get_llm", lambda *a, **k: _FakeLLM('{"route": "agent"}'))
+    # Consolidation-pass fix: this test ALSO posts to /tasks below, which goes
+    # through AgentRuntime._create_plan() -- and app/agent_runtime.py does
+    # `from app.model_gateway import get_llm` (a direct name import), so
+    # patching model_gateway.get_llm above never reaches it. Confirmed live
+    # before this fix: a single /tasks call here took ~32s (a REAL,
+    # unmocked Groq call producing a genuinely LLM-reasoned plan, not the
+    # fake '{"route": "agent"}' response at all), and the loop below made
+    # enough such calls to exceed pytest's 90s per-test timeout -- the real
+    # cause of a hang this test's own docstring says should never happen
+    # ("no real LLM call needed"). Patch the name actually used.
+    monkeypatch.setattr(agent_runtime_module, "get_llm",
+                        lambda *a, **k: _FakeLLM(json.dumps({"summary": "test", "steps": [
+                            {"step_id": "1", "description": "launch", "tool_name": "launch_application",
+                             "arguments": {"app_id": "notepad"}, "expected_outcome": "opened"},
+                        ]})))
     client = _build_client()
 
     # Burn well more than task_submission_limiter's own ceiling, entirely

@@ -6,5 +6,11 @@
       "added_at": "2026-09-14T00:00:00Z"
     }
   ],
-  "watched_audio_directories": []
+  "watched_audio_directories": [
+    {
+      "path": "C:\\Projects\\ARK-Agentic-Retrieval-Knowledge-Engine\\sample_audio",
+      "label": "Sample audio",
+      "added_at": "2026-09-22T00:00:00Z"
+    }
+  ]
 }

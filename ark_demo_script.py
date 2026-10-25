@@ -45,6 +45,7 @@ BASE = "http://127.0.0.1:8000"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SANDBOX_DIR = os.path.join(SCRIPT_DIR, "mcp_sandbox")
 SAMPLE_AUDIO_PATH = os.path.join(SCRIPT_DIR, "sample_audio", "ark_demo_sample.wav")
+SAMPLE_AUDIO_DIR = os.path.join(SCRIPT_DIR, "sample_audio")
 
 # Files this demo creates -- removed at both the start and the end of the
 # run, so the sandbox is always reset for the next take.
@@ -340,6 +341,48 @@ def step_6_transcribe_and_answer_audio() -> None:
     )
 
 
+def step_7_discover_and_answer_audio() -> None:
+    banner("STEP 7 -- discover_and_answer_audio: find the right audio file and answer from it")
+    say(
+        "Like Step 1's document discovery, this beat needs no manual upload or path -- ARK "
+        "finds the right audio file on its own, in a folder a human already approved at the "
+        "folder level (sample_audio/, now listed in config/watched_dirs.json's "
+        "watched_audio_directories), not one this request names directly."
+    )
+
+    if not os.path.isdir(SAMPLE_AUDIO_DIR):
+        print(f"UNEXPECTED: watched audio directory missing at {SAMPLE_AUDIO_DIR}")
+        return
+
+    task = submit_task(
+        "Use the discover_and_answer_audio tool to find and summarize what's said in the "
+        "demo audio recording."
+    )
+
+    if task["status"] == "waiting_for_approval":
+        say(
+            "discover_and_answer_audio is a real, approval-gated tool too (audio.discovery) -- "
+            "the human-approval click for a NEW audio capability was already shown live in "
+            "Step 6 (audio.qa), so this one is approved in the background to keep this step "
+            "focused on the discovery result itself, the same call already made for Step 1's "
+            "document.discovery."
+        )
+        approval_id = task["pending_approval_id"]
+        task_id = task["task_id"]
+        approve(approval_id, "auto-approved to keep step 7 focused on the discovery result")
+        task = resume(task_id, approval_id)
+
+    if task["status"] != "completed":
+        print(f"UNEXPECTED: task did not complete. status={task['status']!r} error={task.get('error')!r}")
+        return
+
+    obs = task["result"]["observations"][-1]["output"]
+    print("\n--- Real result ---")
+    print(f"File chosen : {obs.get('chosen_file')}")
+    print(f"Transcript  : {obs.get('transcript')}")
+    print(f"Answer      : {obs.get('answer')}")
+
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -371,6 +414,9 @@ def main() -> None:
 
         pause("Step 5 done. Press Enter to move to the audio step")
         step_6_transcribe_and_answer_audio()
+
+        pause("Step 6 done. Press Enter to move to the audio discovery step")
+        step_7_discover_and_answer_audio()
 
         banner("DEMO COMPLETE")
     finally:

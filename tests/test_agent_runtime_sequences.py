@@ -76,6 +76,61 @@ def test_initial_plan_is_truncated_after_discovery():
     assert not any(s.tool_name == "invoke_ui_element" for s in plan.steps)
 
 
+# ---------------------------------------------------------------------------
+# Consolidation-pass fix: the post-discovery cut is scoped to the desktop-
+# input ACTION family only -- an unrelated step for a different tool,
+# planned after list_window_controls, must survive. (Confirmed as a real
+# regression before this fix via two Phase 3 integration tests.)
+# ---------------------------------------------------------------------------
+def test_unrelated_step_after_discovery_survives_the_cut():
+    plan_json = {
+        "summary": "mixed goal",
+        "steps": [
+            {"step_id": "1", "description": "launch", "tool_name": "launch_application",
+             "arguments": {"app_id": "calc"}, "expected_outcome": "open"},
+            {"step_id": "2", "description": "inspect", "tool_name": _DISCOVERY_TOOL,
+             "arguments": {"app_id": "calc"}, "expected_outcome": "controls"},
+            # Desktop-input-family steps after discovery: must still be discarded.
+            {"step_id": "3", "description": "press 7", "tool_name": "invoke_ui_element",
+             "arguments": {"app_id": "calc", "name": "Seven"}, "expected_outcome": "7"},
+            # An UNRELATED tool after discovery: must survive the cut.
+            {"step_id": "4", "description": "look up something", "tool_name": "search_web",
+             "arguments": {"query": "today's date"}, "expected_outcome": "an answer"},
+        ],
+    }
+    plan = _runtime(plan_json)._create_plan("open calculator and also look something up")
+    tools = [s.tool_name for s in plan.steps]
+    assert tools == ["launch_application", _DISCOVERY_TOOL, "search_web"], tools
+    assert not any(s.tool_name == "invoke_ui_element" for s in plan.steps)
+
+
+def test_goal_supplied_identifier_plans_direct_action_step_without_discovery():
+    """
+    Confirms _create_plan's post-processing does NOT mangle a direct
+    single-action plan (no discovery step present -> the truncation loop
+    is a no-op, unchanged from before this fix). This is a code-level
+    sanity check only: whether a REAL planner LLM actually chooses to
+    produce this shape, honoring rule 8's reworded carve-out ("the goal
+    states the exact identifier directly"), is a prompt-compliance
+    question a MockLLM test cannot verify -- that is what the two fixed
+    Phase 3 integration tests (test_integration_desktop_input.py) prove
+    with a real model.
+    """
+    plan_json = {
+        "summary": "direct press",
+        "steps": [
+            {"step_id": "1", "description": "press num7Button", "tool_name": "invoke_ui_element",
+             "arguments": {"app_id": "calculator", "automation_id": "num7Button"}, "expected_outcome": "7"},
+        ],
+    }
+    plan = _runtime(plan_json)._create_plan(
+        "Use the invoke_ui_element tool to press the control with automation_id 'num7Button' "
+        "in app_id 'calculator'."
+    )
+    tools = [s.tool_name for s in plan.steps]
+    assert tools == ["invoke_ui_element"], tools
+
+
 def test_plan_without_discovery_is_not_truncated():
     plan_json = {
         "summary": "read",

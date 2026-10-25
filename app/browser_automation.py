@@ -56,6 +56,36 @@ identity and geometry, plus a best-effort CDP Accessibility.getFullAXTree()
 lookup (a distinct, non-evaluate mechanism) for backend_node_id -- verified
 live, all without a single evaluate call.
 
+SESSION LIFECYCLE (consolidation-pass fix): the PUBLIC functions
+(navigate, discover, read_page, close_browser_session) are plain SYNC
+functions. Internally, every one of them dispatches its real async
+implementation onto ONE dedicated background thread running a SINGLE
+persistent asyncio event loop (via asyncio.run_coroutine_threadsafe),
+never via asyncio.run(). This matters for a real, confirmed reason:
+NativeTool.invoke() -- the real execution path every HTTP-submitted task
+actually uses -- runs each tool call synchronously, and FastAPI/Starlette
+dispatches sync route handlers through anyio's worker THREADPOOL, which
+can and does hand different requests to different OS threads. Two
+alternatives were tried and rejected before this one, both confirmed
+live:
+  - A fresh `asyncio.run()` per call (the original design): closes its
+    event loop when each call returns, which tears down Playwright's
+    Node-driver subprocess pipe -- confirmed live, a second browser call
+    in the same task fails with "'NoneType' object has no attribute
+    'send'". This was the real, shipped bug this fix addresses.
+  - Playwright's own sync_api (a seemingly simpler swap): confirmed live
+    to have its OWN hard thread-affinity -- its greenlet-based dispatcher
+    is bound to the exact OS thread that started it, and a call from a
+    genuinely different thread fails immediately with
+    "greenlet.error: cannot switch to a different thread". Since
+    anyio's threadpool does not guarantee the same worker thread across
+    two separate calls, this does not actually fix the real bug -- it
+    only changes the error.
+  - The dedicated-background-thread design here was confirmed live to
+    survive calls issued from three GENUINELY DIFFERENT OS threads
+    (not just different asyncio loops) before being written into this
+    module -- the actual failure mode shipped tasks hit.
+
 SIGNED DOM REFERENCES: browser_discover() returns short handles (e1, e2,
 ...) to the planner -- never a signed token -- alongside a server-side
 handle -> signed-reference map (HMAC'd with this module's OWN per-process
@@ -73,6 +103,7 @@ additionally never iterates child frames, so top-frame-only is both the
 observed default AND an architectural invariant.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -80,6 +111,7 @@ import ipaddress
 import json
 import re
 import secrets
+import threading
 from urllib.parse import urlsplit
 
 # app.browser_safety's three check functions are imported LAZILY, at each
@@ -173,10 +205,55 @@ def _neutralize(value, max_len: int = MAX_LABEL_LEN) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Dedicated background thread, ONE persistent asyncio event loop. Every
+# public function in this module dispatches its real async work onto this
+# SAME loop via run_coroutine_threadsafe, regardless of which OS thread the
+# caller (a FastAPI/Starlette sync-endpoint threadpool worker) happens to
+# be running on -- see the module docstring's "SESSION LIFECYCLE" section
+# for why this specific design, confirmed live, is the one that survives.
+# ---------------------------------------------------------------------------
+_loop = None
+_loop_thread = None
+_loop_ready = threading.Event()
+
+
+def _run_background_loop():
+    global _loop
+    _loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(_loop)
+    _loop_ready.set()
+    _loop.run_forever()
+
+
+def _ensure_background_loop():
+    global _loop_thread
+    if _loop_thread is None:
+        _loop_thread = threading.Thread(target=_run_background_loop, daemon=True, name="ark-browser-loop")
+        _loop_thread.start()
+        _loop_ready.wait()
+    return _loop
+
+
+def _run_coro(coro):
+    """
+    Runs `coro` to completion on the ONE persistent background loop and
+    blocks the CALLING thread until it finishes. This is the only way any
+    browser coroutine in this module ever executes -- always on the same
+    loop/thread, never via a fresh asyncio.run() (which would close its
+    loop -- and kill Playwright's subprocess pipe -- the instant this one
+    call returns).
+    """
+    loop = _ensure_background_loop()
+    return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+
+# ---------------------------------------------------------------------------
 # Module-level, lazily-launched, process-lifetime browser session. ONE
 # dedicated sandboxed Chromium instance, persisting across the several
 # separate ASK-gated tool calls (navigate, then discover, then read_page)
 # that make up a single real task -- they must all see the SAME live page.
+# All real Playwright calls happen on the background loop above; these
+# globals are only ever read/written from coroutines running on it.
 # ---------------------------------------------------------------------------
 _playwright = None
 _browser = None
@@ -186,7 +263,7 @@ _nav_counter = 0
 _last_handle_references = {}  # handle -> signed reference token, from the most recent discover()
 
 
-async def _ensure_page():
+async def _ensure_page_async():
     """
     Lazily launches the sandboxed session if not already running. NEVER
     connect_over_cdp / connect / launch_persistent_context; new_context()
@@ -214,12 +291,7 @@ async def _ensure_page():
     return _page
 
 
-async def close_browser_session():
-    """
-    Closes and discards the whole session. Not exposed as an agent tool
-    in slice 1 (there is no browser_close_session tool); used by test
-    teardown and process shutdown.
-    """
+async def _close_browser_session_async():
     global _playwright, _browser, _context, _page, _nav_counter, _last_handle_references
     try:
         if _context is not None:
@@ -232,6 +304,16 @@ async def close_browser_session():
         _playwright = _browser = _context = _page = None
         _nav_counter = 0
         _last_handle_references = {}
+
+
+def close_browser_session():
+    """
+    Closes and discards the whole session. Not exposed as an agent tool
+    in slice 1 (there is no browser_close_session tool); used by test
+    teardown and process shutdown. Plain sync function -- dispatches onto
+    the persistent background loop like every other public function here.
+    """
+    return _run_coro(_close_browser_session_async())
 
 
 # ---------------------------------------------------------------------------
@@ -378,26 +460,36 @@ async def _install_live_redirect_guard(page):
 # ---------------------------------------------------------------------------
 # browser_navigate
 # ---------------------------------------------------------------------------
-async def navigate(url: str) -> dict:
+def navigate(url: str) -> dict:
     """
-    The browser_navigate tool's real implementation. Enforces all three
-    redirect-enforcement layers described in the module docstring. Never
-    raises for an expected refusal -- returns {"success": False, ...}
-    with a clear, honest reason, the same tool-contract posture as
-    app.desktop_input's functions.
+    The browser_navigate tool's real implementation. Plain sync function
+    (see the module docstring's "SESSION LIFECYCLE" section) -- dispatches
+    onto the persistent background loop. Never raises for an expected
+    refusal -- returns {"success": False, "error": ..., "message": ...}
+    with a clear, honest reason (both keys, so a tool-call failure's
+    message is never silently replaced by a generic "completed
+    successfully" fallback -- consolidation-pass fix), the same tool-
+    contract posture as app.desktop_input's functions.
     """
+    return _run_coro(_navigate_async(url))
+
+
+async def _navigate_async(url: str) -> dict:
     if not isinstance(url, str) or not url.strip():
-        return {"success": False, "error": "url must be a non-empty string."}
+        msg = "url must be a non-empty string."
+        return {"success": False, "error": msg, "message": msg}
     url = url.strip()
 
-    page = await _ensure_page()
+    page = await _ensure_page_async()
     context = _context
 
     ok, final_url, chain, reason = await _resolve_and_validate_chain(context, url)
     if not ok:
+        msg = f"Navigation refused: {reason}"
         return {
             "success": False,
-            "error": f"Navigation refused: {reason}",
+            "error": msg,
+            "message": msg,
             "attempted_chain": chain,
         }
 
@@ -407,19 +499,23 @@ async def navigate(url: str) -> dict:
     except Exception as e:
         await page.unroute("**/*", guard_handler)
         if refusal["reason"]:
-            return {"success": False, "error": f"Navigation refused: {refusal['reason']}"}
-        return {"success": False, "error": f"Navigation failed: {e}"}
+            msg = f"Navigation refused: {refusal['reason']}"
+            return {"success": False, "error": msg, "message": msg}
+        msg = f"Navigation failed: {e}"
+        return {"success": False, "error": msg, "message": msg}
     await page.unroute("**/*", guard_handler)
 
     if refusal["reason"]:
-        return {"success": False, "error": f"Navigation refused: {refusal['reason']}"}
+        msg = f"Navigation refused: {refusal['reason']}"
+        return {"success": False, "error": msg, "message": msg}
 
     # Layer 3: post-navigation landed-URL re-check (TOCTOU net).
     landed = page.url
     denied, reason = _check_scheme_and_domain(landed)
     if denied:
         await page.goto("about:blank")
-        return {"success": False, "error": f"Landed URL failed policy after navigation: {reason}"}
+        msg = f"Landed URL failed policy after navigation: {reason}"
+        return {"success": False, "error": msg, "message": msg}
 
     return {"success": True, "url": landed, "message": f"Navigated to {landed}."}
 
@@ -487,10 +583,12 @@ async def _best_effort_backend_node_ids(page, role_name_pairs: list) -> list:
     return out
 
 
-async def discover() -> dict:
+def discover() -> dict:
     """
     Top-frame-only discovery of actionable elements on the CURRENT page.
-    Zero evaluate-family calls: role/accessible-name come from
+    Plain sync function (see the module docstring's "SESSION LIFECYCLE"
+    section) -- dispatches onto the persistent background loop. Zero
+    evaluate-family calls: role/accessible-name come from
     Locator.aria_snapshot() (Chromium's own ARIA accessible-name
     computation), re-located per element via get_by_role() +
     get_attribute()/bounding_box() for identity/geometry, with a best-
@@ -503,14 +601,19 @@ async def discover() -> dict:
     discovery), stored here for the slice-2 action tools via
     expand_handle(); nothing in slice 1 acts on it.
     """
-    page = await _ensure_page()
+    return _run_coro(_discover_async())
+
+
+async def _discover_async() -> dict:
+    page = await _ensure_page_async()
     global _last_handle_references
     _last_handle_references = {}
 
     try:
         aria_text = await page.locator("body").aria_snapshot()
     except Exception as e:
-        return {"success": False, "error": f"Could not read the page's accessibility tree: {e}"}
+        msg = f"Could not read the page's accessibility tree: {e}"
+        return {"success": False, "error": msg, "message": msg}
 
     pairs = _parse_actionable_roles(aria_text)[:MAX_ELEMENTS_RETURNED]
     backend_ids = await _best_effort_backend_node_ids(page, pairs)
@@ -621,19 +724,26 @@ def _cap_and_wrap_page_text(raw_text: str) -> str:
     return f"{BEGIN_PAGE_DELIM}\n{text}\n{END_PAGE_DELIM}"
 
 
-async def read_page() -> dict:
+def read_page() -> dict:
     """
     Returns the current page's visible body text, capped and wrapped in
     explicit untrusted delimiters BEFORE being returned (see
     _cap_and_wrap_page_text) -- the cap+wrap IS the returned value, not a
-    presentation-layer addition some caller might skip. Zero evaluate-
-    family calls: uses Locator.inner_text() only.
+    presentation-layer addition some caller might skip. Plain sync
+    function (see the module docstring's "SESSION LIFECYCLE" section) --
+    dispatches onto the persistent background loop. Zero evaluate-family
+    calls: uses Locator.inner_text() only.
     """
-    page = await _ensure_page()
+    return _run_coro(_read_page_async())
+
+
+async def _read_page_async() -> dict:
+    page = await _ensure_page_async()
     try:
         raw = await page.locator("body").inner_text()
     except Exception as e:
-        return {"success": False, "error": f"Could not read page text: {e}"}
+        msg = f"Could not read page text: {e}"
+        return {"success": False, "error": msg, "message": msg}
 
     wrapped = _cap_and_wrap_page_text(raw)
     return {

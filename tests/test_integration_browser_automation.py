@@ -25,17 +25,21 @@ chain walk, and the live route() guard all run FOR REAL, unmocked. The
 SSRF floor itself (refusing loopback/private even when allowlisted by
 name) is covered, unmocked, by tests/test_browser_automation_safety.py.
 
-Each test runs its ENTIRE sequence (browser launch, use, close) inside a
-SINGLE asyncio event loop: Playwright's async objects are bound to the
-loop that created them, so splitting one test's calls across multiple
-asyncio.run() invocations would hand later calls objects whose loop has
-already been closed.
+CONSOLIDATION-PASS NOTE: these tests call navigate()/discover()/
+read_page() as ordinary SYNC function calls now, with NO asyncio.run()
+wrapping anywhere -- that wrapping (and the "share one event loop" rule
+it used to require) is exactly what the fix removed. Each public function
+dispatches onto its own persistent background loop internally and
+survives being called from genuinely separate calls; see
+app/browser_automation.py's module docstring. The REAL multi-call-
+through-the-actual-tool-invocation-path coverage (the gap that let the
+original bug ship) is in
+tests/test_integration_browser_automation_via_tool_registry.py.
 
 Marked @pytest.mark.integration. Run with:
   pytest --run-integration tests/test_integration_browser_automation.py -s
 """
 
-import asyncio
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,19 +128,16 @@ def browser_stack(monkeypatch):
 
     yield ba
 
+    ba.close_browser_session()
+
 
 def test_navigate_and_read_page_return_real_text(browser_stack):
     ba = browser_stack
 
-    async def _run():
-        try:
-            nav = await ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/ok")
-            assert nav["success"] is True, nav
-            return await ba.read_page()
-        finally:
-            await ba.close_browser_session()
+    nav = ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/ok")
+    assert nav["success"] is True, nav
+    rp = ba.read_page()
 
-    rp = asyncio.run(_run())
     print("\nread_page() result:", rp["text"][:200])
     assert rp["success"] is True, rp
     assert REAL_TEXT_MARKER in rp["text"]
@@ -146,18 +147,13 @@ def test_navigate_and_read_page_return_real_text(browser_stack):
 def test_302_to_denied_host_is_refused_content_never_shown(browser_stack):
     ba = browser_stack
 
-    async def _run():
-        try:
-            nav_result = await ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/redir302")
-            rp = await ba.read_page()
-            return nav_result, rp
-        finally:
-            await ba.close_browser_session()
+    result = ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/redir302")
+    rp = ba.read_page()
 
-    result, rp = asyncio.run(_run())
     print("\n302-to-denied navigate() result:", result)
     assert result["success"] is False
     assert "refused" in result["error"].lower()
+    assert result["message"] == result["error"], "failure dicts must carry a matching message key"
     assert DENIED_MARKER not in rp.get("text", ""), \
         "the denied host's content must never have been shown to the page"
 
@@ -165,15 +161,9 @@ def test_302_to_denied_host_is_refused_content_never_shown(browser_stack):
 def test_js_redirect_off_allowlist_aborted_live(browser_stack):
     ba = browser_stack
 
-    async def _run():
-        try:
-            nav_result = await ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/redir-js")
-            rp = await ba.read_page()
-            return nav_result, rp
-        finally:
-            await ba.close_browser_session()
+    result = ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/redir-js")
+    rp = ba.read_page()
 
-    result, rp = asyncio.run(_run())
     print("\nJS-redirect-off-allowlist navigate() result:", result)
     print("page text after JS-redirect attempt:", rp.get("text", "")[:200])
     assert DENIED_MARKER not in rp.get("text", ""), \
@@ -183,14 +173,9 @@ def test_js_redirect_off_allowlist_aborted_live(browser_stack):
 def test_launched_context_has_zero_cookies_before_navigation(browser_stack):
     ba = browser_stack
 
-    async def _run():
-        try:
-            await ba._ensure_page()
-            return await ba._context.cookies()
-        finally:
-            await ba.close_browser_session()
+    ba._run_coro(ba._ensure_page_async())
+    cookies = ba._run_coro(ba._context.cookies())
 
-    cookies = asyncio.run(_run())
     print("\ncookies before any navigation:", cookies)
     assert cookies == [], "the sandboxed context must start with zero cookies -- no real profile loaded"
 
@@ -198,13 +183,28 @@ def test_launched_context_has_zero_cookies_before_navigation(browser_stack):
 def test_discover_finds_real_elements_on_the_allowed_page(browser_stack):
     ba = browser_stack
 
-    async def _run():
-        try:
-            await ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/ok")
-            return await ba.discover()
-        finally:
-            await ba.close_browser_session()
+    ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/ok")
+    result = ba.discover()
 
-    result = asyncio.run(_run())
     print("\ndiscover() result:", result)
     assert result["success"] is True
+
+
+def test_navigate_then_discover_then_read_page_as_three_separate_calls(browser_stack):
+    """
+    The exact real-world pattern (navigate, THEN discover, THEN read_page,
+    as three genuinely separate calls with nothing sharing a caller-side
+    event loop) that originally broke: confirms the session survives all
+    three in sequence.
+    """
+    ba = browser_stack
+
+    nav = ba.navigate(f"http://127.0.0.1:{PORT_ALLOWED}/ok")
+    assert nav["success"] is True, nav
+
+    disc = ba.discover()
+    assert disc["success"] is True, disc
+
+    rp = ba.read_page()
+    assert rp["success"] is True, rp
+    assert REAL_TEXT_MARKER in rp["text"]
