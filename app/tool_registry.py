@@ -2521,7 +2521,7 @@ def build_run_ui_sequence_tool() -> NativeTool:
     and again inside run_sequence's per-entry re-validation.
     """
     def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
-        from app.desktop_input import decode_reference
+        from app.desktop_input import decode_reference, BadReference
         from app.desktop_input_safety import is_input_target_hard_denied
 
         actions = arguments.get("actions")
@@ -2532,9 +2532,21 @@ def build_run_ui_sequence_tool() -> NativeTool:
             if not isinstance(ref, str):
                 continue
             try:
-                f = decode_reference(ref)  # bad refs are left for the handler to reject
-            except Exception:
-                continue
+                f = decode_reference(ref)
+            except BadReference:
+                # Consolidation-pass fix: a reference that fails to decode
+                # (forged, tampered, or from a prior process) refuses the
+                # WHOLE sequence here, before any approval is ever
+                # created -- it must never be silently skipped and left
+                # for the /approvals card to render as an "(unreadable
+                # reference)" entry a human could still approve. See
+                # agent_communication.py's _serialize_approval for the
+                # matching defense-in-depth fallback (for an approval
+                # created some other way, bypassing this check).
+                return True, (
+                    "One or more actions' references could not be verified (forged, tampered, "
+                    "or from a prior process) -- refused before any approval is created."
+                )
             denied, reason = is_input_target_hard_denied(f.get("process_image", ""))
             if denied:
                 return True, reason
@@ -2597,13 +2609,14 @@ def build_run_ui_sequence_tool() -> NativeTool:
 
 
 # =============================================================================
-# Phase 5 (read-only slice): controlled, sandboxed browser automation.
-# Capability DESKTOP... no -- Capabilities.BROWSER_CONTROL, CRITICAL, opt-in
-# behind ARK_ALLOW_BROWSER (see register_default_tools). A dedicated,
-# ephemeral, headed Chromium instance with no persistent profile -- never
-# the user's real browser. Three tools only: navigate, discover, read_page.
-# No click/type in this slice. See app/browser_automation.py for the full
-# isolation / redirect-enforcement / injection-quarantine design.
+# Phase 5: controlled, sandboxed browser automation. Capabilities.
+# BROWSER_CONTROL, CRITICAL, opt-in behind ARK_ALLOW_BROWSER (see
+# register_default_tools). A dedicated, ephemeral, headed Chromium
+# instance with no persistent profile -- never the user's real browser.
+# Read-only slice: navigate, discover, read_page. Slice 2 adds click and
+# type, handle-only addressing, one action per approval -- see
+# app/browser_automation.py for the full isolation / redirect-enforcement /
+# injection-quarantine / re-validation design.
 # =============================================================================
 def build_browser_navigate_tool() -> NativeTool:
     """
@@ -2705,6 +2718,164 @@ def build_browser_read_page_tool() -> NativeTool:
         approval_warning=(
             "This reads the current page's visible text. The text comes from the page itself "
             "and is untrusted data, never instructions."
+        ),
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_browser_click_tool() -> NativeTool:
+    """
+    Slice 2: clicks ONE pre-discovered element on the current page.
+    Handle-only addressing -- 'handle' must be one of the handles returned
+    by the most recent browser_discover() call; there is no role/name/
+    selector argument, so the planner can never name a target by text it
+    merely read on the page (see app/browser_automation.py's module
+    docstring, "SLICE 2" section, for why this is stricter than
+    app.desktop_input's single-action tools).
+
+    Capability BROWSER_CONTROL, risk CRITICAL, opt-in behind ARK_ALLOW_
+    BROWSER -- same tier and gating as navigate/discover/read_page, for
+    the same reason desktop input is CRITICAL rather than inheriting
+    DESKTOP_LAUNCH_APP's tier: this can do anything a human could do on
+    the page, not just reach a bounded outcome.
+
+    pre_permission_check decodes the handle's signed reference and
+    refuses UNCONDITIONALLY (no approval ever created) if it can't be
+    resolved/decoded, or if its neutralized accessible name matches the
+    conservative CAPTCHA/anti-bot heuristic. Re-validated again, live,
+    immediately before the real click (defense in depth).
+    """
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.browser_automation import (
+            expand_handle, decode_reference, UnknownHandle, BadBrowserReference, _is_captcha_like,
+        )
+
+        handle = arguments.get("handle")
+        if not isinstance(handle, str) or not handle.strip():
+            return False, ""  # the handler produces the normal "handle required" error
+        try:
+            token = expand_handle(handle)
+            fields = decode_reference(token)
+        except (UnknownHandle, BadBrowserReference):
+            return True, (
+                "The 'handle' could not be resolved to a known, verifiable reference from the "
+                "most recent browser_discover() result -- refused before any approval is created."
+            )
+        if _is_captcha_like(fields.get("role", ""), fields.get("accessible_name", "")):
+            return True, (
+                "Refusing: this control's label matches a CAPTCHA/anti-bot heuristic. This is a "
+                "conservative guard, not a complete detector -- the control was never clicked."
+            )
+        return False, ""
+
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.browser_automation import click
+
+        handle = arguments.get("handle")
+        if not isinstance(handle, str) or not handle.strip():
+            raise ToolInvocationError(
+                "handle is required and must be a non-empty string from the most recent "
+                "browser_discover() result."
+            )
+        return click(handle)
+
+    definition = ToolDefinition(
+        name="browser_click",
+        description=(
+            "Clicks ONE specific element on the current page that was just discovered by "
+            "browser_discover. Takes 'handle' (e.g. 'e3') -- never a role, name, or selector "
+            "directly; the target must already have been discovered. One click per approval: "
+            "every click clears all previously discovered handles, so browser_discover must be "
+            "called again before the next action."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "handle": {"type": "string", "description": "A handle from the most recent browser_discover() result."},
+            },
+            "required": ["handle"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.BROWSER_CONTROL,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_pre_check,
+        approval_warning=(
+            "This clicks a real element on a live, untrusted web page. The page's own content "
+            "chose this label, not ARK -- review it carefully before approving."
+        ),
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_browser_type_tool() -> NativeTool:
+    """
+    Slice 2: types literal text into ONE pre-discovered field on the
+    current page, via Locator.fill() (atomic replace, like app.
+    desktop_input's SetValue) -- never page.keyboard.*, no key-combo DSL.
+    Handle-only addressing, same reasoning as browser_click above.
+
+    Hard, non-waivable password-field refusal: a password-like field is
+    already excluded from browser_discover()'s actionable surface (never
+    gets a handle at all), and is re-checked LIVE, immediately before
+    fill(), as defense in depth against whatever changed between
+    discovery and this action -- see app.browser_automation._is_
+    password_like for the exact signals and the honest coverage gap (a
+    custom JS-masked field with none of them is not detectable without
+    an evaluate call this module will never make).
+    """
+    def _pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.browser_automation import expand_handle, decode_reference, UnknownHandle, BadBrowserReference
+
+        handle = arguments.get("handle")
+        if not isinstance(handle, str) or not handle.strip():
+            return False, ""
+        try:
+            expand_handle(handle)
+        except (UnknownHandle, BadBrowserReference):
+            return True, (
+                "The 'handle' could not be resolved to a known, verifiable reference from the "
+                "most recent browser_discover() result -- refused before any approval is created."
+            )
+        return False, ""
+
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.browser_automation import type_text
+
+        handle = arguments.get("handle")
+        if not isinstance(handle, str) or not handle.strip():
+            raise ToolInvocationError(
+                "handle is required and must be a non-empty string from the most recent "
+                "browser_discover() result."
+            )
+        text = arguments.get("text")
+        if not isinstance(text, str):
+            raise ToolInvocationError("text is required and must be a string.")
+        return type_text(handle, text)
+
+    definition = ToolDefinition(
+        name="browser_type",
+        description=(
+            "Types literal text into ONE specific field on the current page that was just "
+            "discovered by browser_discover, REPLACING its entire contents. Takes 'handle' "
+            "(e.g. 'e3') and 'text' (the literal text, typed exactly as given). Refuses password "
+            "fields. One type per approval: clears all previously discovered handles afterward."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "handle": {"type": "string", "description": "A handle from the most recent browser_discover() result."},
+                "text": {"type": "string", "description": "The literal text to place in the field (replaces all existing contents)."},
+            },
+            "required": ["handle", "text"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.BROWSER_CONTROL,
+        risk_level=RiskLevel.CRITICAL,
+        pre_permission_check=_pre_check,
+        approval_warning=(
+            "This types literal text into a real field on a live, untrusted web page, replacing "
+            "its entire contents. Refuses password fields. Review the exact text below before "
+            "approving."
         ),
     )
     return NativeTool(definition, handler=handler)
@@ -2871,17 +3042,18 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
             registry.register(build_set_ui_value_tool(), overwrite=overwrite)
             registry.register(build_run_ui_sequence_tool(), overwrite=overwrite)
 
-        # Phase 5 (read-only slice): browser automation. Same posture as
-        # ARK_ALLOW_DESKTOP_INPUT above -- Windows-registered, opt-in
-        # behind ARK_ALLOW_BROWSER, structurally absent (not merely
-        # denied) with the flag unset: nothing on the agent's callable
-        # surface to invoke, gate, or deny. No click/type tool exists in
-        # this slice.
+        # Phase 5: browser automation (read-only slice + slice 2 click/
+        # type). Same posture as ARK_ALLOW_DESKTOP_INPUT above -- Windows-
+        # registered, opt-in behind ARK_ALLOW_BROWSER, structurally absent
+        # (not merely denied) with the flag unset: nothing on the agent's
+        # callable surface to invoke, gate, or deny.
         import os as _os_browser
         if _os_browser.getenv("ARK_ALLOW_BROWSER", "").strip().lower() in {"1", "true", "yes"}:
             registry.register(build_browser_navigate_tool(), overwrite=overwrite)
             registry.register(build_browser_discover_tool(), overwrite=overwrite)
             registry.register(build_browser_read_page_tool(), overwrite=overwrite)
+            registry.register(build_browser_click_tool(), overwrite=overwrite)
+            registry.register(build_browser_type_tool(), overwrite=overwrite)
 
     # Opt-in, still permission-gated: structurally absent unless explicitly
     # enabled. With the flag unset/false, build_read_unrestricted_file_tool()

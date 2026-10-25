@@ -119,9 +119,13 @@ is opt-in and off by default; skip this section unless you intend to use it.
    (e.g. `"example.com"`). With an empty allowlist, `browser_navigate` refuses every request —
    there is no "open browsing" mode.
 
-Without `ARK_ALLOW_BROWSER` set, the three browser tools (`browser_navigate`,
-`browser_discover`, `browser_read_page`) never register at all — nothing on the agent's
-callable surface to invoke, gate, or deny. This slice is read-only (no click/type).
+Without `ARK_ALLOW_BROWSER` set, the five browser tools (`browser_navigate`,
+`browser_discover`, `browser_read_page`, `browser_click`, `browser_type`) never register at
+all — nothing on the agent's callable surface to invoke, gate, or deny. `browser_click`/
+`browser_type` only ever target a handle from the most recent `browser_discover()` result
+(never a role/name/selector the planner supplies directly), refuse password fields and a
+conservative CAPTCHA/anti-bot label heuristic, and clear all discovered handles after every
+action — a follow-up action always needs a fresh `browser_discover()` and a fresh approval.
 
 ## Optional: Voice Interface (wake word + speech in/out)
 

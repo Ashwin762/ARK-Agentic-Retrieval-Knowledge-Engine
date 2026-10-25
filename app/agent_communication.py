@@ -578,6 +578,26 @@ def create_agent_api_router(
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    def _collapse_to_refusal(req, reason: str) -> Dict[str, Any]:
+        """
+        Consolidation-pass fix: a reference that cannot be verified must
+        collapse the WHOLE approval to a refusal BEFORE any card is ever
+        rendered -- never an "unreadable" but still-approvable card a
+        human could click through. If the request is still pending, deny
+        it for real (so a later POST /approve also fails, not just this
+        GET's display, and the UI can show it as resolved rather than
+        pending); if it already resolved some other way (a race), just
+        reflect that -- never re-deny an already-resolved request.
+        """
+        if req.is_pending:
+            try:
+                host.approval_manager.deny(req.approval_id, reason=reason)
+            except Exception:
+                pass
+        refreshed = req.to_dict()
+        refreshed["approval_warning"] = reason
+        return refreshed
+
     def _serialize_approval(req) -> Dict[str, Any]:
         """
         approval.to_dict() PLUS a non-hashed 'approval_warning' joined from
@@ -599,41 +619,51 @@ def create_agent_api_router(
         # Phase 3b: for a run_ui_sequence approval, render a per-action
         # preview from the SIGNED references themselves (describe_reference
         # decodes name/control_type/app_label out of the HMAC'd token), never
-        # from any planner-supplied label. A forged/tampered token yields no
-        # describable fields, so it simply shows as unreadable here and is
-        # refused at execution -- the card can never show a trusted label for
-        # an untrusted target.
+        # from any planner-supplied label. Consolidation-pass fix: a
+        # reference that fails to decode (forged, tampered, or from a prior
+        # process) now collapses the WHOLE approval to a refusal here --
+        # it used to render as an "(unreadable reference)" line on an
+        # otherwise-normal, still-approvable card; see _collapse_to_refusal.
         if data.get("tool_name") == "run_ui_sequence":
+            from app.desktop_input import describe_reference
+            # Phase 4: the element Name / AutomationId / app label decoded from
+            # the signed token are attacker-controllable UI text. Neutralize the
+            # DISPLAYED copy (collapse newlines/control chars, cap length) so an
+            # element named to look like a "SYSTEM:" instruction renders as one
+            # inert line on the human's card. The signed token is unchanged.
+            from app.agent_runtime import _neutralize_untrusted_label as _neut
+            actions = (data.get("arguments") or {}).get("actions") or []
             preview = []
             has_replace = False
-            try:
-                from app.desktop_input import describe_reference
-                # Phase 4: the element Name / AutomationId / app label decoded from
-                # the signed token are attacker-controllable UI text. Neutralize the
-                # DISPLAYED copy (collapse newlines/control chars, cap length) so an
-                # element named to look like a "SYSTEM:" instruction renders as one
-                # inert line on the human's card. The signed token is unchanged.
-                from app.agent_runtime import _neutralize_untrusted_label as _neut
-                actions = (data.get("arguments") or {}).get("actions") or []
-                for a in actions:
-                    desc = describe_reference(a.get("reference", "")) if isinstance(a, dict) else {}
-                    target = _neut(desc.get("name") or desc.get("automation_id") or "(unreadable reference)")
-                    act = (a or {}).get("action")
-                    suffix = f" (in {_neut(desc['app_label'])})" if desc.get("app_label") else ""
-                    if act == "setvalue":
-                        has_replace = True
-                        # Mark THIS entry as the overwriting one -- the caveat
-                        # rides on the specific step it applies to.
-                        label = (f"Replace the text of \"{target}\" with: {(a or {}).get('text', '')!r} "
-                                 f"— overwrites ALL existing text in this field{suffix}")
-                    elif act == "invoke":
-                        label = f"Press \"{target}\"{suffix}"
-                    else:
-                        label = f"{act}: \"{target}\"{suffix}"
-                    preview.append(label)
-            except Exception:
-                preview = []
-                has_replace = False
+            decode_failed = False
+            for a in actions:
+                ref_token = (a or {}).get("reference") if isinstance(a, dict) else None
+                desc = describe_reference(ref_token) if isinstance(ref_token, str) and ref_token else {}
+                if not desc:
+                    decode_failed = True
+                    break
+                target = _neut(desc.get("name") or desc.get("automation_id") or "")
+                act = (a or {}).get("action")
+                suffix = f" (in {_neut(desc['app_label'])})" if desc.get("app_label") else ""
+                if act == "setvalue":
+                    has_replace = True
+                    # Mark THIS entry as the overwriting one -- the caveat
+                    # rides on the specific step it applies to.
+                    label = (f"Replace the text of \"{target}\" with: {(a or {}).get('text', '')!r} "
+                             f"— overwrites ALL existing text in this field{suffix}")
+                elif act == "invoke":
+                    label = f"Press \"{target}\"{suffix}"
+                else:
+                    label = f"{act}: \"{target}\"{suffix}"
+                preview.append(label)
+
+            if decode_failed:
+                return _collapse_to_refusal(
+                    req,
+                    "One or more of this sequence's references could not be verified (forged, "
+                    "tampered, or from a prior process) -- refused before rendering a card."
+                )
+
             data["sequence_preview"] = preview
             # The replace-overwrites caveat is shown ONLY when a replace entry
             # is actually present; a press-only sequence keeps just the
@@ -642,6 +672,51 @@ def create_agent_api_router(
                 base = data.get("approval_warning") or ""
                 caveat = "A 'replace' step below overwrites ALL existing text in its field (marked)."
                 data["approval_warning"] = (f"{base} {caveat}".strip()) if base else caveat
+
+        # Slice 2: for a browser_click/browser_type approval, resolve the
+        # tool's 'handle' argument to its signed reference (expand_handle,
+        # the same server-side map browser_discover() populated) and
+        # render the card from THAT -- never from the arguments dict
+        # directly, which structurally carries no label/name/selector
+        # field at all (the tool schemas only allow 'handle' and, for
+        # type, 'text'). An unknown/expired handle or an unverifiable
+        # reference collapses the approval to a refusal, same rule as
+        # run_ui_sequence above.
+        if data.get("tool_name") in ("browser_click", "browser_type"):
+            from app.browser_automation import expand_handle, describe_browser_reference, UnknownHandle
+            from app.agent_runtime import _neutralize_untrusted_label as _neut
+
+            args = data.get("arguments") or {}
+            handle = args.get("handle")
+            desc = {}
+            if isinstance(handle, str) and handle:
+                try:
+                    token = expand_handle(handle)
+                    desc = describe_browser_reference(token)
+                except UnknownHandle:
+                    desc = {}
+
+            if not desc:
+                return _collapse_to_refusal(
+                    req,
+                    "This handle could not be resolved to a known, verifiable reference from the "
+                    "live browser session -- refused before rendering a card."
+                )
+
+            target = _neut(desc.get("accessible_name") or "(unnamed element)")
+            role = desc.get("role", "")
+            origin = desc.get("origin", "")
+            if data["tool_name"] == "browser_click":
+                data["browser_action_preview"] = f'Press "{target}" (role: {role}) on {origin}'
+            else:
+                data["browser_action_preview"] = (
+                    f'Type {args.get("text", "")!r} into "{target}" (role: {role}) on {origin}'
+                )
+            if desc.get("likely_submit"):
+                base = data.get("approval_warning") or ""
+                caveat = "This control may submit a form or take an action on the site that cannot be undone."
+                data["approval_warning"] = (f"{base} {caveat}".strip()) if base else caveat
+
         return data
 
     @router.get("/approvals")

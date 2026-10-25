@@ -101,6 +101,82 @@ the CDP AX tree are all naturally scoped to the main frame by default (an
 iframe shows up as an opaque node, never descended into); this module
 additionally never iterates child frames, so top-frame-only is both the
 observed default AND an architectural invariant.
+
+SLICE 2 (browser_click / browser_type): the highest-risk capability in
+this module, since ARK can now ACT on an attacker-controlled page, not
+just read one. See the design report for the full threat model; summary
+of what changes here:
+
+  HANDLE-ONLY ADDRESSING: the ONLY way to name a target is a handle
+  ("e1", "e2", ...) from the most recent discover() -- never a role,
+  name, or selector argument. This is stricter than app.desktop_input's
+  single-action tools (which accept raw automation_id/name text), on
+  purpose: that vocabulary is developer-authored and trusted, while a
+  web page's own labels are attacker content. expand_handle() (built and
+  tested in slice 1 for exactly this) is the only path from a handle to
+  the signed reference that identifies the real target.
+
+  THE CARD IS THE LAST LINE: click()/type_text() cannot stop a planner
+  from choosing a real, correctly-discovered, but semantically wrong
+  element -- neutralization stops a label from escaping its slot in a
+  prompt, not from being persuasive. The /approvals card (rendered
+  server-side from the signed reference via describe_browser_reference,
+  never from planner-supplied text) is what a human actually reviews
+  before anything happens; see agent_communication.py.
+
+  RE-VALIDATION (_revalidate_browser_reference): immediately before every
+  action -- navigation_id vs the live counter first (catches any full
+  navigation since discovery), then a FRESH re-locate by role/accessible-
+  name/ordinal (never a cached element handle), then backend_node_id
+  (best-effort) and origin cross-checks, then a bounding-box sanity
+  check. Any mismatch fails closed (StaleBrowserReference /
+  TargetElementChanged); never retargets.
+
+  EVERY EXECUTED ACTION CLEARS THE WHOLE HANDLE MAP, unconditionally. A
+  click or fill can mutate the page (navigation, SPA re-render, a modal)
+  in ways this module cannot reliably classify without an evaluate call
+  it will never make, so rather than guess which other outstanding
+  handles are still good, none of them are: a follow-up action always
+  needs a fresh discover() and a fresh approval. No browser-sequence tool
+  exists in this slice.
+
+  A CLICK/TYPE THAT ITSELF TRIGGERS NAVIGATION is not exempt from the
+  three-layer redirect enforcement above: the same live route() guard
+  (_install_live_redirect_guard) is installed for the duration of the
+  action and the same post-action landed-URL re-check runs afterward.
+  Pre-flight resolution (layer 1) doesn't apply -- there's no URL to
+  pre-walk before a click produces one -- but that is exactly the case
+  live interception (layer 2) exists for.
+
+  TYPING: Locator.fill() only (atomic replace, one input/change event),
+  never page.keyboard.* -- no key-combo DSL, same posture as
+  app.desktop_input's SetValue. Hard, non-waivable password-field
+  refusal, checked both at discover() time (excluded from the actionable
+  surface entirely -- see _is_password_like) and again live, immediately
+  before fill(). Unlike UIA's single authoritative IsPasswordPropertyId,
+  the web has no universal signal: type="password" is authoritative,
+  autocomplete current-password/new-password is a secondary signal, and
+  a name/id substring match is a weak heuristic kept anyway because
+  missing a real password field is the worse failure mode. ANY read
+  failure fails closed (treated as a password field). A custom JS-masked
+  field with none of these signals is a real, honest, un-closeable gap
+  given the no-evaluate constraint -- the approval card showing the
+  literal text to be typed is the backstop for it.
+
+  CAPTCHA SOFT DENYLIST: browser_click refuses a control whose
+  neutralized accessible name matches a conservative heuristic set
+  (CAPTCHA_LABEL_SUBSTRINGS) -- "captcha", "recaptcha", "i'm not a
+  robot", and close variants. This is a cheap, deliberately conservative
+  guard, NOT a complete anti-bot detector: a page can label a captcha
+  control anything else, and this would miss it entirely.
+
+  DOWNLOADS/POPUPS: the session's context is created with
+  accept_downloads=False, plus a "download" event handler that cancels
+  defensively; a "popup" event handler closes any page a click spawns
+  (target="_blank", window.open) immediately, without ever adopting it
+  into _context/_page -- the session stays pinned to the one page it
+  already had. Both are proven live by integration tests that actually
+  trigger a download/popup, not merely that a handler was registered.
 """
 
 import asyncio
@@ -144,6 +220,23 @@ class BadBrowserReference(BrowserAutomationError):
     """A signed DOM reference failed HMAC verification (forged/tampered)."""
 
 
+class StaleBrowserReference(BrowserAutomationError):
+    """
+    The page has navigated (navigation_id no longer matches the live
+    counter) since this reference was discovered -- the whole page this
+    reference pointed into may be gone. Fail closed; never retarget.
+    """
+
+
+class TargetElementChanged(BrowserAutomationError):
+    """
+    The page has NOT navigated, but the specific element this reference
+    named could not be re-located with the same role/accessible-name/
+    ordinal, or its identity (backend_node_id, origin, layout) no longer
+    matches what was discovered. Fail closed; never retarget.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Signed DOM references -- own per-process secret, independent of
 # app.desktop_input's secret (different trust domain, different module).
@@ -155,6 +248,21 @@ MAX_ELEMENTS_RETURNED = 40
 MAX_LABEL_LEN = 80            # per-element label cap (same shape as desktop control labels)
 MAX_PAGE_TEXT_CHARS = 4000    # read_page cap -- applied to the RAW text before wrapping
 MAX_REDIRECT_HOPS = 10
+
+# Slice 2 heuristics -- both deliberately conservative/over-inclusive (a
+# false positive refuses harmlessly; a false negative is the real risk).
+# Neither is a complete, authoritative signal -- see the module docstring's
+# "SLICE 2" section and the design report's Future Scope.
+CAPTCHA_LABEL_SUBSTRINGS = (
+    "captcha", "recaptcha", "hcaptcha",
+    "i'm not a robot", "im not a robot", "are you human",
+    "prove you are human", "prove you're human",
+    "verify you are human", "verify you're human",
+)
+PASSWORD_NAME_ID_SUBSTRINGS = ("password", "pwd", "passwd")
+SUBMIT_LABEL_SUBSTRINGS = (
+    "submit", "confirm", "place order", "pay now", "buy now", "checkout", "complete purchase",
+)
 
 # Roles browser_discover() surfaces -- the interactive surface of a page.
 ACTIONABLE_ROLES = {
@@ -192,6 +300,29 @@ def decode_reference(token: str) -> dict:
         raise BadBrowserReference("reference body is not valid JSON.")
 
 
+def describe_browser_reference(token: str) -> dict:
+    """
+    Decodes a browser reference and returns ONLY the human-facing fields
+    (role, accessible_name, origin, frame_url, likely_submit) for the
+    /approvals card serializer -- never raises; returns {} on ANY decode
+    failure so the caller can collapse the WHOLE approval to a hard
+    refusal rather than ever rendering an "unreadable" but still-
+    approvable card (the same rule app.desktop_input.describe_reference's
+    caller applies to run_ui_sequence -- see agent_communication.py).
+    """
+    try:
+        f = decode_reference(token)
+        return {
+            "role": f.get("role", ""),
+            "accessible_name": f.get("accessible_name", ""),
+            "origin": f.get("origin", ""),
+            "frame_url": f.get("frame_url", ""),
+            "likely_submit": bool(f.get("likely_submit", False)),
+        }
+    except Exception:
+        return {}
+
+
 def _neutralize(value, max_len: int = MAX_LABEL_LEN) -> str:
     """
     Reuses the EXISTING Phase 4 neutralization function
@@ -202,6 +333,63 @@ def _neutralize(value, max_len: int = MAX_LABEL_LEN) -> str:
     """
     from app.agent_runtime import _neutralize_untrusted_label
     return _neutralize_untrusted_label(value, max_len=max_len)
+
+
+def _is_captcha_like(role: str, accessible_name: str) -> bool:
+    """
+    Conservative, heuristic-only CAPTCHA/anti-bot detector on a control's
+    OWN (role, accessible_name) -- the same fields discover() already
+    computes and stores in the signed reference, so this runs with no
+    live page access needed (usable from the sync pre_permission_check
+    hook, before any approval is created, and again defensively inside
+    _click_async). A false positive (a legitimately-labeled control that
+    happens to match) refuses harmlessly; this is NOT a complete anti-bot
+    detector -- see the module docstring and the design report's Future
+    Scope.
+    """
+    name = (accessible_name or "").lower()
+    return any(s in name for s in CAPTCHA_LABEL_SUBSTRINGS)
+
+
+async def _is_password_like(el) -> bool:
+    """
+    Live, zero-evaluate password-field detector via Locator.get_attribute()
+    only. type="password" is authoritative; autocomplete current-password/
+    new-password is a secondary signal; a name/id substring match is a
+    weak heuristic kept anyway because missing a real password field is
+    the asymmetrically worse outcome. ANY failure to read these
+    attributes fails closed (treated as a password field) -- same
+    posture as app.desktop_input._is_password's own exception handler.
+    Unlike UIA's single authoritative IsPasswordPropertyId, the web has
+    no universal signal; a custom JS-masked field with none of these
+    attributes is a real, named, un-closeable gap given the no-evaluate
+    constraint -- the approval card showing the literal text to be typed
+    is the backstop for it.
+    """
+    try:
+        type_attr = (await el.get_attribute("type") or "").strip().lower()
+        autocomplete_attr = (await el.get_attribute("autocomplete") or "").strip().lower()
+        name_attr = (await el.get_attribute("name") or "").strip().lower()
+        id_attr = (await el.get_attribute("id") or "").strip().lower()
+    except Exception:
+        return True
+
+    if type_attr == "password":
+        return True
+    if autocomplete_attr in ("current-password", "new-password"):
+        return True
+    if any(s in name_attr or s in id_attr for s in PASSWORD_NAME_ID_SUBSTRINGS):
+        return True
+    return False
+
+
+def _is_submit_like(role: str, accessible_name: str, type_attr) -> bool:
+    """Heuristic only (role/name/type), used purely to attach an EXTRA,
+    non-blocking approval-card warning -- never to refuse or exclude."""
+    if (type_attr or "").strip().lower() == "submit":
+        return True
+    name = (accessible_name or "").lower()
+    return any(s in name for s in SUBMIT_LABEL_SUBSTRINGS)
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +458,17 @@ async def _ensure_page_async():
     NEVER receives storage_state or any real user_data_dir -- the real
     browser's profile is never loaded (verified live: a fresh context's
     cookie jar and storage_state are empty before any navigation).
+
+    Slice 2 additions: new_context(accept_downloads=False) plus a
+    "download" event handler that cancels defensively (belt + suspenders
+    -- the context option is the primary guarantee, proven live by an
+    integration test that a real download never lands on disk); and a
+    "popup" event handler that closes any page a click spawns (target=
+    "_blank", window.open) immediately, without ever adopting it into
+    _context/_page -- the session stays pinned to the one page it
+    already had, proven live by an integration test that actually
+    triggers a popup and confirms it's gone, not just that a handler was
+    registered.
     """
     global _playwright, _browser, _context, _page, _nav_counter
     if _page is not None:
@@ -278,7 +477,7 @@ async def _ensure_page_async():
     from playwright.async_api import async_playwright
     _playwright = await async_playwright().start()
     _browser = await _playwright.chromium.launch(headless=False)
-    _context = await _browser.new_context()
+    _context = await _browser.new_context(accept_downloads=False)
     _page = await _context.new_page()
     _nav_counter = 0
 
@@ -287,7 +486,21 @@ async def _ensure_page_async():
         if frame == _page.main_frame:
             _nav_counter += 1
 
+    async def _discard_download(download):
+        try:
+            await download.cancel()
+        except Exception:
+            pass
+
+    async def _close_popup(popup):
+        try:
+            await popup.close()
+        except Exception:
+            pass
+
     _page.on("framenavigated", _on_nav)
+    _page.on("download", lambda d: asyncio.ensure_future(_discard_download(d)))
+    _page.on("popup", lambda p: asyncio.ensure_future(_close_popup(p)))
     return _page
 
 
@@ -624,27 +837,48 @@ async def _discover_async() -> dict:
 
     elements = []
     consumed = {}
+    handle_counter = 0
     for i, (role, name) in enumerate(pairs):
         ordinal = consumed.get((role, name), 0)
         consumed[(role, name)] = ordinal + 1
 
-        handle = f"e{i + 1}"
         loc = page.get_by_role(role, name=name, exact=True) if name else page.get_by_role(role)
         try:
             el = loc.nth(ordinal)
             bbox = await el.bounding_box()
             # Extra identity hints, zero-evaluate: the element's own `id`
-            # (if any), and `href` for links -- carried in the reference
-            # purely as additional identity signal for a future slice-2
-            # re-validation, never trusted alone (same posture as
-            # backend_node_id above).
+            # (if any), `href` for links, and `type` -- carried in the
+            # reference purely as additional identity signal for slice-2
+            # re-validation and the submit-likelihood heuristic below,
+            # never trusted alone (same posture as backend_node_id above).
             el_id = await el.get_attribute("id")
             el_href = await el.get_attribute("href") if role == "link" else None
+            el_type = await el.get_attribute("type")
         except Exception:
+            el = None
             bbox = None
             el_id = None
             el_href = None
+            el_type = None
 
+        # Slice 2: a textbox that IS (or whose password status cannot be
+        # confirmed) a password field is EXCLUDED from the actionable
+        # surface entirely -- it never gets a handle or a reference, so
+        # there is nothing for the planner to even be offered, let alone
+        # act on. Re-checked LIVE again immediately before fill() (see
+        # _type_async) since real time passes between discovery and
+        # action. See _is_password_like for the exact signals/coverage.
+        if role == "textbox":
+            if el is None:
+                continue  # could not even locate it to check -- fail closed
+            try:
+                if await _is_password_like(el):
+                    continue
+            except Exception:
+                continue
+
+        handle_counter += 1
+        handle = f"e{handle_counter}"
         safe_name = _neutralize(name)
         elements.append({
             "handle": handle,
@@ -658,11 +892,12 @@ async def _discover_async() -> dict:
             "navigation_id": _nav_counter,
             "backend_node_id": backend_ids[i],
             "role": role,
-            "accessible_name": name,  # byte-faithful for future slice-2 re-validation
+            "accessible_name": name,  # byte-faithful for slice-2 re-validation
             "dom_path": f"{role}[name={name!r}][{ordinal}]",
             "bbox": bbox,
             "element_id": el_id,
             "href": el_href,
+            "likely_submit": _is_submit_like(role, name, el_type),
         })
 
     return {
@@ -752,3 +987,229 @@ async def _read_page_async() -> dict:
         "text": wrapped,
         "message": wrapped,
     }
+
+
+# ---------------------------------------------------------------------------
+# browser_click / browser_type (slice 2) -- see the module docstring's
+# "SLICE 2" section for the full design.
+# ---------------------------------------------------------------------------
+async def _revalidate_browser_reference(page, fields: dict):
+    """
+    THE single re-validation gate for click/type, run immediately before
+    every action (mirrors app.desktop_input._revalidate_target's role for
+    desktop input, adapted to DOM identity signals). Order, cheapest/most
+    decisive first:
+      1. navigation_id vs the LIVE _nav_counter -- catches any full
+         navigation (including an SPA route change that fires
+         framenavigated) since discovery. A mismatch means the whole page
+         this reference pointed into may be gone.
+      2. Re-locate FRESH by (role, accessible_name, ordinal) -- never a
+         cached element handle -- so a renamed/removed/reordered element
+         is caught even without a navigation.
+      3. Cross-check origin (must still match the discovered origin --
+         top-frame-only, so there is no cross-frame case to worry about)
+         and backend_node_id (best-effort; only enforced when both the
+         stored and a freshly-looked-up id are available -- never
+         trusted alone, same posture as discovery's own lookup).
+      4. Bounding-box sanity: the element must still have a real layout
+         box (exists and is rendered). Exact position is deliberately
+         NOT compared -- ordinary reflow/scroll would make that noisy
+         without adding real safety (see the design report's "DOM-
+         identity fluidity" honest limitation).
+    Raises StaleBrowserReference (navigation happened) or
+    TargetElementChanged (element-level mismatch) on any failure. Never
+    retargets, never falls back to "closest match." Returns the live
+    Locator, ready to act on.
+    """
+    if fields.get("navigation_id") != _nav_counter:
+        raise StaleBrowserReference(
+            "The page has navigated since this reference was discovered -- refusing. Nothing was sent."
+        )
+
+    role = fields.get("role", "")
+    name = fields.get("accessible_name", "")
+    dom_path = fields.get("dom_path", "") or ""
+    ordinal = 0
+    m = re.search(r"\[(\d+)\]$", dom_path)
+    if m:
+        ordinal = int(m.group(1))
+
+    loc = page.get_by_role(role, name=name, exact=True) if name else page.get_by_role(role)
+    try:
+        count = await loc.count()
+        if ordinal >= count:
+            raise TargetElementChanged(
+                "The referenced element no longer exists at its expected position. Nothing was sent."
+            )
+        el = loc.nth(ordinal)
+        bbox = await el.bounding_box()
+    except TargetElementChanged:
+        raise
+    except Exception:
+        raise TargetElementChanged("Could not re-locate the referenced element live. Nothing was sent.")
+
+    if bbox is None:
+        raise TargetElementChanged(
+            "The referenced element is no longer visible or has no layout box. Nothing was sent."
+        )
+
+    frame_url = page.url
+    origin_parts = urlsplit(frame_url)
+    origin = f"{origin_parts.scheme}://{origin_parts.netloc}"
+    if origin != fields.get("origin", ""):
+        raise TargetElementChanged("The page's origin has changed since discovery. Nothing was sent.")
+
+    stored_backend_id = fields.get("backend_node_id")
+    if stored_backend_id is not None:
+        fresh_ids = await _best_effort_backend_node_ids(page, [(role, name)] * (ordinal + 1))
+        fresh_id = fresh_ids[-1] if fresh_ids else None
+        if fresh_id is not None and fresh_id != stored_backend_id:
+            raise TargetElementChanged(
+                "The referenced element's identity has changed since discovery. Nothing was sent."
+            )
+
+    return el
+
+
+def click(handle: str) -> dict:
+    """
+    The browser_click tool's real implementation. Plain sync function
+    (see the module docstring's "SESSION LIFECYCLE" section) -- dispatches
+    onto the persistent background loop. Never raises for an expected
+    refusal.
+    """
+    return _run_coro(_click_async(handle))
+
+
+async def _click_async(handle: str) -> dict:
+    if not isinstance(handle, str) or not handle.strip():
+        msg = "handle must be a non-empty string from the most recent browser_discover() result."
+        return {"success": False, "error": msg, "message": msg}
+
+    token = _last_handle_references.get(handle)
+    if token is None:
+        msg = f"Handle '{handle}' is not from the current page's discovery result. Refused."
+        return {"success": False, "error": msg, "message": msg}
+    try:
+        fields = decode_reference(token)
+    except BadBrowserReference as e:
+        msg = f"Reference failed verification: {e}"
+        return {"success": False, "error": msg, "message": msg}
+
+    if _is_captcha_like(fields.get("role", ""), fields.get("accessible_name", "")):
+        msg = "Refusing: this control's label matches a CAPTCHA/anti-bot heuristic -- not acted on."
+        return {"success": False, "error": msg, "message": msg}
+
+    page = await _ensure_page_async()
+    try:
+        el = await _revalidate_browser_reference(page, fields)
+    except (StaleBrowserReference, TargetElementChanged) as e:
+        msg = str(e)
+        return {"success": False, "error": msg, "message": msg}
+
+    # Every EXECUTED action -- we're past all refusal gates and are about
+    # to really touch the live page -- unconditionally invalidates the
+    # WHOLE handle map, regardless of what happens next. See the module
+    # docstring: a click can mutate the page in ways this module cannot
+    # reliably classify, so no outstanding handle is trusted afterward.
+    guard_handler, refusal = await _install_live_redirect_guard(page)
+    _last_handle_references.clear()
+    try:
+        await el.click(timeout=10000)
+    except Exception as e:
+        await page.unroute("**/*", guard_handler)
+        if refusal["reason"]:
+            msg = f"Click refused: {refusal['reason']}"
+            return {"success": False, "error": msg, "message": msg}
+        msg = f"Click failed: {e}"
+        return {"success": False, "error": msg, "message": msg}
+    await page.unroute("**/*", guard_handler)
+
+    if refusal["reason"]:
+        msg = f"Click refused: {refusal['reason']}"
+        return {"success": False, "error": msg, "message": msg}
+
+    # Layer 3 equivalent: if the click navigated, re-check the landed URL.
+    landed = page.url
+    denied, reason = _check_scheme_and_domain(landed)
+    if denied:
+        await page.goto("about:blank")
+        msg = f"Landed URL failed policy after a click-triggered navigation: {reason}"
+        return {"success": False, "error": msg, "message": msg}
+
+    return {"success": True, "url": landed, "message": f"Clicked. Current URL: {landed}."}
+
+
+def type_text(handle: str, text: str) -> dict:
+    """
+    The browser_type tool's real implementation. Plain sync function --
+    dispatches onto the persistent background loop. Literal text only,
+    via Locator.fill() (atomic replace, one input/change event) -- NEVER
+    page.keyboard.* (no key-combo DSL, same posture as app.desktop_input's
+    SetValue). Never raises for an expected refusal.
+    """
+    return _run_coro(_type_async(handle, text))
+
+
+async def _type_async(handle: str, text: str) -> dict:
+    if not isinstance(text, str):
+        msg = "text must be a string."
+        return {"success": False, "error": msg, "message": msg}
+    if not isinstance(handle, str) or not handle.strip():
+        msg = "handle must be a non-empty string from the most recent browser_discover() result."
+        return {"success": False, "error": msg, "message": msg}
+
+    token = _last_handle_references.get(handle)
+    if token is None:
+        msg = f"Handle '{handle}' is not from the current page's discovery result. Refused."
+        return {"success": False, "error": msg, "message": msg}
+    try:
+        fields = decode_reference(token)
+    except BadBrowserReference as e:
+        msg = f"Reference failed verification: {e}"
+        return {"success": False, "error": msg, "message": msg}
+
+    page = await _ensure_page_async()
+    try:
+        el = await _revalidate_browser_reference(page, fields)
+    except (StaleBrowserReference, TargetElementChanged) as e:
+        msg = str(e)
+        return {"success": False, "error": msg, "message": msg}
+
+    # Live, immediately-before-fill password check -- fail closed on
+    # ambiguity. Discovery already excludes password-like textboxes from
+    # ever getting a handle; this is the defense-in-depth re-check for
+    # whatever changed in the time between discovery and this action.
+    try:
+        is_pw = await _is_password_like(el)
+    except Exception:
+        is_pw = True
+    if is_pw:
+        msg = "Refusing to type into a password field (or a field whose password status could not be confirmed)."
+        return {"success": False, "error": msg, "message": msg}
+
+    guard_handler, refusal = await _install_live_redirect_guard(page)
+    _last_handle_references.clear()
+    try:
+        await el.fill(text, timeout=10000)
+    except Exception as e:
+        await page.unroute("**/*", guard_handler)
+        if refusal["reason"]:
+            msg = f"Type refused: {refusal['reason']}"
+            return {"success": False, "error": msg, "message": msg}
+        msg = f"Type failed: {e}"
+        return {"success": False, "error": msg, "message": msg}
+    await page.unroute("**/*", guard_handler)
+
+    if refusal["reason"]:
+        msg = f"Type refused: {refusal['reason']}"
+        return {"success": False, "error": msg, "message": msg}
+
+    landed = page.url
+    denied, reason = _check_scheme_and_domain(landed)
+    if denied:
+        await page.goto("about:blank")
+        msg = f"Landed URL failed policy after a type-triggered navigation: {reason}"
+        return {"success": False, "error": msg, "message": msg}
+
+    return {"success": True, "message": "Typed the literal text into the field."}

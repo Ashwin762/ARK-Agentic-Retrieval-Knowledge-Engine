@@ -36,7 +36,7 @@ def test_flag_unset_means_browser_tools_not_registered(monkeypatch):
     monkeypatch.delenv("ARK_ALLOW_BROWSER", raising=False)
     registry = ToolRegistry()
     register_default_tools(registry)
-    for name in ("browser_navigate", "browser_discover", "browser_read_page"):
+    for name in ("browser_navigate", "browser_discover", "browser_read_page", "browser_click", "browser_type"):
         assert not registry.has(name)
         with pytest.raises(ToolNotFoundError):
             registry.get(name)
@@ -50,7 +50,7 @@ def test_flag_set_means_browser_tools_registered(monkeypatch):
         pytest.skip("browser automation is Windows-registered in this project")
     registry = ToolRegistry()
     register_default_tools(registry)
-    for name in ("browser_navigate", "browser_discover", "browser_read_page"):
+    for name in ("browser_navigate", "browser_discover", "browser_read_page", "browser_click", "browser_type"):
         assert registry.has(name)
         assert registry.get(name).definition.capability == "browser.control"
         assert registry.get(name).definition.risk_level.value == "critical"

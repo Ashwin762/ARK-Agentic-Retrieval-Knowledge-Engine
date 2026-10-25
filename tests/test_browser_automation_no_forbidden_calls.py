@@ -33,12 +33,20 @@ REAL_PROFILE_FAMILY = {
     "connect_over_cdp", "connect", "launch_persistent_context",
 }
 
-FORBIDDEN_IDENTIFIERS = EVALUATE_FAMILY | REAL_PROFILE_FAMILY
+# Slice 2: global-within-page input (the web analog of the Win32 global-
+# input primitives Phase 3 already banned) and file-upload orchestration.
+# Locator.click()/.fill() are element-targeted and are NOT in this set.
+GLOBAL_INPUT_AND_UPLOAD_FAMILY = {
+    "keyboard", "set_input_files",
+}
+
+FORBIDDEN_IDENTIFIERS = EVALUATE_FAMILY | REAL_PROFILE_FAMILY | GLOBAL_INPUT_AND_UPLOAD_FAMILY
 
 # Must be present, so the test can't trivially pass against an empty/broken file.
 EXPECTED_IDENTIFIERS = {
     "aria_snapshot", "new_context", "get_by_role", "bounding_box",
     "get_attribute", "inner_text", "launch", "new_cdp_session",
+    "click", "fill",
 }
 
 
@@ -89,6 +97,50 @@ def test_real_browser_profile_attachment_never_referenced():
     ids = _collect_identifiers(tree)
     found = REAL_PROFILE_FAMILY & ids
     assert not found, f"app/browser_automation.py references forbidden real-profile identifiers: {sorted(found)}"
+
+
+def test_global_input_and_upload_family_never_referenced():
+    """
+    Slice 2: page.keyboard.* (global-within-page input, the web analog of
+    the Win32 global-input primitives Phase 3 already banned -- a planner
+    must only ever act on a specific, re-validated element via Locator.
+    click()/.fill(), never dispatch raw keystrokes) and set_input_files
+    (file-upload orchestration) must never be referenced.
+    """
+    source, tree = _source_and_tree()
+    assert any(n in source for n in GLOBAL_INPUT_AND_UPLOAD_FAMILY), (
+        "expected the module docstring to mention this family in prose"
+    )
+    ids = _collect_identifiers(tree)
+    found = GLOBAL_INPUT_AND_UPLOAD_FAMILY & ids
+    assert not found, (
+        f"app/browser_automation.py references forbidden global-input/upload identifiers: {sorted(found)}"
+    )
+
+
+def test_new_context_never_accepts_downloads():
+    """
+    Slice 2: new_context() must pass accept_downloads=False -- the
+    primary guarantee that a click can never leave a real file on disk
+    (the download 'cancel' event handler is defense in depth, proven
+    live by an integration test, not by this AST check).
+    """
+    _, tree = _source_and_tree()
+    checked_any = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            is_new_context = (isinstance(f, ast.Attribute) and f.attr == "new_context") or \
+                              (isinstance(f, ast.Name) and f.id == "new_context")
+            if is_new_context:
+                checked_any = True
+                kw = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+                val = kw.get("accept_downloads")
+                is_false = isinstance(val, ast.Constant) and val.value is False
+                assert is_false, (
+                    f"new_context() call at line {node.lineno} must pass accept_downloads=False"
+                )
+    assert checked_any, "expected at least one new_context() call site to verify"
 
 
 def test_new_context_never_receives_storage_state_argument():
