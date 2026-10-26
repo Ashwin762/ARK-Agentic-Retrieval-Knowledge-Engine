@@ -34,8 +34,22 @@ import faiss
 import numpy as np
 from rank_bm25 import BM25Okapi
 
-from app.embedder import embed_texts, LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedder import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedding_gateway import get_embedder
 from app.retriever import _hybrid_rrf_search
+
+# Same wrapper-name pattern as app/retriever.py: embed_texts is kept as a
+# plain MODULE-LEVEL name (not inlined at its call site below) so this
+# file's provider choice stays swappable via ARK_EMBEDDING_PROVIDER
+# (app.embedding_gateway.get_embedder() reads it fresh on every call),
+# while any existing/future `monkeypatch.setattr(multi_doc_store,
+# "embed_texts", ...)` keeps working exactly as it would have against the
+# old direct `from app.embedder import embed_texts` alias. Without this
+# fix, a Jina-provider deployment's discover_and_answer multi-file path
+# would still call app.embedder's local 384-dim embedder directly against
+# a 1024-dim Jina-built index -- a real break, not a cosmetic one.
+def embed_texts(texts):
+    return get_embedder().embed_texts(texts)
 
 try:
     from app.knowledge_graph import build_graph, build_citation_graph, merge_citation_graph

@@ -3,7 +3,22 @@ import numpy as np
 import pickle
 import os
 from rank_bm25 import BM25Okapi
-from app.embedder import embed_text, embed_texts, LOW_MEMORY_MODE
+from app.embedder import LOW_MEMORY_MODE
+from app.embedding_gateway import get_embedder
+
+# embed_text/embed_texts are kept as plain MODULE-LEVEL names (not inlined
+# at their call sites below) so this file's own provider choice stays
+# swappable via ARK_EMBEDDING_PROVIDER (app.embedding_gateway.get_embedder()
+# reads it fresh on every call) while tests/test_retriever_math.py's
+# `monkeypatch.setattr(retriever, "embed_text", ...)` keeps working exactly
+# as before -- same shape, same name, just now gateway-backed instead of a
+# direct `from app.embedder import embed_text` alias.
+def embed_text(text):
+    return get_embedder().embed_text(text)
+
+
+def embed_texts(texts):
+    return get_embedder().embed_texts(texts)
 
 # CrossEncoder (sentence-transformers/torch) is intentionally NOT imported
 # at module level: in ARK_LOW_MEMORY_MODE, rerank() below skips the cross-
