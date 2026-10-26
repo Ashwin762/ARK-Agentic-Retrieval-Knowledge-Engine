@@ -34,7 +34,7 @@ import faiss
 import numpy as np
 from rank_bm25 import BM25Okapi
 
-from app.embedder import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
 from app.embedding_gateway import get_embedder
 from app.retriever import _hybrid_rrf_search
 

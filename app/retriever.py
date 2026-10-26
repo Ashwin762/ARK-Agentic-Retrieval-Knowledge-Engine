@@ -3,7 +3,7 @@ import numpy as np
 import pickle
 import os
 from rank_bm25 import BM25Okapi
-from app.embedder import LOW_MEMORY_MODE
+from app.embedder_config import LOW_MEMORY_MODE
 from app.embedding_gateway import get_embedder
 
 # embed_text/embed_texts are kept as plain MODULE-LEVEL names (not inlined

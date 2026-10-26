@@ -6,7 +6,7 @@ from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
 from app.model_gateway import get_llm
 from app.graph_store import save_graph
-from app.embedder import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
 from dotenv import load_dotenv
 import os
 import json
