@@ -120,6 +120,8 @@ are private (unlike public "Variables") and can't be read back once set.
 |---|---|---|
 | `GROQ_API_KEY` | Yes | Free key from console.groq.com/keys |
 | `SERPER_API_KEY` | Yes (for web_search) | Free key from serper.dev/api-key |
+| `JINA_API_KEY` | Yes, if `ARK_EMBEDDING_PROVIDER=jina` below | Free key from jina.ai (confirmed hands-on: no credit card needed) — see `app/embedding_gateway.py`. Read only from this environment variable, same as `GROQ_API_KEY`/`SERPER_API_KEY` above; never hardcoded in `Dockerfile`, `render.yaml`, or any committed file. |
+| `ARK_EMBEDDING_PROVIDER` | Recommended: `jina` | Which embedding provider `app/retriever.py`/`app/multi_doc_store.py` use. `jina`: the hosted API (needs `JINA_API_KEY` above) — avoids loading local sentence-transformers/torch, which this plan's memory cap can't comfortably absorb on top of everything else already running. Unset/`local`: the existing local embedder (fine for dev, heavy here). Not a secret — a plain **Variable** is correct. |
 | `ARK_DEPLOYMENT_MODE` | Set to `public` | Makes `ARK_AGENT_TOKEN` mandatory at boot — see `api/main.py`. Without this, the server would start even with no token, which is fine locally but wrong for a real public deployment. Can be set as a plain **Variable** (not secret) since it isn't sensitive, or as a secret — either works. |
 | `ARK_AGENT_TOKEN` | Yes, because of the line above | **A real value has been generated for this deployment — see below.** Enter it as a Space secret; it is deliberately not written into `README.md`, `Dockerfile`, or any other committed file. |
 | `ARK_CORS_ALLOWED_ORIGINS` | Yes, once the frontend is deployed | Your real deployed frontend origin (e.g. `https://ark.vercel.app`), comma-separated if more than one. Without this, the browser's CORS preflight will fail and the deployed frontend won't be able to reach the deployed backend at all. |
@@ -148,6 +150,7 @@ it's ever exposed.
    — HF Spaces rebuilds automatically on every push.
 3. Before (or right after) the first build finishes: Space **Settings →
    Variables and secrets** → add `GROQ_API_KEY`, `SERPER_API_KEY`,
+   `JINA_API_KEY` (if using `ARK_EMBEDDING_PROVIDER=jina`),
    `ARK_DEPLOYMENT_MODE=public`, `ARK_AGENT_TOKEN` (the value above), and
    `ARK_CORS_ALLOWED_ORIGINS` (once you know the frontend's URL — you can
    deploy the backend first with this temporarily unset/wrong and fix it
@@ -388,6 +391,8 @@ UI.
 |---|---|---|
 | `GROQ_API_KEY` | Yes | Free key from console.groq.com/keys |
 | `SERPER_API_KEY` | Yes (for web_search) | Free key from serper.dev/api-key |
+| `JINA_API_KEY` | Yes, because `ARK_EMBEDDING_PROVIDER=jina` below | Free key from jina.ai (confirmed hands-on: no credit card needed). Already declared `sync: false` in `render.yaml`, same convention as `GROQ_API_KEY`/`SERPER_API_KEY` — Render prompts for the real value in its dashboard; it is never written into `render.yaml`, the `Dockerfile`, or any other committed file. |
+| `ARK_EMBEDDING_PROVIDER` | Already set to `jina` in `render.yaml` | Not a secret — a plain `value:`, same as `ARK_LOW_MEMORY_MODE` below. `jina` avoids loading local sentence-transformers/torch on top of everything else already needed to clear this plan's memory cap — see `app/embedding_gateway.py`. |
 | `ARK_DEPLOYMENT_MODE` | Set to `public` | Same boot-time gate as above. |
 | `ARK_AGENT_TOKEN` | Yes, because of the line above | The same real generated value shown above. Paste it into Render's dashboard directly; it is deliberately NOT written into `render.yaml` (see why below). |
 | `ARK_CORS_ALLOWED_ORIGINS` | Yes, once the frontend is deployed | Same as above. |
@@ -408,10 +413,10 @@ history. `render.yaml` marks it `sync: false`, Render's own convention for
 2. In Render: New → Blueprint → point it at the repo. Render reads
    `render.yaml` and proposes the service.
 3. Before the first deploy, fill in the `sync: false` env vars in the
-   dashboard: `GROQ_API_KEY`, `SERPER_API_KEY`, `ARK_AGENT_TOKEN` (the value
-   above), and `ARK_CORS_ALLOWED_ORIGINS` (once you know the frontend's URL
-   — you can deploy the backend first with this temporarily unset/wrong and
-   fix it after the frontend is up).
+   dashboard: `GROQ_API_KEY`, `SERPER_API_KEY`, `JINA_API_KEY`,
+   `ARK_AGENT_TOKEN` (the value above), and `ARK_CORS_ALLOWED_ORIGINS`
+   (once you know the frontend's URL — you can deploy the backend first
+   with this temporarily unset/wrong and fix it after the frontend is up).
 4. Watch the real build logs and real memory usage on the first deploy —
    `ARK_LOW_MEMORY_MODE=1` is already on (see `render.yaml`), so idle boot
    should clear 512MB with real margin, but an OOM kill is still a real
@@ -492,6 +497,9 @@ prefer one over the other.
       under load documented above even with `ARK_LOW_MEMORY_MODE` on).
 - [ ] `GROQ_API_KEY` / `SERPER_API_KEY` set (HF Space secrets, or Render
       dashboard).
+- [ ] `JINA_API_KEY` set the same way, and `ARK_EMBEDDING_PROVIDER=jina` —
+      if skipped, the deployed backend silently falls back to the local
+      embedder, which this plan's memory cap can't comfortably absorb.
 - [ ] `ARK_AGENT_TOKEN` (the real generated value above) set as a secret,
       not committed anywhere.
 - [ ] `ARK_DEPLOYMENT_MODE=public` set — confirms the boot-time token gate
