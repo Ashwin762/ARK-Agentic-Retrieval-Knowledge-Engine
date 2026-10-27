@@ -34,7 +34,7 @@ import faiss
 import numpy as np
 from rank_bm25 import BM25Okapi
 
-from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS, SKIP_KNOWLEDGE_GRAPH
 from app.embedding_gateway import get_embedder
 from app.retriever import _hybrid_rrf_search
 
@@ -169,7 +169,10 @@ def process_document_indexed(file_path: str) -> Dict[str, Any]:
     # Best-effort per-document knowledge graph -- never blocks processing.
     # No cross-document graph expansion in this version (see design notes):
     # each document's graph stays in its own folder, un-merged.
-    if _GRAPH_SUPPORT:
+    if SKIP_KNOWLEDGE_GRAPH:
+        print(f"[multi_doc_store] ARK_SKIP_KNOWLEDGE_GRAPH is set -- skipping graph construction "
+              f"for '{doc_id}' entirely (zero graph LLM calls).")
+    elif _GRAPH_SUPPORT:
         try:
             doc_graph = build_graph(chunks)
             citation_graph = build_citation_graph(chunks)

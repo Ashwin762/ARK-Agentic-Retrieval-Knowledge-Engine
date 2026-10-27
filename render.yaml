@@ -39,6 +39,33 @@ services:
       # Required for web_search. Get a free key at https://serper.dev/api-key
       - key: SERPER_API_KEY
         sync: false
+      # Required ONLY when ARK_EMBEDDING_PROVIDER (below) is "jina". Get a
+      # free key at https://jina.ai -- confirmed hands-on: no credit card
+      # needed for the free tier (see app/embedding_gateway.py). Same
+      # sync: false convention as GROQ/SERPER above -- Render prompts for
+      # the real value in its dashboard; it is never stored in this file.
+      - key: JINA_API_KEY
+        sync: false
+      # Which embedding provider app/retriever.py and app/multi_doc_store.py
+      # use (via app/embedding_gateway.py). "jina": the hosted Jina API --
+      # local sentence-transformers/torch is too heavy even with
+      # ARK_LOW_MEMORY_MODE's fastembed swap (see this file's own top
+      # comment: real measured RSS under load still exceeded this plan's
+      # 512MB cap). Not a secret, so a plain `value:` is correct here, same
+      # as ARK_LOW_MEMORY_MODE below. Requires JINA_API_KEY above.
+      - key: ARK_EMBEDDING_PROVIDER
+        value: "jina"
+      # Skips build_graph()/build_citation_graph() entirely for every
+      # document -- real measured cost avoided: up to ~20 sequential LLM
+      # calls per document (one per chunk, per graph), ~170-210s real
+      # wall-clock, a real collision risk with this plan's request
+      # timeout. Document Q&A, retrieval, reranking, and verification are
+      # all unaffected; only graph-based query expansion and the
+      # provenance view are absent. Not a secret -- a plain `value:`. See
+      # app/embedder_config.py and DEPLOYMENT.md for the real measured
+      # before/after timings.
+      - key: ARK_SKIP_KNOWLEDGE_GRAPH
+        value: "1"
       # Makes ARK_AGENT_TOKEN mandatory at boot -- api/main.py refuses to
       # start without one when this is "public". See DEPLOYMENT.md.
       - key: ARK_DEPLOYMENT_MODE

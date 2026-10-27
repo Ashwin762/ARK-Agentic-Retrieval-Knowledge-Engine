@@ -197,3 +197,62 @@ def test_multi_doc_over_cap_is_rejected_with_a_clear_message(tmp_path, monkeypat
     assert "20" in result["message"]
     # Rejected documents must not be registered as processed.
     assert multi_doc_store.list_processed_documents() == []
+
+
+# ── ARK_SKIP_KNOWLEDGE_GRAPH -- zero graph LLM calls when set ──────────────
+
+def _spy(calls_list):
+    def _fn(*a, **k):
+        calls_list.append((a, k))
+        raise AssertionError("build_graph/build_citation_graph must NOT be called when SKIP_KNOWLEDGE_GRAPH is set")
+    return _fn
+
+
+def test_skip_knowledge_graph_flag_prevents_all_graph_calls_single_doc(tmp_path, monkeypatch):
+    """With the flag set, process_document() must never call build_graph()
+    or build_citation_graph() at all -- not call-and-ignore, never called."""
+    monkeypatch.setattr(doc_mode, "SKIP_KNOWLEDGE_GRAPH", True)
+    calls = []
+    monkeypatch.setattr(doc_mode, "build_graph", _spy(calls))
+    monkeypatch.setattr(doc_mode, "build_citation_graph", _spy(calls))
+
+    pdf_path = _pdf_with_word_count(tmp_path, "skip_graph.pdf", 1000)
+    result = doc_mode.process_document(pdf_path)
+
+    assert result["success"] is True
+    assert calls == []
+    assert doc_mode.get_document_graph() is None
+
+
+def test_knowledge_graph_still_builds_by_default_single_doc(tmp_path, monkeypatch):
+    """SKIP_KNOWLEDGE_GRAPH defaults OFF -- graph construction must still
+    run exactly as before unless explicitly set."""
+    monkeypatch.setattr(doc_mode, "SKIP_KNOWLEDGE_GRAPH", False)
+    graph_calls = []
+    citation_calls = []
+    real_build_graph = doc_mode.build_graph
+    real_build_citation_graph = doc_mode.build_citation_graph
+    monkeypatch.setattr(doc_mode, "build_graph", lambda chunks: (graph_calls.append(1), real_build_graph(chunks))[1])
+    monkeypatch.setattr(doc_mode, "build_citation_graph", lambda chunks: (citation_calls.append(1), real_build_citation_graph(chunks))[1])
+
+    pdf_path = _pdf_with_word_count(tmp_path, "graph_builds_by_default.pdf", 1000)
+    result = doc_mode.process_document(pdf_path)
+
+    assert result["success"] is True
+    assert graph_calls == [1]
+    assert citation_calls == [1]
+
+
+def test_skip_knowledge_graph_flag_prevents_all_graph_calls_multi_doc(tmp_path, monkeypatch):
+    monkeypatch.setattr(multi_doc_store, "SKIP_KNOWLEDGE_GRAPH", True)
+    monkeypatch.setattr(multi_doc_store, "DOCUMENTS_DIR", str(tmp_path / "documents"))
+    monkeypatch.setattr(multi_doc_store, "REGISTRY_PATH", str(tmp_path / "documents_registry.json"))
+    calls = []
+    monkeypatch.setattr(multi_doc_store, "build_graph", _spy(calls))
+    monkeypatch.setattr(multi_doc_store, "build_citation_graph", _spy(calls))
+
+    pdf_path = _pdf_with_word_count(tmp_path, "skip_graph_multidoc.pdf", 1000)
+    result = multi_doc_store.process_document_indexed(pdf_path)
+
+    assert result["success"] is True
+    assert calls == []

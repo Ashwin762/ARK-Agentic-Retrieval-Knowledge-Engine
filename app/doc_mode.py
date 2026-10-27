@@ -6,7 +6,7 @@ from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
 from app.model_gateway import get_llm
 from app.graph_store import save_graph
-from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
+from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS, SKIP_KNOWLEDGE_GRAPH
 from dotenv import load_dotenv
 import os
 import json
@@ -97,23 +97,30 @@ def process_document(file_path: str) -> dict:
     # Build vector store
     build_vector_store(chunks)
 
-    # Build a lightweight knowledge graph (best-effort — never blocks processing)
-    try:
-        document_graph = build_graph(chunks)
-        print(f"Knowledge graph built — {document_graph.number_of_nodes()} nodes, "
-              f"{document_graph.number_of_edges()} edges")
-    except Exception as e:
-        print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
+    if SKIP_KNOWLEDGE_GRAPH:
+        print("[knowledge_graph] ARK_SKIP_KNOWLEDGE_GRAPH is set -- skipping graph construction "
+              "entirely (zero graph LLM calls). Document Q&A, retrieval, reranking, and "
+              "verification are unaffected; only graph-based query expansion and the provenance "
+              "view are absent for this document.")
         document_graph = None
+    else:
+        # Build a lightweight knowledge graph (best-effort — never blocks processing)
+        try:
+            document_graph = build_graph(chunks)
+            print(f"Knowledge graph built — {document_graph.number_of_nodes()} nodes, "
+                  f"{document_graph.number_of_edges()} edges")
+        except Exception as e:
+            print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
+            document_graph = None
 
-    # Build a citation/authorship graph and merge it in (best-effort — never blocks processing)
-    try:
-        citation_graph = build_citation_graph(chunks)
-        document_graph = merge_citation_graph(document_graph, citation_graph)
-        print(f"Citation graph merged — {citation_graph.number_of_nodes()} citation nodes, "
-              f"{citation_graph.number_of_edges()} citation edges")
-    except Exception as e:
-        print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
+        # Build a citation/authorship graph and merge it in (best-effort — never blocks processing)
+        try:
+            citation_graph = build_citation_graph(chunks)
+            document_graph = merge_citation_graph(document_graph, citation_graph)
+            print(f"Citation graph merged — {citation_graph.number_of_nodes()} citation nodes, "
+                  f"{citation_graph.number_of_edges()} citation edges")
+        except Exception as e:
+            print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
 
     # Persist the graph to disk so a separate process (app/ark_mcp_server.py)
     # can read it too -- best-effort, never blocks processing.

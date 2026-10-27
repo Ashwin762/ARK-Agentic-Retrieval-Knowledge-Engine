@@ -37,3 +37,15 @@ LOW_MEMORY_MODE = os.getenv("ARK_LOW_MEMORY_MODE", "").strip().lower() in ("1", 
 # DEPLOYMENT.md for the full measurement history behind this number (the
 # ONNX Runtime memory-arena plateau finding).
 LOW_MEMORY_MAX_CHUNKS = 10
+
+# When set, app.doc_mode and app.multi_doc_store skip BOTH build_graph()
+# and build_citation_graph() entirely -- no per-chunk LLM calls for graph
+# construction. Real, measured cost this exists to avoid: up to ~20
+# sequential LLM calls for a 10-chunk document (one per chunk, per graph),
+# ~170-210s real wall-clock -- a real collision risk with a free host's
+# request timeout. Document Q&A, retrieval, reranking, and verification
+# are all unaffected; only graph-based query expansion
+# (app.knowledge_graph.expand_query_with_graph) and the provenance view
+# (app/source_explorer.py) are absent. Default OFF -- graph construction
+# runs exactly as before unless this is explicitly set.
+SKIP_KNOWLEDGE_GRAPH = os.getenv("ARK_SKIP_KNOWLEDGE_GRAPH", "").strip().lower() in ("1", "true", "yes", "on")
