@@ -57,6 +57,60 @@ class Capabilities:
     FILESYSTEM_READ_UNRESTRICTED = "filesystem.read_unrestricted"
     FILESYSTEM_WRITE_UNRESTRICTED = "filesystem.write_unrestricted"
 
+    # Phase 2 daily skills (see docs/SIRI_ROADMAP.md section 3's
+    # classification table for the full capability -> risk -> decision
+    # reasoning behind every one of these).
+    FILESYSTEM_SEARCH_CONTENTS = "filesystem.search_contents"
+    SYSTEM_VOLUME_CONTROL = "system.volume_control"
+    SYSTEM_BRIGHTNESS_CONTROL = "system.brightness_control"
+    DESKTOP_OPEN_URL = "desktop.open_url"
+    ASSISTANT_REMINDER_WRITE = "assistant.reminder_write"
+    ASSISTANT_REMINDER_READ = "assistant.reminder_read"
+    ASSISTANT_NOTES_WRITE = "assistant.notes_write"
+    ASSISTANT_NOTES_READ = "assistant.notes_read"
+    DESKTOP_CLIPBOARD_READ = "desktop.clipboard_read"
+    DESKTOP_CLIPBOARD_WRITE = "desktop.clipboard_write"
+    DESKTOP_SCREEN_READ = "desktop.screen_read"
+
+    # Phase 4: Google Calendar + Gmail, read-only (see docs/SIRI_ROADMAP.md
+    # section 5's "as implemented" report for the full capability/risk
+    # reasoning). Structurally absent unless ARK_ALLOW_GOOGLE is set --
+    # see app.tool_registry.register_default_tools(). Deliberately NOT
+    # added to app.permission_engine.PermissionPolicy.default()'s own
+    # capability sets (that file is explicitly off-limits for this
+    # phase) -- these two capabilities are unknown to that policy by
+    # construction, and PermissionPolicy.default()'s own pre-existing
+    # unknown_capability_requires_approval=True already resolves an
+    # unknown capability to ASK (never ALLOW; see PermissionEngine.
+    # evaluate()'s precedence step 8), which is exactly the outcome this
+    # phase needs, achieved with zero changes to that module.
+    CALENDAR_READ = "calendar.read"
+    EMAIL_READ = "email.read"
+
+    # M13 (Windows assistant skills). SYSTEM_CLOCK_READ is in the default
+    # policy's allowed set (reading the clock is harmless); the other two are
+    # approval-required -- see app.permission_engine.PermissionPolicy.default().
+    SYSTEM_CLOCK_READ = "system.clock_read"
+    SYSTEM_MEDIA_CONTROL = "system.media_control"
+    DESKTOP_LAUNCH_KNOWN_APP = "desktop.launch_known_app"
+
+    # S2 (docs/proposal_system_control.md section 1). Not in
+    # PermissionPolicy.default()'s sets: unknown capabilities resolve to ASK
+    # (step 8); the user's profile may allow the LOW ones.
+    DESKTOP_WINDOW = "desktop.window"
+    # S3 file operations (ARK_ALLOW_FILE_OPS)
+    FILESYSTEM_READ_SCOPED = "filesystem.read_scoped"
+    FILESYSTEM_CREATE = "filesystem.create"
+    FILESYSTEM_COPY = "filesystem.copy"
+    FILESYSTEM_MOVE = "filesystem.move"
+    FILESYSTEM_RECYCLE = "filesystem.recycle"
+    FILESYSTEM_RECYCLE_RESTORE = "filesystem.recycle_restore"
+    SYSTEM_DEVICE_CONTROL = "system.device_control"
+    ASSISTANT_NOTIFY = "assistant.notify"
+    ASSISTANT_UNDO = "assistant.undo"
+    ASSISTANT_REWIND = "assistant.rewind"   # R2: run_rewind (CRITICAL)
+    ASSISTANT_PLAN = "assistant.plan"       # R3: approve_plan / approve_plan_click
+
 
 # Known tool mappings for default risk classification in MCP discovery
 _KNOWN_READ_ONLY_TOOLS = {
@@ -219,6 +273,8 @@ class ToolDefinition:
         pre_permission_check: Optional[Callable[[Dict[str, Any]], Tuple[bool, str]]] = None,
         description_provider: Optional[Callable[[], str]] = None,
         approval_warning: Optional[str] = None,
+        approval_warning_provider: Optional[Callable[[], str]] = None,
+        example_phrases: Optional[List[str]] = None,
     ):
         if not isinstance(name, str) or not name.strip():
             raise ToolRegistrationError("Tool name must be a non-empty string.")
@@ -247,6 +303,12 @@ class ToolDefinition:
 
         if approval_warning is not None and not isinstance(approval_warning, str):
             raise ToolRegistrationError("approval_warning must be a string if provided.")
+        if approval_warning_provider is not None and not callable(approval_warning_provider):
+            raise ToolRegistrationError("approval_warning_provider must be callable if provided.")
+        if example_phrases is not None and (
+            not isinstance(example_phrases, list) or not all(isinstance(p, str) for p in example_phrases)
+        ):
+            raise ToolRegistrationError("example_phrases must be a list of strings if provided.")
 
         self.name = name.strip()
         self._static_description = description.strip()
@@ -261,7 +323,14 @@ class ToolDefinition:
         # whatever the definition declares, so the two can't drift). Does
         # NOT enter the hashed approval artifact; attached at the /approvals
         # serializer by tool_name lookup. See agent_communication.py.
-        self.approval_warning = approval_warning.strip() if isinstance(approval_warning, str) and approval_warning.strip() else None
+        self._static_approval_warning = approval_warning.strip() if isinstance(approval_warning, str) and approval_warning.strip() else None
+        self.approval_warning_provider = approval_warning_provider
+        # Short, realistic phrases a user might type to invoke this tool --
+        # feeds app.tool_shortlist's deterministic (no-LLM) BM25 ranking,
+        # which picks the top-k tools to actually show the planner. Purely
+        # additive retrieval signal: an empty list just means this tool
+        # ranks on name/description text alone.
+        self.example_phrases = list(example_phrases) if example_phrases else []
 
     @property
     def description(self) -> str:
@@ -275,6 +344,18 @@ class ToolDefinition:
                 print(f"[tool_registry] description_provider for '{self.name}' failed, using static description: {type(e).__name__}: {e}")
         return self._static_description
 
+    @property
+    def approval_warning(self) -> Optional[str]:
+        """Live text when approval_warning_provider is set (re-evaluated on every access -- e.g. ask_about_screen's notice depends on which vision provider is currently configured); otherwise the static string passed at construction."""
+        if self.approval_warning_provider is not None:
+            try:
+                live = self.approval_warning_provider()
+                if isinstance(live, str) and live.strip():
+                    return live.strip()
+            except Exception as e:
+                print(f"[tool_registry] approval_warning_provider for '{self.name}' failed, using static approval_warning: {type(e).__name__}: {e}")
+        return self._static_approval_warning
+
     def to_dict(self) -> Dict[str, Any]:
         """Serializes definition for agent discovery and inspection."""
         return {
@@ -285,6 +366,7 @@ class ToolDefinition:
             "capability": self.capability,
             "risk_level": self.risk_level.value if isinstance(self.risk_level, RiskLevel) else str(self.risk_level),
             "approval_warning": self.approval_warning,
+            "example_phrases": list(self.example_phrases),
         }
 
     def __repr__(self) -> str:
@@ -1086,7 +1168,23 @@ def build_ask_document_tool() -> NativeTool:
         if not isinstance(question, str) or not question.strip():
             raise ToolInvocationError("question is required and must be a non-empty string.")
 
-        return ask_document(question)
+        # Guarantees a clear, readable message reaches the user for ANY
+        # failure here -- not just the known empty-LLM-response case
+        # doc_mode.py's EmptyLLMResponseError already messages clearly.
+        # Confirmed live (2026-11-24) that an unmessaged exception from
+        # this call chain previously surfaced to the end user as the
+        # literal text "AssertionError" with no explanation; that must
+        # never happen again regardless of the underlying cause.
+        try:
+            return ask_document(question)
+        except ToolInvocationError:
+            raise
+        except Exception as e:
+            detail = str(e) or type(e).__name__
+            raise ToolInvocationError(
+                f"Answering from the loaded document failed unexpectedly ({detail}). "
+                "Please try asking again."
+            ) from e
 
     definition = ToolDefinition(
         name="ask_document",
@@ -1321,7 +1419,18 @@ def build_discover_and_answer_tool() -> NativeTool:
                     f"{process_result.get('message', 'unknown error')}"
                 )
 
-            result = ask_document(goal)
+            # Same guaranteed-readable-error guarantee as build_ask_document_tool's
+            # handler -- any failure in ask_document() (including the known
+            # empty-LLM-response case, or anything unforeseen) must reach the
+            # user as a clear message, never a bare/empty exception.
+            try:
+                result = ask_document(goal)
+            except Exception as e:
+                detail = str(e) or type(e).__name__
+                raise ToolInvocationError(
+                    f"Answering from '{chosen['filename']}' failed unexpectedly ({detail}). "
+                    "Please try asking again."
+                ) from e
             result["chosen_file"] = chosen["filename"]
             result["chosen_file_directory"] = chosen["directory"]
             return result
@@ -1345,7 +1454,14 @@ def build_discover_and_answer_tool() -> NativeTool:
             doc_ids.append(proc_result["doc_id"])
             chosen_filenames.append(candidate["filename"])
 
-        result = ask_across_documents(goal, doc_ids)
+        try:
+            result = ask_across_documents(goal, doc_ids)
+        except Exception as e:
+            detail = str(e) or type(e).__name__
+            raise ToolInvocationError(
+                f"Answering from {', '.join(chosen_filenames)} failed unexpectedly ({detail}). "
+                "Please try asking again."
+            ) from e
         result["chosen_file"] = ", ".join(chosen_filenames)
         result["chosen_files"] = chosen_filenames
         return result
@@ -2306,6 +2422,55 @@ def _desktop_input_pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
     return is_input_target_hard_denied(entry["process_image"])
 
 
+def _desktop_input_action_pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    pre_permission_check for invoke_ui_element/set_ui_value ONLY (not
+    list_window_controls, which already reports ambiguity its own way --
+    a structured {"success": False, ...} result from
+    list_actionable_controls -- rather than a hard pre-approval refusal).
+
+    Runs the same shared deny-floor check as _desktop_input_pre_check,
+    THEN ALSO refuses -- before any approval is ever created -- when more
+    than one live window currently matches app_id's allowlisted process
+    image. An approval for these two tools binds to one specific window
+    instance (see app.desktop_input.bind_window_identity_if_needed); with
+    more than one candidate there is nothing unambiguous to bind to, so
+    this refuses here rather than let a human approve an action whose
+    real target ARK cannot yet identify. (This is the SAME single-
+    instance property app.desktop_input._revalidate_target already
+    enforced at execution time; checking it this early as well means an
+    ambiguous target is refused before a human is even asked, not only
+    after.)
+
+    Any exception raised here (e.g. UIA/comtypes unavailable) is caught by
+    ExecutionBoundary's own pre_permission_check wrapper and treated as a
+    hard denial (fail-closed) -- intentionally not handled defensively
+    inside this function; see execution_boundary.py's Step 1.5.
+    """
+    denied, reason = _desktop_input_pre_check(arguments)
+    if denied:
+        return denied, reason
+
+    app_id = arguments.get("app_id")
+    if not isinstance(app_id, str) or not app_id.strip():
+        return False, ""
+    from app.input_target_apps_config import get_input_target_app
+    entry = get_input_target_app(app_id)
+    if entry is None:
+        return False, ""
+
+    from app.desktop_input import _uia, _matching_top_windows
+    iuia, UIA = _uia()
+    windows = _matching_top_windows(iuia, UIA, entry["process_image"])
+    if len(windows) > 1:
+        return True, (
+            f"{len(windows)} live windows of app '{app_id}' are open -- an approval must bind to "
+            f"one specific window instance, so ARK refuses to even request approval while the "
+            f"target is ambiguous. Close the extra window(s) and try again."
+        )
+    return False, ""
+
+
 def build_list_window_controls_tool() -> NativeTool:
     """
     Read-only: lists the ACTIONABLE controls (buttons, edits, menu items,
@@ -2413,7 +2578,15 @@ def build_invoke_ui_element_tool() -> NativeTool:
         name = arguments.get("name") or ""
         if not automation_id and not name:
             raise ToolInvocationError("Provide 'automation_id' (preferred) or 'name' to identify the element to press.")
-        return invoke_element(app_id, automation_id=automation_id, name=name)
+        # window_hwnd/window_title: set by app.agent_runtime's call to
+        # app.desktop_input.bind_window_identity_if_needed at approval time,
+        # never by the planner -- present in the hashed, approved arguments
+        # so execution re-validates against the SAME specific window
+        # instance (see _revalidate_target). Absent on a direct/older call.
+        window_hwnd = arguments.get("window_hwnd")
+        window_title = arguments.get("window_title")
+        return invoke_element(app_id, automation_id=automation_id, name=name,
+                               expected_hwnd=window_hwnd, expected_title=window_title)
 
     definition = ToolDefinition(
         name="invoke_ui_element",
@@ -2424,13 +2597,16 @@ def build_invoke_ui_element_tool() -> NativeTool:
                 "app_id": {"type": "string", "description": "The identifier of the pre-approved input-target application."},
                 "automation_id": {"type": "string", "description": "The AutomationId of the control to press (preferred identifier)."},
                 "name": {"type": "string", "description": "The Name of the control to press (fallback when no AutomationId)."},
+                "window_hwnd": {"type": "integer", "description": "Internal: the specific window instance bound at approval time. Never set by the planner."},
+                "window_title": {"type": "string", "description": "Internal: the window's title at approval time, for re-validation and human-readable display. Never set by the planner."},
+                "window_class": {"type": "string", "description": "Internal: the window's class at approval time, for human-readable display only. Never set by the planner."},
             },
             "required": ["app_id"],
             "additionalProperties": False,
         },
         capability=Capabilities.DESKTOP_INPUT,
         risk_level=RiskLevel.CRITICAL,
-        pre_permission_check=_desktop_input_pre_check,
+        pre_permission_check=_desktop_input_action_pre_check,
         description_provider=_describe,
     )
     return NativeTool(definition, handler=handler)
@@ -2476,7 +2652,11 @@ def build_set_ui_value_tool() -> NativeTool:
         name = arguments.get("name") or ""
         if not automation_id and not name:
             raise ToolInvocationError("Provide 'automation_id' (preferred) or 'name' to identify the field.")
-        return set_value_element(app_id, text, automation_id=automation_id, name=name)
+        # See invoke_ui_element's handler for why these are read here.
+        window_hwnd = arguments.get("window_hwnd")
+        window_title = arguments.get("window_title")
+        return set_value_element(app_id, text, automation_id=automation_id, name=name,
+                                  expected_hwnd=window_hwnd, expected_title=window_title)
 
     definition = ToolDefinition(
         name="set_ui_value",
@@ -2488,13 +2668,16 @@ def build_set_ui_value_tool() -> NativeTool:
                 "text": {"type": "string", "description": "The literal text to place in the field (replaces all existing contents)."},
                 "automation_id": {"type": "string", "description": "The AutomationId of the field (preferred identifier)."},
                 "name": {"type": "string", "description": "The Name of the field (fallback when no AutomationId)."},
+                "window_hwnd": {"type": "integer", "description": "Internal: the specific window instance bound at approval time. Never set by the planner."},
+                "window_title": {"type": "string", "description": "Internal: the window's title at approval time, for re-validation and human-readable display. Never set by the planner."},
+                "window_class": {"type": "string", "description": "Internal: the window's class at approval time, for human-readable display only. Never set by the planner."},
             },
             "required": ["app_id", "text"],
             "additionalProperties": False,
         },
         capability=Capabilities.DESKTOP_INPUT,
         risk_level=RiskLevel.CRITICAL,
-        pre_permission_check=_desktop_input_pre_check,
+        pre_permission_check=_desktop_input_action_pre_check,
         description_provider=_describe,
         approval_warning="This REPLACES ALL existing text in the target field (it does not append).",
     )
@@ -2996,6 +3179,1264 @@ def build_read_unrestricted_file_tool() -> NativeTool:
     return NativeTool(definition, handler=handler)
 
 
+# =============================================================================
+# Phase 2 daily skills (see docs/SIRI_ROADMAP.md section 3's
+# classification table). Every tool below goes through the Execution
+# Boundary exactly like every tool above it -- nothing here bypasses or
+# weakens the Permission Engine, approval hashing, or the boundary
+# itself. Clipboard/screen-read tools are additionally opt-in, gated by
+# their own ARK_ALLOW_* flag in register_default_tools() below --
+# structurally absent (never registered) with the flag unset, same
+# posture as ARK_ALLOW_DESKTOP_INPUT/ARK_ALLOW_FULL_DISK_ACCESS.
+# =============================================================================
+
+def build_create_note_tool() -> NativeTool:
+    """ASSISTANT_NOTES_WRITE / MEDIUM / ASK -- creates new persistent state in ARK's own vector_store/notes.json."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.notes_store import add_note
+
+        text = arguments.get("text")
+        try:
+            note = add_note(text)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        return {**note, "message": f"Added to your notes: \"{note['text']}\""}
+
+    definition = ToolDefinition(
+        name="create_note",
+        description=(
+            "Adds one new note or to-do item to ARK's own local notes list. Takes 'text' "
+            "(the note/to-do content). Returns the created note with its id."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "The note or to-do text."}},
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_NOTES_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=[
+            "add milk to my notes", "add milk to my list", "write a note to call the dentist",
+            "add a to-do: pay rent", "remind me on my list to buy eggs", "note that the meeting moved to 3pm",
+        ],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_list_notes_tool() -> NativeTool:
+    """ASSISTANT_NOTES_READ / LOW / ALLOW -- deterministic read of ARK's own bounded notes store."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.notes_store import list_notes
+
+        include_done = arguments.get("include_done", True)
+        notes = list_notes(include_done=bool(include_done))
+        if not notes:
+            message = "You have no notes right now."
+        else:
+            lines = [f"{'[x]' if n['done'] else '[ ]'} {n['text']}" for n in notes]
+            message = "Your notes:\n" + "\n".join(lines)
+        return {"notes": notes, "message": message}
+
+    definition = ToolDefinition(
+        name="list_notes",
+        description=(
+            "Lists notes/to-dos from ARK's own local notes list. Takes an optional "
+            "'include_done' boolean (default true) to also show completed items."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"include_done": {"type": "boolean", "description": "Include completed notes (default true)."}},
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_NOTES_READ,
+        risk_level=RiskLevel.LOW,
+        example_phrases=[
+            "what's on my list", "show my notes", "what are my to-dos", "read my notes back to me",
+            "what's on my to-do list",
+        ],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_complete_note_tool() -> NativeTool:
+    """ASSISTANT_NOTES_WRITE / MEDIUM / ASK -- mutates one existing note's state in ARK's own store."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.notes_store import complete_note
+
+        note_id = arguments.get("note_id")
+        if not isinstance(note_id, str) or not note_id.strip():
+            raise ToolInvocationError("note_id is required and must be a non-empty string.")
+        found = complete_note(note_id)
+        if not found:
+            raise ToolInvocationError(f"No note with id '{note_id}' was found.")
+        return {"note_id": note_id, "done": True, "message": "Marked that note as done."}
+
+    definition = ToolDefinition(
+        name="complete_note",
+        description="Marks one note/to-do (by its id, from list_notes) as done. Takes 'note_id'.",
+        input_schema={
+            "type": "object",
+            "properties": {"note_id": {"type": "string", "description": "The id of the note to complete."}},
+            "required": ["note_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_NOTES_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["mark that note done", "complete the note about rent", "check off buying milk"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_delete_note_tool() -> NativeTool:
+    """
+    ASSISTANT_NOTES_WRITE / MEDIUM / ASK -- "delete-own-item": this tool
+    can only ever remove ONE already-existing item from ARK's own
+    notes.json by its exact id (from list_notes); there is no wildcard,
+    "delete all", or path argument of any kind, so its entire blast
+    radius is bounded to a single row in a single ARK-owned file.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.notes_store import delete_note
+
+        note_id = arguments.get("note_id")
+        if not isinstance(note_id, str) or not note_id.strip():
+            raise ToolInvocationError("note_id is required and must be a non-empty string.")
+        found = delete_note(note_id)
+        if not found:
+            raise ToolInvocationError(f"No note with id '{note_id}' was found.")
+        return {"note_id": note_id, "deleted": True, "message": "Deleted that note."}
+
+    definition = ToolDefinition(
+        name="delete_note",
+        description="Deletes one note/to-do (by its id, from list_notes). Takes 'note_id'.",
+        input_schema={
+            "type": "object",
+            "properties": {"note_id": {"type": "string", "description": "The id of the note to delete."}},
+            "required": ["note_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_NOTES_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["delete that note", "remove the milk note from my list", "delete the note about rent"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_create_reminder_tool() -> NativeTool:
+    """
+    ASSISTANT_REMINDER_WRITE / MEDIUM / ASK -- creates new persistent
+    state (a future notification) in ARK's own vector_store/reminders.json.
+    Serves both "reminders" and "timers" (the roadmap's table groups
+    them under one capability) -- a timer is simply a reminder whose
+    fire_at is computed as a short relative offset by the planner.
+    The approval card shows the exact stored text and fire_at, per this
+    task's explicit requirement that the hash-bound approval cover the
+    real reminder text and time, not a placeholder.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.reminders_store import create_reminder
+
+        text = arguments.get("text")
+        fire_at = arguments.get("fire_at")
+        try:
+            reminder = create_reminder(text, fire_at)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        return {**reminder, "message": f"Reminder set for {reminder['fire_at']}: \"{reminder['text']}\""}
+
+    definition = ToolDefinition(
+        name="create_reminder",
+        description=(
+            "Creates a reminder or timer that fires as a notification at a specific future "
+            "time. Takes 'text' (what the notification should say) and 'fire_at' -- a real "
+            "ISO-8601 datetime (e.g. '2026-11-26T18:30:00+00:00') computed from the user's "
+            "request and the current date/time given in this conversation's context. Never "
+            "pass a relative phrase like 'in 10 minutes' as fire_at -- compute the real "
+            "timestamp yourself first."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The reminder/timer notification text."},
+                "fire_at": {"type": "string", "description": "ISO-8601 datetime when this should fire."},
+            },
+            "required": ["text", "fire_at"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_REMINDER_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning="This will fire as a real notification at the exact time shown, carrying this exact text.",
+        example_phrases=[
+            "set a timer for 10 minutes", "remind me in 2 minutes to drink water",
+            "remind me to call mom at 5", "set a reminder for tomorrow morning",
+            "set a 5 minute timer", "remind me in an hour to check the oven",
+        ],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_list_reminders_tool() -> NativeTool:
+    """ASSISTANT_REMINDER_READ / LOW / ALLOW -- deterministic read of ARK's own bounded reminders store."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.reminders_store import list_reminders
+
+        reminders = list_reminders()
+        if not reminders:
+            message = "You have no active reminders or timers."
+        else:
+            lines = [f"{r['fire_at']}: {r['text']} ({r['status']})" for r in reminders]
+            message = "Your reminders:\n" + "\n".join(lines)
+        return {"reminders": reminders, "message": message}
+
+    definition = ToolDefinition(
+        name="list_reminders",
+        description="Lists all active (not cancelled) reminders/timers from ARK's own store, soonest-first.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.ASSISTANT_REMINDER_READ,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["what are my reminders", "list my timers", "what reminders do I have", "show my timers"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_cancel_reminder_tool() -> NativeTool:
+    """ASSISTANT_REMINDER_WRITE / MEDIUM / ASK -- mutates one existing reminder's state in ARK's own store."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.reminders_store import cancel_reminder
+
+        reminder_id = arguments.get("reminder_id")
+        if not isinstance(reminder_id, str) or not reminder_id.strip():
+            raise ToolInvocationError("reminder_id is required and must be a non-empty string.")
+        found = cancel_reminder(reminder_id)
+        if not found:
+            raise ToolInvocationError(f"No reminder with id '{reminder_id}' was found.")
+        return {"reminder_id": reminder_id, "cancelled": True, "message": "Cancelled that reminder."}
+
+    definition = ToolDefinition(
+        name="cancel_reminder",
+        description="Cancels one reminder/timer (by its id, from list_reminders) before it fires. Takes 'reminder_id'.",
+        input_schema={
+            "type": "object",
+            "properties": {"reminder_id": {"type": "string", "description": "The id of the reminder to cancel."}},
+            "required": ["reminder_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_REMINDER_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["cancel my timer", "cancel the reminder to call mom", "stop that reminder"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_set_system_volume_tool() -> NativeTool:
+    """SYSTEM_VOLUME_CONTROL / LOW / ASK -- live, audible, fully reversible OS state change; single scalar argument.
+    LOW since M13 (was MEDIUM): still ASK because the capability is approval-required, but a spoken "yes" is accepted."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import set_volume
+
+        percent = arguments.get("percent")
+        try:
+            result = set_volume(percent)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        return {**result, "message": f"Volume set to {result['volume']}%."}
+
+    definition = ToolDefinition(
+        name="set_system_volume",
+        description="Sets the system master volume. Takes 'percent' (0-100, clamped).",
+        input_schema={
+            "type": "object",
+            "properties": {"percent": {"type": "number", "description": "Target volume, 0-100."}},
+            "required": ["percent"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.SYSTEM_VOLUME_CONTROL,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["volume to 30", "turn the volume up", "set volume to 50 percent", "lower the volume"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_set_volume_mute_tool() -> NativeTool:
+    """SYSTEM_VOLUME_CONTROL / LOW / ASK -- same capability and tier as set_system_volume (LOW since M13)."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import set_mute
+
+        muted = arguments.get("muted")
+        if not isinstance(muted, bool):
+            raise ToolInvocationError("muted is required and must be a boolean.")
+        result = set_mute(muted)
+        return {**result, "message": "Muted." if result["muted"] else "Unmuted."}
+
+    definition = ToolDefinition(
+        name="set_volume_mute",
+        description="Mutes or unmutes the system master volume. Takes 'muted' (true/false).",
+        input_schema={
+            "type": "object",
+            "properties": {"muted": {"type": "boolean", "description": "true to mute, false to unmute."}},
+            "required": ["muted"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.SYSTEM_VOLUME_CONTROL,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["mute", "mute the volume", "unmute", "mute my computer"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_set_screen_brightness_tool() -> NativeTool:
+    """SYSTEM_BRIGHTNESS_CONTROL / LOW / ASK -- same reasoning as set_system_volume: live state change, reversible, single scalar (LOW since M13)."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import set_brightness
+
+        percent = arguments.get("percent")
+        try:
+            result = set_brightness(percent)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        except RuntimeError as e:
+            raise ToolInvocationError(str(e))
+        return {**result, "message": f"Brightness set to {result['brightness']}%."}
+
+    definition = ToolDefinition(
+        name="set_screen_brightness",
+        description=(
+            "Sets the primary display's brightness. Takes 'percent' (0-100, clamped). "
+            "May not be supported on all displays (e.g. external monitors without WMI brightness support)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"percent": {"type": "number", "description": "Target brightness, 0-100."}},
+            "required": ["percent"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.SYSTEM_BRIGHTNESS_CONTROL,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["turn down the brightness", "set brightness to 50", "make the screen brighter", "dim the screen"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def _open_url_pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Hard, independent gate (app.open_url_safety) run BEFORE the
+    Permission Engine or any approval -- https-only, plus a fixed
+    loopback/private-IP denylist. A missing/non-string url is NOT a
+    hard denial (let the handler raise an ordinary validation error
+    instead), matching every other pre_permission_check in this file.
+    """
+    url = arguments.get("url")
+    if not isinstance(url, str) or not url.strip():
+        return False, ""
+    from app.open_url_safety import is_url_hard_denied
+    return is_url_hard_denied(url)
+
+
+def build_open_url_tool() -> NativeTool:
+    """
+    DESKTOP_OPEN_URL / HIGH / ASK. Unlike launch_application, the URL
+    argument DOES reach the launched process -- real phishing/scheme-
+    injection surface, hence HIGH (not CRITICAL: this opens the user's
+    own default browser, never an arbitrary executable, and is hard-
+    gated by _open_url_pre_check above before Permission Engine ever
+    sees it). Opens via the stdlib webbrowser module (which uses
+    ShellExecute on Windows) -- no subprocess, no cmd.exe/powershell.exe.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import webbrowser
+        from app.open_url_safety import is_url_hard_denied
+
+        url = arguments.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise ToolInvocationError("url is required and must be a non-empty string.")
+        denied, reason = is_url_hard_denied(url)
+        if denied:
+            raise ToolInvocationError(f"Refusing to open this URL: {reason}")
+        opened = webbrowser.open(url)
+        if not opened:
+            raise ToolInvocationError("The default browser could not be opened.")
+        return {"url": url, "opened": True, "message": f"Opened {url} in your default browser."}
+
+    definition = ToolDefinition(
+        name="open_url",
+        description=(
+            "Opens a URL in the user's default web browser. Takes 'url' -- must be a real "
+            "https:// URL (http, file, javascript, and other schemes are always refused); a "
+            "small set of local/private hostnames (localhost, private IP ranges) are also "
+            "always refused."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "The https:// URL to open."}},
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_OPEN_URL,
+        risk_level=RiskLevel.HIGH,
+        pre_permission_check=_open_url_pre_check,
+        example_phrases=[
+            "open youtube.com", "open google.com in my browser", "go to wikipedia.org",
+            "open https://example.com", "open the website for the weather",
+        ],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_search_file_names_tool() -> NativeTool:
+    """FILESYSTEM_SEARCH / LOW / ALLOW -- reuses the existing capability verbatim; never opens a file's contents."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.file_search import search_file_names
+
+        query = arguments.get("query")
+        try:
+            results = search_file_names(query)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        if not results:
+            message = f"No file names matched \"{query}\"."
+        else:
+            message = f"Found {len(results)} file(s): " + ", ".join(r["name"] for r in results)
+        return {"results": results, "message": message}
+
+    definition = ToolDefinition(
+        name="search_file_names",
+        description=(
+            "Searches FILE NAMES ONLY (never contents) inside ARK's approved watched "
+            "directories (config/watched_dirs.json). Takes 'query' (a filename substring, "
+            "case-insensitive)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Filename substring to search for."}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_SEARCH,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["find my resume", "find the file named budget", "search for a file called invoice"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_search_file_contents_tool() -> NativeTool:
+    """
+    FILESYSTEM_SEARCH_CONTENTS / MEDIUM / ASK -- a NEW capability, not
+    folded into FILESYSTEM_SEARCH: opening and reading file CONTENT is a
+    materially bigger exposure than a filename list (content, not
+    metadata, crosses the trust boundary -- the same "read vs. list"
+    distinction already separates FILESYSTEM_READ from FILESYSTEM_LIST
+    elsewhere in this policy). See docs/SIRI_ROADMAP.md's classification
+    table correction note for the full reasoning against the original
+    roadmap draft, which did not separate this from filename search.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.file_search import search_file_contents
+
+        query = arguments.get("query")
+        try:
+            results = search_file_contents(query)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        if not results:
+            message = f"No file contents matched \"{query}\"."
+        else:
+            message = f"Found matches in {len(results)} file(s): " + ", ".join(r["name"] for r in results)
+        return {"results": results, "message": message}
+
+    definition = ToolDefinition(
+        name="search_file_contents",
+        description=(
+            "Searches INSIDE the text content of files in ARK's approved watched directories "
+            "(config/watched_dirs.json) for a substring, returning matching lines. Takes "
+            "'query' (case-insensitive substring). Skips binary/media files and anything over 2MB."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Substring to search for inside file contents."}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_SEARCH_CONTENTS,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["search my files for the word invoice", "find which document mentions the budget"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_read_clipboard_tool() -> NativeTool:
+    """
+    DESKTOP_CLIPBOARD_READ / HIGH / ASK. Opt-in, structurally absent
+    unless ARK_ALLOW_CLIPBOARD_READ is set (see register_default_tools()
+    below) -- the clipboard routinely holds the single most sensitive
+    thing on the machine at any moment, with zero pre-approval of its
+    contents, same tier reasoning as FILESYSTEM_READ_UNRESTRICTED.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.clipboard_skills import read_clipboard
+
+        text = read_clipboard()
+        message = f"Clipboard contents: \"{text}\"" if text else "The clipboard has no text on it right now."
+        return {"text": text, "message": message}
+
+    definition = ToolDefinition(
+        name="read_clipboard",
+        description="Reads the current text contents of the system clipboard. Takes no arguments.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.DESKTOP_CLIPBOARD_READ,
+        risk_level=RiskLevel.HIGH,
+        approval_warning="The clipboard may currently contain a password or other secret -- its exact contents will be read.",
+        example_phrases=["what's on my clipboard", "read my clipboard", "what did I copy"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_write_clipboard_tool() -> NativeTool:
+    """DESKTOP_CLIPBOARD_WRITE / MEDIUM / ASK. Opt-in, structurally absent unless ARK_ALLOW_CLIPBOARD_WRITE is set."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.clipboard_skills import write_clipboard
+
+        text = arguments.get("text")
+        try:
+            result = write_clipboard(text)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        return {**result, "message": "Copied to clipboard."}
+
+    definition = ToolDefinition(
+        name="write_clipboard",
+        description="Replaces the system clipboard's text contents. Takes 'text'.",
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "Text to place on the clipboard."}},
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_CLIPBOARD_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning="This replaces whatever is currently on the clipboard with the exact text shown.",
+        example_phrases=["copy this to my clipboard", "put this text on the clipboard"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def _screen_read_approval_warning() -> str:
+    """Re-evaluated on every approval-card render -- see app.screen_qa.screen_read_privacy_notice()."""
+    from app.screen_qa import screen_read_privacy_notice
+    return screen_read_privacy_notice()
+
+
+def build_ask_about_screen_tool() -> NativeTool:
+    """
+    DESKTOP_SCREEN_READ / HIGH / ASK. Opt-in, structurally absent unless
+    ARK_ALLOW_SCREEN_READ is set -- a full-screen capture can contain
+    anything currently displayed (passwords, documents, messages) and is
+    sent to an external vision model, not just stored. See
+    app.screen_qa's module docstring for the hard + configurable
+    denylists that run before any capture, and app.screen_capture for
+    why the image never touches disk.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.screen_qa import ask_about_screen
+
+        question = arguments.get("question")
+        try:
+            return ask_about_screen(question)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        except RuntimeError as e:
+            raise ToolInvocationError(str(e))
+
+    definition = ToolDefinition(
+        name="ask_about_screen",
+        description=(
+            "Takes a screenshot of the current screen and answers a question about what's "
+            "visible on it, using a vision model. Takes 'question'. The screenshot is never "
+            "saved to disk or logged. Refused while a credential/login prompt or a "
+            "configured sensitive app is in the foreground."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"question": {"type": "string", "description": "What to ask about the current screen."}},
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_SCREEN_READ,
+        risk_level=RiskLevel.HIGH,
+        # Static fallback only (used if the provider below ever raises) --
+        # the real, live text always says plainly whether the screenshot
+        # leaves the machine, via app.screen_qa.screen_read_privacy_notice()
+        # (re-evaluated fresh on every approval-card render, so switching
+        # ARK_SCREEN_READ_VISION_PROVIDER takes effect without a restart).
+        approval_warning="This screenshot will be sent to the model provider for analysis. The screen may currently show sensitive content (passwords, private messages, documents); review before approving.",
+        approval_warning_provider=_screen_read_approval_warning,
+        example_phrases=["what's on my screen", "what am I looking at", "describe what's on my screen right now"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+# ── Phase 4: Google Calendar + Gmail, read-only ─────────────────────────
+def _google_account_warning(scope_label: str) -> str:
+    """Re-evaluated on every approval-card render (same pattern as
+    _screen_read_approval_warning) -- live-fetches which Google account
+    is actually connected so the approval card never shows a stale or
+    guessed account. Never raises: an unreachable/not-yet-connected
+    account degrades to a clear, honest placeholder string."""
+    try:
+        from app.google_oauth import get_connected_email
+        email = get_connected_email()
+    except Exception:
+        email = None
+    account = email or "no account connected yet"
+    return f"Reads {scope_label} from your connected Google account ({account}). Nothing is sent or changed."
+
+
+def _calendar_approval_warning() -> str:
+    return _google_account_warning("event titles, times, and location")
+
+
+def _gmail_approval_warning() -> str:
+    return _google_account_warning("sender, subject, date, and a short snippet of unread messages (no attachments, no full message bodies)")
+
+
+def build_calendar_today_tool() -> NativeTool:
+    """
+    CALENDAR_READ / MEDIUM / ASK. Opt-in, structurally absent unless
+    ARK_ALLOW_GOOGLE is set. Calls ONLY Calendar's events().list() (a
+    read) -- see app.calendar_mode.get_today_events() and tests/
+    test_google_structural_read_only.py's AST scan. MEDIUM, not HIGH:
+    data is minimized to title/start/end/location (item 4), a bounded,
+    known schedule the user already consented to share via OAuth consent
+    -- less open-ended than Gmail's free-text snippet content.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.calendar_mode import CalendarError, get_today_events
+        try:
+            return get_today_events()
+        except CalendarError as e:
+            raise ToolInvocationError(str(e))
+
+    definition = ToolDefinition(
+        name="calendar_today",
+        description=(
+            "Reads today's events (next 24 hours) from the connected Google Calendar. "
+            "Read-only -- takes no arguments. Returns event titles, times, and location only."
+        ),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.CALENDAR_READ,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning_provider=_calendar_approval_warning,
+        example_phrases=["what's on my calendar today", "do I have any meetings today", "what's my schedule today"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_calendar_upcoming_tool() -> NativeTool:
+    """CALENDAR_READ / MEDIUM / ASK. Same tool/capability reasoning as
+    calendar_today -- see that function's own docstring. Takes 'days'
+    (required, not defaulted) so the approval card always shows the
+    real, exact time range being requested, never a hidden default."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.calendar_mode import CalendarError, get_upcoming_events
+        days = arguments.get("days")
+        try:
+            return get_upcoming_events(days=days)
+        except CalendarError as e:
+            raise ToolInvocationError(str(e))
+
+    definition = ToolDefinition(
+        name="calendar_upcoming",
+        description=(
+            "Reads upcoming events from the connected Google Calendar over the next 'days' days "
+            "(1-30, e.g. 7 for 'this week'). Read-only. Returns event titles, times, and location only."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"days": {"type": "integer", "description": "How many days ahead to look, 1-30."}},
+            "required": ["days"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.CALENDAR_READ,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning_provider=_calendar_approval_warning,
+        example_phrases=["what's on my calendar this week", "what meetings do I have this month", "show my upcoming events"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+def build_gmail_unread_summary_tool() -> NativeTool:
+    """
+    EMAIL_READ / HIGH / ASK. Opt-in, structurally absent unless
+    ARK_ALLOW_GOOGLE is set. Calls ONLY Gmail's messages().list()/
+    messages().get(format='metadata') (both reads; metadata format means
+    the full body is never fetched from Google at all) -- see
+    app.email_mode.get_unread_summary() and tests/test_google_structural_
+    read_only.py's AST scan. HIGH, not MEDIUM: even a snippet-level
+    excerpt of real email content can expose arbitrary, unbounded
+    personal/financial/confidential information with zero pre-approval
+    of what's actually there -- the same reasoning that keeps
+    DESKTOP_CLIPBOARD_READ at HIGH rather than MEDIUM. Takes
+    'max_results' (required, not defaulted) so the approval card always
+    shows the real, exact message count being requested.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.email_mode import EmailError, get_unread_summary
+        max_results = arguments.get("max_results")
+        try:
+            return get_unread_summary(max_results=max_results)
+        except EmailError as e:
+            raise ToolInvocationError(str(e))
+
+    definition = ToolDefinition(
+        name="gmail_unread_summary",
+        description=(
+            "Reads up to 'max_results' unread Gmail messages (default 10, max 50) from the "
+            "connected account. Read-only. Returns sender, subject, date, and a short snippet "
+            "only -- no attachments, no full message bodies."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"max_results": {"type": "integer", "description": "Max unread messages to summarize, 1-50."}},
+            "required": ["max_results"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.EMAIL_READ,
+        risk_level=RiskLevel.HIGH,
+        approval_warning_provider=_gmail_approval_warning,
+        example_phrases=["summarize my unread emails", "what's in my inbox", "do I have any new emails"],
+    )
+    return NativeTool(definition, handler=handler)
+
+
+# ---------------------------------------------------------------------------
+# M13: Windows assistant skills. Every one is an ordinary NativeTool, so it
+# runs only through AgentRuntime -> PermissionEngine -> ApprovalManager ->
+# ExecutionBoundary like every other tool. app.local_intents matches the
+# simplest phrasings without an LLM; the tools themselves don't know or care.
+# ---------------------------------------------------------------------------
+def build_get_time_tool() -> NativeTool:
+    """SYSTEM_CLOCK_READ / LOW / ALLOW -- reads the local clock, nothing else."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import current_time
+        return current_time()
+
+    return NativeTool(ToolDefinition(
+        name="get_time",
+        description="Returns the current local time on this computer. Takes no arguments.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.SYSTEM_CLOCK_READ,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["what time is it", "tell me the time", "current time"],
+    ), handler=handler)
+
+
+def build_get_date_tool() -> NativeTool:
+    """SYSTEM_CLOCK_READ / LOW / ALLOW -- reads the local date, nothing else."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import current_date
+        return current_date()
+
+    return NativeTool(ToolDefinition(
+        name="get_date",
+        description="Returns today's local date and weekday on this computer. Takes no arguments.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.SYSTEM_CLOCK_READ,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["what's the date", "what day is it", "today's date"],
+    ), handler=handler)
+
+
+def _build_media_tool(name: str, action: str, description: str, phrases: List[str], message: str) -> NativeTool:
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.system_skills import send_media_key
+        return {**send_media_key(action), "message": message}
+
+    return NativeTool(ToolDefinition(
+        name=name,
+        description=description + " Takes no arguments.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        capability=Capabilities.SYSTEM_MEDIA_CONTROL,
+        risk_level=RiskLevel.LOW,
+        example_phrases=phrases,
+    ), handler=handler)
+
+
+def build_media_play_pause_tool() -> NativeTool:
+    """SYSTEM_MEDIA_CONTROL / LOW / ASK -- presses the Play/Pause media key (one fixed key)."""
+    return _build_media_tool("media_play_pause", "play_pause",
+                             "Presses the Play/Pause media key so the current media player toggles playback.",
+                             ["pause the music", "play", "resume playback"], "Toggled play/pause.")
+
+
+def build_media_next_tool() -> NativeTool:
+    """SYSTEM_MEDIA_CONTROL / LOW / ASK -- presses the Next Track media key."""
+    return _build_media_tool("media_next", "next", "Presses the Next Track media key.",
+                             ["next song", "skip this track"], "Skipped to the next track.")
+
+
+def build_media_prev_tool() -> NativeTool:
+    """SYSTEM_MEDIA_CONTROL / LOW / ASK -- presses the Previous Track media key."""
+    return _build_media_tool("media_prev", "prev", "Presses the Previous Track media key.",
+                             ["previous song", "go back a track"], "Went back a track.")
+
+
+def _timer_phrase(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        n, unit = seconds // 3600, "hour"
+    elif seconds % 60 == 0:
+        n, unit = seconds // 60, "minute"
+    else:
+        n, unit = seconds, "second"
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
+def build_create_timer_tool() -> NativeTool:
+    """
+    ASSISTANT_REMINDER_WRITE / MEDIUM / ASK -- same capability and tier as
+    create_reminder (a timer IS a reminder in the same store), but takes a
+    duration in seconds, so neither the planner nor app.local_intents has to
+    compute an ISO timestamp. Fires through the existing /reminders/due path
+    (Electron notification, web toast, and the Windows assistant's toast +
+    spoken alert).
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from datetime import datetime, timedelta, timezone
+        from app.reminders_store import create_reminder
+
+        seconds = arguments.get("seconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds != seconds:
+            raise ToolInvocationError("seconds is required and must be a number.")
+        seconds = int(round(seconds))
+        if not 1 <= seconds <= 24 * 3600:
+            raise ToolInvocationError("seconds must be between 1 and 86400 (24 hours).")
+        label = arguments.get("label") or "Timer"
+        if not isinstance(label, str) or len(label) > 120:
+            raise ToolInvocationError("label must be a string of at most 120 characters.")
+        phrase = _timer_phrase(seconds)
+        text = f"{label.strip() or 'Timer'}: {phrase} is up"
+        fire_at = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+        try:
+            reminder = create_reminder(text, fire_at)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+        return {**reminder, "message": f"Timer set for {phrase}."}
+
+    return NativeTool(ToolDefinition(
+        name="create_timer",
+        description=(
+            "Starts a countdown timer that fires a notification when it ends. Takes 'seconds' "
+            "(duration, 1-86400) and optional 'label'. Prefer this over create_reminder for "
+            "'set a timer for N minutes'."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "seconds": {"type": "number", "description": "Timer duration in seconds."},
+                "label": {"type": "string", "description": "Optional short name for the timer."},
+            },
+            "required": ["seconds"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.ASSISTANT_REMINDER_WRITE,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning="This will fire as a real notification when the timer ends.",
+        example_phrases=["set a timer for 5 minutes", "start a 10 minute timer", "timer for 30 seconds"],
+    ), handler=handler)
+
+
+def build_take_screenshot_tool() -> NativeTool:
+    """
+    DESKTOP_SCREEN_READ / MEDIUM / ASK -- captures the screen once and saves
+    a PNG under "ARK Screenshots" inside a watched folder only (see
+    app.screenshot). Registered only with ARK_ALLOW_SCREEN_READ, like every
+    other tool that reads the screen. The foreground-app denylist used by
+    ask_about_screen applies here too.
+    """
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.screenshot import take_screenshot
+
+        label = arguments.get("folder_label")
+        if label is not None and (not isinstance(label, str) or len(label) > 200):
+            raise ToolInvocationError("folder_label must be a short string.")
+        try:
+            return take_screenshot(label)
+        except (ValueError, PermissionError) as e:
+            raise ToolInvocationError(str(e))
+
+    return NativeTool(ToolDefinition(
+        name="take_screenshot",
+        description=(
+            "Takes a screenshot of the whole screen and saves it as a PNG in an 'ARK Screenshots' "
+            "folder inside one of the user's watched folders. Optional 'folder_label' picks which "
+            "watched folder; otherwise the first one is used. Never saves anywhere else."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"folder_label": {"type": "string", "description": "Label of the watched folder to save into."}},
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_SCREEN_READ,
+        risk_level=RiskLevel.MEDIUM,
+        approval_warning="This captures everything currently visible on your screen and saves it to disk.",
+        example_phrases=["take a screenshot", "screenshot my screen", "capture the screen"],
+    ), handler=handler)
+
+
+def build_search_watched_folders_tool() -> NativeTool:
+    """
+    FILESYSTEM_SEARCH_CONTENTS / MEDIUM / ASK -- searches file names and/or
+    contents inside the watched folders only, and can answer a question from
+    one of the matches (document Q&A over that file). Same capability as
+    search_file_contents because it reads file content.
+    """
+    async def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.watched_search import search_watched_folders
+
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ToolInvocationError("query is required and must be a non-empty string.")
+        mode = arguments.get("mode") or "both"
+        question = arguments.get("question")
+        pick = arguments.get("pick")
+        try:
+            return search_watched_folders(query.strip(), mode=mode, question=question, pick=pick)
+        except ValueError as e:
+            raise ToolInvocationError(str(e))
+
+    return NativeTool(ToolDefinition(
+        name="search_watched_folders",
+        description=(
+            "Finds files in the user's approved watched folders by file name and/or text content. "
+            "Takes 'query', optional 'mode' ('name', 'content' or 'both'), and optional 'question' "
+            "to answer from one matching file ('pick' = 1-based result number, default the first)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "File name or text to search for."},
+                "mode": {"type": "string", "enum": ["name", "content", "both"]},
+                "question": {"type": "string", "description": "Optional question to answer from a matching file."},
+                "pick": {"type": "integer", "description": "Which result to answer from (1-based)."},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.FILESYSTEM_SEARCH_CONTENTS,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["find my notes about the budget", "search my files for invoice and tell me the total"],
+    ), handler=handler)
+
+
+def build_launch_known_application_tool() -> NativeTool:
+    """
+    DESKTOP_LAUNCH_KNOWN_APP / LOW / ASK -- docs/proposal_app_allowlist.md,
+    Option A. Opens one app from config/known_apps.json (notepad, calc,
+    explorer, code, chrome by default) with no arguments. Still ASK (the
+    capability is approval-required), but LOW, so a spoken "yes" is
+    accepted. launch_application stays CRITICAL for everything else. Same
+    gates as launch_application: allowlist lookup by id, hard denylist,
+    no command-line arguments.
+    """
+    def _describe() -> str:
+        from app.known_apps_config import load_known_apps
+        apps = load_known_apps()
+        listing = "; ".join(f"'{a['id']}' ({a['label']})" for a in apps) if apps else "none are available right now"
+        return ("Opens one everyday app from the user's known-app list, with no arguments. Takes "
+                f"'app_id'. Known app_id values: {listing}. Use launch_application for any other app.")
+
+    def pre_check(arguments: Dict[str, Any]) -> Tuple[bool, str]:
+        from app.desktop_launch_safety import is_executable_hard_denied
+        from app.known_apps_config import get_known_app
+        entry = get_known_app(arguments.get("app_id")) if isinstance(arguments.get("app_id"), str) else None
+        if entry is None:
+            return False, ""
+        return is_executable_hard_denied(entry["path"])
+
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app.launch_app import launch_known_application
+        app_id = arguments.get("app_id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ToolInvocationError("app_id is required and must be a non-empty string.")
+        result = launch_known_application(app_id)
+        if not result.get("success"):
+            raise ToolInvocationError(result.get("error", "launch_known_application failed."))
+        return result
+
+    return NativeTool(ToolDefinition(
+        name="launch_known_application",
+        description="Opens one everyday app from the user's known-app list (config/known_apps.json).",
+        description_provider=_describe,
+        input_schema={
+            "type": "object",
+            "properties": {"app_id": {"type": "string", "description": "Known app id, e.g. 'notepad'."}},
+            "required": ["app_id"],
+            "additionalProperties": False,
+        },
+        capability=Capabilities.DESKTOP_LAUNCH_KNOWN_APP,
+        risk_level=RiskLevel.LOW,
+        approval_warning="This opens the app shown, with no arguments.",
+        example_phrases=["open notepad", "open calculator", "open chrome", "open file explorer", "open vs code"],
+        pre_permission_check=pre_check,
+    ), handler=handler)
+
+
+
+# ═══ S2: window control, device controls, notifications, undo ═════════
+_WINDOW_TARGET = {
+    "process_image": {"type": "string", "description": "The program whose window to act on, e.g. 'notepad.exe'. "
+                                                     "Never a window title."},
+    "window_id": {"type": "integer", "description": "Optional: the window_id from list_windows when the "
+                                                 "program has more than one window."},
+}
+
+
+def _s2_tool(name, description, properties, required, capability, risk, handler, phrases=None, pre_check=None):
+    return NativeTool(ToolDefinition(
+        name=name, description=description,
+        input_schema={"type": "object", "properties": properties, "required": list(required),
+                      "additionalProperties": False},
+        capability=capability, risk_level=risk, example_phrases=phrases, pre_permission_check=pre_check,
+    ), handler=handler)
+
+
+def build_window_control_tools() -> List[NativeTool]:
+    """desktop.window, behind ARK_ALLOW_WINDOW_CONTROL. Targets by program
+    (process identity), never by title; ARK's own windows and Windows
+    security screens are refused (floor rule F7). LOW for reversible
+    placement changes (undo restores them), MEDIUM to list windows (titles
+    are personal and untrusted; the turn becomes tainted) and to close one
+    (irreversible)."""
+    from app import windows_control as wc
+    pos = {"x": {"type": "integer"}, "y": {"type": "integer"}}
+    size = {"width": {"type": "integer"}, "height": {"type": "integer"}}
+    return [
+        _s2_tool("list_windows", "Lists open app windows: window_id, program (process_image), title, state, position.",
+                 {}, [], Capabilities.DESKTOP_WINDOW, RiskLevel.MEDIUM, wc.list_windows, ["what windows are open"]),
+        _s2_tool("focus_window", "Brings a program's window to the front.", dict(_WINDOW_TARGET), ["process_image"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.focus_window, ["switch to notepad"]),
+        _s2_tool("move_window", "Moves a program's window so its top-left corner is at x, y (screen pixels).",
+                 {**_WINDOW_TARGET, **pos}, ["process_image", "x", "y"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.move_window),
+        _s2_tool("resize_window", "Resizes a program's window to width x height pixels.",
+                 {**_WINDOW_TARGET, **size}, ["process_image", "width", "height"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.resize_window),
+        _s2_tool("snap_window", "Snaps a program's window: left, right, top_left, top_right, bottom_left, "
+                                "bottom_right, maximize or center.",
+                 {**_WINDOW_TARGET, "position": {"type": "string"}}, ["process_image", "position"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.snap_window, ["snap notepad to the left"]),
+        _s2_tool("set_window_state", "Minimizes, maximizes or restores (normal) a program's window.",
+                 {**_WINDOW_TARGET, "state": {"type": "string"}}, ["process_image", "state"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.set_window_state, ["minimize notepad"]),
+        _s2_tool("close_window", "Asks a program's window to close (it can still ask to save). Can't be undone.",
+                 dict(_WINDOW_TARGET), ["process_image"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.MEDIUM, wc.close_window,
+                 ["close notepad"]),
+        _s2_tool("restore_window_placement", "Puts a program's window back to a saved placement (used by undo).",
+                 {**_WINDOW_TARGET, "placement": {"type": "object"}}, ["process_image", "window_id", "placement"],
+                 Capabilities.DESKTOP_WINDOW, RiskLevel.LOW, wc.restore_window_placement),
+    ]
+
+
+def build_device_control_tools() -> List[NativeTool]:
+    """system.device_control, behind ARK_ALLOW_SYSTEM_SETTINGS. Uses the
+    Windows APIs directly, never the Settings app UI."""
+    from app import system_settings as ss
+    on = {"on": {"type": "boolean"}}
+    return [
+        _s2_tool("get_device_status", "Reports Wi-Fi and Bluetooth (on/off), focus assist mode and power mode.",
+                 {}, [], Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.LOW, ss.get_device_status,
+                 ["is wifi on", "is bluetooth on"]),
+        _s2_tool("set_wifi", "Turns the Wi-Fi radio on or off.", on, ["on"],
+                 Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.MEDIUM, ss.set_wifi, ["turn wifi off"]),
+        _s2_tool("set_bluetooth", "Turns the Bluetooth radio on or off.", on, ["on"],
+                 Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.MEDIUM, ss.set_bluetooth, ["turn bluetooth on"]),
+        _s2_tool("set_focus_assist", "Experimental: sets focus assist (Do not disturb): off, priority or alarms.",
+                 {"mode": {"type": "string"}}, ["mode"], Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.LOW,
+                 ss.set_focus_assist, ["turn on do not disturb"]),
+        _s2_tool("set_power_mode", "Experimental: sets the power mode: best_power_efficiency, balanced or "
+                                   "best_performance.",
+                 {"mode": {"type": "string"}}, ["mode"], Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.MEDIUM,
+                 ss.set_power_mode, ["best performance mode"]),
+        _s2_tool("lock_screen", "Locks the computer (sign-in needed to come back).", {}, [],
+                 Capabilities.SYSTEM_DEVICE_CONTROL, RiskLevel.LOW, ss.lock_screen, ["lock my computer"]),
+    ]
+
+
+def build_show_notification_tool() -> NativeTool:
+    """assistant.notify, LOW, no flag: ARK's own notification, shown by the
+    tray assistant as "ARK: <text>" (one line, 200 characters, 3 a minute)."""
+    from app.notifications import show_notification
+    return _s2_tool("show_notification", "Shows a short ARK notification on screen.",
+                    {"text": {"type": "string"}}, ["text"], Capabilities.ASSISTANT_NOTIFY, RiskLevel.LOW,
+                    lambda args: show_notification(args), ["notify me", "show a notification"])
+
+
+def build_undo_action_tool() -> NativeTool:
+    """assistant.undo, LOW: looks up ARK's newest undoable action (or the
+    one named), checks nothing changed since, and returns the inverse call.
+    It changes nothing itself: the agent runtime runs the inverse as its own
+    step through the Execution Boundary, with that action's full permission
+    check (and approval). mode="redo" re-runs the newest undo, once."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app import undo_journal
+        for module in ("app.windows_control", "app.system_settings", "app.file_ops"):
+            try:
+                __import__(module)  # registers its change checks
+            except Exception:
+                pass
+        try:
+            return undo_journal.prepare(arguments.get("undo_id"), arguments.get("mode") or "undo")
+        except undo_journal.UndoRefused as e:
+            return {"message": str(e), "undo_of": None, "inverse": None}
+    return _s2_tool("undo_action", "Undoes ARK's last change (files, windows, device settings), newest first; "
+                                   "mode 'redo' redoes the last undo once.",
+                    {"undo_id": {"type": "string"}, "mode": {"type": "string"}}, [], Capabilities.ASSISTANT_UNDO,
+                    RiskLevel.LOW, handler, ["undo that", "put it back", "undo the last thing", "redo that"])
+
+
+def build_rewind_tools() -> List[NativeTool]:
+    """R2 rewind. Both are hidden from the LLM planner
+    (agent_runtime.PLANNER_HIDDEN_TOOLS): a rewind starts only from the
+    user's own words (a local intent) or the ledger.
+
+    plan_rewind (assistant.undo, LOW): builds the plan in code (app.rewind)
+    and changes nothing; the runtime then appends run_rewind.
+    run_rewind (assistant.rewind, CRITICAL): confirming always needs an
+    on-screen click (floor F3/F4). Its arguments are the card itself, so
+    the approval is bound to exactly the list the user saw."""
+    from app import rewind
+
+    def plan_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        selector = {"scope": arguments.get("scope")}
+        try:
+            if selector["scope"] == "since":
+                since = rewind.parse_since(str(arguments.get("since") or ""))
+                if since is None:
+                    raise rewind.RewindUnavailable("I didn't understand that time (say, for example, 'since 3 pm').")
+                selector["since"] = since
+            for key in ("task_id", "conversation_id", "rewind_id", "origin"):
+                if arguments.get(key):
+                    selector[key] = arguments[key]
+            plan = rewind.build_plan(selector)
+        except rewind.RewindUnavailable as e:
+            return {"message": str(e), "plan_id": None, "next": None}
+        card = rewind.card(plan)
+        out = {"message": rewind.spoken_summary(plan), "plan_id": plan["plan_id"], "card": card,
+               "items": plan["items"], "irreversible": plan["irreversible"]}
+        out["next"] = {"tool_name": "run_rewind", "arguments": card} if card["restore"] else None
+        return out
+
+    def run_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        plan = rewind.get_plan(str(arguments.get("plan_id") or ""))
+        if plan is None:
+            return {"message": "That rewind plan expired; ask again.", "results": []}
+        if rewind.card(plan) != {k: arguments.get(k) for k in ("plan_id", "restore", "skip", "cannot_undo")}:
+            return {"message": "That isn't the rewind you were shown, so I didn't run it.", "results": []}
+        try:
+            return rewind.run(plan["plan_id"], task_id=f"rewind_{plan['plan_id']}", origin=plan.get("origin") or "window")
+        except rewind.RewindUnavailable as e:
+            return {"message": str(e), "results": []}
+
+    lists = {"type": "array"}
+    return [
+        _s2_tool("plan_rewind", "Plans putting back many of ARK's changes at once (only from the user's own words).",
+                 {"scope": {"type": "string"}, "since": {"type": "string"}, "task_id": {"type": "string"},
+                  "conversation_id": {"type": "string"}, "rewind_id": {"type": "string"},
+                  "origin": {"type": "string"}}, ["scope"],
+                 Capabilities.ASSISTANT_UNDO, RiskLevel.LOW, plan_handler),
+        _s2_tool("run_rewind", "Runs a rewind plan the user confirmed on screen.",
+                 {"plan_id": {"type": "string"}, "restore": lists, "skip": lists, "cannot_undo": lists},
+                 ["plan_id", "restore", "skip", "cannot_undo"], Capabilities.ASSISTANT_REWIND, RiskLevel.CRITICAL,
+                 run_handler),
+    ]
+
+
+def build_plan_approval_tools() -> List[NativeTool]:
+    """R3: the plan card. Hidden from the planner; the agent runtime puts one
+    in front of a previewed plan with the card as its arguments, so the
+    user's approval is bound to exactly that card. approve_plan (MEDIUM) is
+    used when every step is LOW/MEDIUM and outside the floor (a spoken yes may
+    approve it); approve_plan_click (CRITICAL) otherwise -- only a click."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        return {"message": f"Plan approved: {len(arguments.get('steps') or [])} steps.",
+                "digest": arguments.get("digest")}
+    props = {"steps": {"type": "array"}, "counts": {"type": "object"}, "affected": {"type": "object"},
+             "tainted": {"type": "boolean"}, "max_risk": {"type": "string"}, "digest": {"type": "string"},
+             # R3.6: the rules a bulk file plan was expanded from, and how many files they leave alone
+             "rules": {"type": "array", "items": {"type": "string"}}, "untouched": {"type": "integer"},
+             # B1: a card narrowed to the steps the user ticked (original step numbers)
+             "selected": {"type": "array", "items": {"type": "integer"}},
+             "skipped": {"type": "array", "items": {"type": "integer"}}, "of": {"type": "integer"},
+             "changed_by_selection": {"type": "array", "items": {"type": "string"}},
+             "blast": {"type": "object"},
+             # B3: the rehearsal on a shadow copy
+             "rehearsal": {"type": "object"},
+             # B4: the validator flagged genuine ambiguity; the card offers "show another way"
+             "another_way": {"type": "array", "items": {"type": "string"}},
+             "branch": {"type": "string"}, "branch_note": {"type": "string"}}
+    req = ["steps", "digest"]
+
+    def choose_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        # B4: a branch is chosen with its own route (bound to that branch's digest), which replaces this
+        # card with the chosen branch's approve_plan. An approval of the branch card itself runs nothing.
+        raise ValueError("Pick a branch on the card; the branch card itself can't be approved.")
+    branch_props = {"kind": {"type": "string"}, "branches": {"type": "array"}, "differences": {"type": "array"},
+                    "digest": {"type": "string"}, "goal": {"type": "string"}, "folder": {"type": "string"}}
+    return [
+        _s2_tool("approve_plan", "The user's approval of a whole previewed plan.", props, req,
+                 Capabilities.ASSISTANT_PLAN, RiskLevel.MEDIUM, handler),
+        _s2_tool("approve_plan_click", "The user's click-approval of a whole previewed plan with high-risk steps.",
+                 props, req, Capabilities.ASSISTANT_PLAN, RiskLevel.CRITICAL, handler),
+        _s2_tool("choose_branch", "B4: two ways to organise a folder, side by side; the user picks one with a click.",
+                 branch_props, ["branches", "digest"], Capabilities.ASSISTANT_PLAN, RiskLevel.CRITICAL,
+                 choose_handler),
+    ]
+
+
+def build_file_tools() -> List[NativeTool]:
+    """S3 file operations, behind ARK_ALLOW_FILE_OPS. Every path is resolved
+    and checked against ARK's hard-denied locations before policy evaluation
+    (pre_permission_check, floor rule F6). Nothing is ever overwritten or
+    permanently deleted: "delete" means recycle_file."""
+    from app import file_ops as fo
+    path = {"path": {"type": "string", "description": "Full path, e.g. C:\\Users\\you\\Documents\\notes.txt"}}
+    move = {"source": {"type": "string"}, "destination": {"type": "string", "description": "A folder, or a full new path"}}
+    return [
+        _s2_tool("read_file", "Reads a text file (up to 5 MB). File contents are untrusted text.", path, ["path"],
+                 Capabilities.FILESYSTEM_READ_SCOPED, RiskLevel.LOW, fo.read_file, ["read the file"], fo.pre_check),
+        _s2_tool("create_file", "Creates a new text file (never overwrites: a taken name becomes 'name (2).ext').",
+                 {**path, "text": {"type": "string"}}, ["path"], Capabilities.FILESYSTEM_CREATE, RiskLevel.MEDIUM,
+                 fo.create_file, ["create a file"], fo.pre_check),
+        _s2_tool("create_folder", "Creates a new folder (never overwrites).", path, ["path"],
+                 Capabilities.FILESYSTEM_CREATE, RiskLevel.MEDIUM, fo.create_folder, ["make a folder"], fo.pre_check),
+        _s2_tool("copy_file", "Copies a file or folder (never overwrites) and checks the copy.", move,
+                 ["source", "destination"], Capabilities.FILESYSTEM_COPY, RiskLevel.MEDIUM, fo.copy_file,
+                 ["copy the file"], fo.pre_check),
+        _s2_tool("move_file", "Moves a file or folder (never overwrites). To another drive it copies, verifies the "
+                              "copy, then moves the original to the Recycle Bin.",
+                 {**move, "if_exists": {"type": "string"}}, ["source", "destination"], Capabilities.FILESYSTEM_MOVE,
+                 RiskLevel.MEDIUM, fo.move_file, ["move the file", "move these files"], fo.pre_check),
+        _s2_tool("rename_file", "Renames a file or folder in place (never overwrites).",
+                 {**path, "new_name": {"type": "string"}}, ["path", "new_name"], Capabilities.FILESYSTEM_MOVE,
+                 RiskLevel.MEDIUM, fo.rename_file, ["rename the file"], fo.pre_check),
+        _s2_tool("recycle_file", "DELETE a file or folder: ARK moves it to the Recycle Bin (it never deletes "
+                                 "permanently). Use this whenever the user says delete, remove, erase or trash a file. "
+                                 "Refuses for removable or network drives, or when the Recycle Bin is off or too small.",
+                 path, ["path"], Capabilities.FILESYSTEM_RECYCLE, RiskLevel.MEDIUM, fo.recycle_file,
+                 ["delete the file", "delete this file", "remove the folder", "erase it", "put it in the recycle bin"],
+                 fo.pre_check),
+        _s2_tool("restore_from_recycle_bin", "Restores an item from the Recycle Bin to where it was.",
+                 {"original_path": {"type": "string"}, "bin_item": {"type": "string"}}, ["original_path"],
+                 Capabilities.FILESYSTEM_RECYCLE_RESTORE, RiskLevel.MEDIUM, fo.restore_from_recycle_bin,
+                 ["restore the file", "get it back from the recycle bin"], fo.pre_check),
+    ]
+
+
+def _flag_on(name: str) -> bool:
+    import os as _os_flag
+    return _os_flag.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+
+
 def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> None:
     """Registers ARK's real, production tool set into registry."""
     registry.register(build_mcp_sandbox_list_tool(), overwrite=overwrite)
@@ -3064,3 +4505,101 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
     import os
     if os.getenv("ARK_ALLOW_FULL_DISK_ACCESS", "").strip().lower() in {"1", "true", "yes"}:
         registry.register(build_read_unrestricted_file_tool(), overwrite=overwrite)
+
+    # Phase 2 daily skills -- always registered, no platform gate and no
+    # opt-in flag, because none of these touch anything outside ARK's
+    # own sandboxed state (notes/reminders are ARK-owned JSON files;
+    # file search is bounded to config/watched_dirs.json's already-
+    # human-approved folders) or (open_url) use nothing beyond the
+    # stdlib webbrowser module, which is cross-platform.
+    registry.register(build_create_note_tool(), overwrite=overwrite)
+    registry.register(build_list_notes_tool(), overwrite=overwrite)
+    registry.register(build_complete_note_tool(), overwrite=overwrite)
+    registry.register(build_delete_note_tool(), overwrite=overwrite)
+    registry.register(build_create_reminder_tool(), overwrite=overwrite)
+    registry.register(build_list_reminders_tool(), overwrite=overwrite)
+    registry.register(build_cancel_reminder_tool(), overwrite=overwrite)
+    registry.register(build_search_file_names_tool(), overwrite=overwrite)
+    registry.register(build_search_file_contents_tool(), overwrite=overwrite)
+    registry.register(build_open_url_tool(), overwrite=overwrite)
+
+    # M13: clock reads, timers and watched-folder search -- cross-platform,
+    # always registered (they touch only ARK's own reminder store and the
+    # already-approved watched folders).
+    registry.register(build_get_time_tool(), overwrite=overwrite)
+    registry.register(build_get_date_tool(), overwrite=overwrite)
+    registry.register(build_create_timer_tool(), overwrite=overwrite)
+    registry.register(build_search_watched_folders_tool(), overwrite=overwrite)
+
+    # Windows-only (comtypes Core Audio / WMI) -- same platform-gate
+    # reasoning as the block above, not an opt-in choice: these simply
+    # cannot function on the project's real non-Windows deployment target.
+    if sys.platform == "win32":
+        registry.register(build_set_system_volume_tool(), overwrite=overwrite)
+        registry.register(build_set_volume_mute_tool(), overwrite=overwrite)
+        registry.register(build_set_screen_brightness_tool(), overwrite=overwrite)
+
+        # M13: media keys (user32 keybd_event, fixed VK codes) and the
+        # known-app launcher (win32process via app.launch_app) are Windows-only.
+        registry.register(build_media_play_pause_tool(), overwrite=overwrite)
+        registry.register(build_media_next_tool(), overwrite=overwrite)
+        registry.register(build_media_prev_tool(), overwrite=overwrite)
+        registry.register(build_launch_known_application_tool(), overwrite=overwrite)
+
+        # Clipboard: Windows-only (win32clipboard) AND opt-in, each
+        # direction gated by its OWN flag (read is HIGH risk/confidentiality,
+        # write is MEDIUM -- an operator may reasonably want one without
+        # the other). Structurally absent with its flag unset, same
+        # posture as ARK_ALLOW_DESKTOP_INPUT above.
+        import os as _os_clipboard
+        if _os_clipboard.getenv("ARK_ALLOW_CLIPBOARD_READ", "").strip().lower() in {"1", "true", "yes"}:
+            registry.register(build_read_clipboard_tool(), overwrite=overwrite)
+        if _os_clipboard.getenv("ARK_ALLOW_CLIPBOARD_WRITE", "").strip().lower() in {"1", "true", "yes"}:
+            registry.register(build_write_clipboard_tool(), overwrite=overwrite)
+
+        # Screen read: Windows-only (win32gui/win32process) AND opt-in
+        # behind ARK_ALLOW_SCREEN_READ, per this task's explicit
+        # instruction that anything reading the screen must be
+        # structurally unregistered when its flag is off.
+        import os as _os_screen
+        if _os_screen.getenv("ARK_ALLOW_SCREEN_READ", "").strip().lower() in {"1", "true", "yes"}:
+            registry.register(build_ask_about_screen_tool(), overwrite=overwrite)
+            # M13: take_screenshot reads the screen too, so it sits behind
+            # the same flag (structurally absent with it unset).
+            registry.register(build_take_screenshot_tool(), overwrite=overwrite)
+
+    # Phase 4: Google Calendar + Gmail, read-only. Opt-in behind
+    # ARK_ALLOW_GOOGLE, structurally absent (not merely denied) with the
+    # flag unset -- same posture as every other ARK_ALLOW_* gate above.
+    # Cross-platform (pure REST calls via googleapiclient, no OS-specific
+    # import), so no platform gate, unlike the Windows-only blocks above.
+    import os as _os_google
+    if _os_google.getenv("ARK_ALLOW_GOOGLE", "").strip().lower() in {"1", "true", "yes"}:
+        registry.register(build_calendar_today_tool(), overwrite=overwrite)
+        registry.register(build_calendar_upcoming_tool(), overwrite=overwrite)
+        registry.register(build_gmail_unread_summary_tool(), overwrite=overwrite)
+
+    # S2: ARK's own notification (no flag), and on Windows, window control
+    # and device controls, each opt-in and structurally absent with its flag
+    # unset; undo_action exists only when one of them does.
+    registry.register(build_show_notification_tool(), overwrite=overwrite)
+    for tool in build_plan_approval_tools():          # R3: hidden from the planner; used by previewed plans
+        registry.register(tool, overwrite=overwrite)
+    if sys.platform == "win32":
+        s2_on = False
+        if _flag_on("ARK_ALLOW_WINDOW_CONTROL"):
+            for tool in build_window_control_tools():
+                registry.register(tool, overwrite=overwrite)
+            s2_on = True
+        if _flag_on("ARK_ALLOW_SYSTEM_SETTINGS"):
+            for tool in build_device_control_tools():
+                registry.register(tool, overwrite=overwrite)
+            s2_on = True
+        if _flag_on("ARK_ALLOW_FILE_OPS"):
+            for tool in build_file_tools():
+                registry.register(tool, overwrite=overwrite)
+            s2_on = True
+        if s2_on:
+            registry.register(build_undo_action_tool(), overwrite=overwrite)
+            for tool in build_rewind_tools():
+                registry.register(tool, overwrite=overwrite)

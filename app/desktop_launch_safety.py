@@ -70,6 +70,35 @@ DANGEROUS_EXECUTABLE_BASENAMES = {
     "control.exe",
 }
 
+# Settings / registry / privilege / management surfaces -- catastrophic if
+# launched OR driven with input, so this set is the ONE shared source of
+# truth consumed by BOTH this module's launch-time floor (via
+# HARD_DENY_EXECUTABLE_BASENAMES below) and app.desktop_input_safety's
+# input-time floor. Before this existed, the two floors held separately
+# hand-maintained lists and drifted: the launch floor was missing
+# regedit.exe and mmc.exe even though the input floor already denied them.
+# A name belongs here, not in DANGEROUS_EXECUTABLE_BASENAMES, if its danger
+# is "hands a human-level admin/privilege surface to whoever drives it",
+# not "executes arbitrary further commands".
+PRIVILEGE_SURFACE_BASENAMES = {
+    "regedit.exe",
+    "mmc.exe",
+    "taskmgr.exe",
+    "systemsettings.exe",
+    "consent.exe",
+    "lsass.exe",
+    "userinit.exe",
+    "winlogon.exe",
+}
+
+# The complete, canonical hard-deny-by-identity set. Both
+# is_executable_hard_denied() below and app.desktop_input_safety's
+# is_input_target_hard_denied() check membership derived from this same
+# set, so they cannot drift apart again.
+HARD_DENY_EXECUTABLE_BASENAMES = {name.lower() for name in DANGEROUS_EXECUTABLE_BASENAMES} | {
+    name.lower() for name in PRIVILEGE_SURFACE_BASENAMES
+}
+
 
 def is_executable_hard_denied(path: str) -> tuple:
     """
@@ -91,7 +120,7 @@ def is_executable_hard_denied(path: str) -> tuple:
     except Exception as e:
         return True, f"Could not safely resolve path '{path}': {type(e).__name__}: {e}"
 
-    if basename in DANGEROUS_EXECUTABLE_BASENAMES:
+    if basename in HARD_DENY_EXECUTABLE_BASENAMES:
         return True, (
             f"'{path}' resolves to '{basename}', a known dangerous executable identity "
             "that ARK will never launch regardless of allowlist configuration"

@@ -84,8 +84,10 @@ def get_approval(base_url: str, approval_id: str) -> Dict[str, Any]:
 
 
 def approve(base_url: str, approval_id: str, reason: str = "voice: spoken yes") -> Dict[str, Any]:
+    # Always channel "voice": the backend refuses a spoken yes for HIGH/CRITICAL
+    # (floor rule F4). This module never computes a click proof.
     r = requests.post(f"{base_url}/api/v1/agent/approvals/{approval_id}/approve",
-                      json={"reason": reason}, timeout=HTTP_TIMEOUT)
+                      json={"reason": reason, "channel": "voice"}, timeout=HTTP_TIMEOUT)
     r.raise_for_status()
     return r.json()
 
@@ -175,8 +177,8 @@ def _handle_pending_approval(base_url: str, task: Dict[str, Any], plan: Dict[str
     prompt = voice_approval.build_spoken_approval_prompt(approval, planned_action=planned_action)
     voice_tts.speak(prompt)
 
-    if not voice_approval.accepts_spoken_consent(approval.get("risk_level")):
-        # CRITICAL/HIGH: no spoken yes/no is ever captured for this. Wait
+    if not voice_approval.accepts_spoken_consent(approval.get("risk_level")) or voice_approval.click_only(approval):
+        # CRITICAL/HIGH (or an always-click floor action): no spoken yes/no is ever captured for this. Wait
         # (bounded) for the human to resolve it via the visual card, then
         # report the outcome. Never calls record_bounded_command /
         # parse_spoken_yes_no / approve / deny on this branch.
@@ -186,6 +188,7 @@ def _handle_pending_approval(base_url: str, task: Dict[str, Any], plan: Dict[str
     # LOW/MEDIUM only: a second bounded capture for the spoken decision.
     voice_tts.play_acknowledgment_chime()
     audio = voice_capture.record_bounded_command()
+    voice_tts.play_stop_listening_chime()
     path = _save_temp_wav(audio)
     try:
         from app.audio_mode import transcribe_audio
@@ -252,6 +255,24 @@ def _cleanup_temp_wav(path: str) -> None:
 # Main loop -- real mic/keyboard, not exercised by the deterministic suite.
 # ---------------------------------------------------------------------------
 def _ensure_wake_model_loaded():
+    """
+    Loads whichever wake engine app.voice_config.WAKE_ENGINE selects.
+    "vosk" loads the offline-fallback grammar-restricted recognizer
+    (app.voice_wake_vosk); anything else (default "openwakeword") loads
+    the openwakeword scorer, exactly as before this engine choice existed.
+    """
+    from app import voice_config
+
+    if voice_config.WAKE_ENGINE == "vosk":
+        from app import voice_wake_vosk
+        try:
+            return voice_wake_vosk.load_vosk_wake_recognizer()
+        except voice_wake_vosk.VoskModelNotDownloaded:
+            print("[voice_client] Vosk model not found -- running one-time setup.")
+            from app.voice_setup import download_vosk_model
+            download_vosk_model()
+            return voice_wake_vosk.load_vosk_wake_recognizer()
+
     try:
         return voice_wake.load_wake_model()
     except voice_wake.ModelsNotDownloaded:
@@ -261,15 +282,19 @@ def _ensure_wake_model_loaded():
         return voice_wake.load_wake_model()
 
 
-def _wait_for_trigger(model) -> None:
+def _wait_for_trigger(model, model_key: str = voice_wake.WAKE_MODEL_NAME, engine: str = "openwakeword") -> None:
     """
     Blocks until EITHER the wake word fires OR the push-to-talk key
     (SPACE) is pressed, whichever happens first. Push-to-talk is the
     reliable floor independent of wake-word accuracy (msvcrt -- stdlib,
-    Windows, zero new dependency).
+    Windows, zero new dependency). model_key defaults to the pretrained
+    openwakeword phrase for backward compatibility; run_voice_client
+    passes the real resolved key (hey_jarvis, or hey_ark once trained and
+    selected). engine="vosk" instead feeds frames to the Vosk recognizer
+    via app.voice_wake_vosk.feed_frame and resets it after a hit so the
+    next wait starts clean.
     """
     import msvcrt
-    import numpy as np
     import sounddevice as sd
 
     with sd.InputStream(samplerate=voice_wake.WAKE_SAMPLE_RATE, channels=1, dtype="int16",
@@ -280,20 +305,36 @@ def _wait_for_trigger(model) -> None:
                 if key == b" ":
                     return
             frame, _ = stream.read(voice_wake.WAKE_FRAME_SAMPLES)
-            score = voice_wake.score_frame(model, frame[:, 0])
-            if voice_wake.is_wake_detected(score):
-                return
+            if engine == "vosk":
+                from app import voice_wake_vosk
+                if voice_wake_vosk.feed_frame(model, frame[:, 0]):
+                    model.Reset()
+                    return
+            else:
+                score = voice_wake.score_frame(model, frame[:, 0], model_key=model_key)
+                if voice_wake.is_wake_detected(score):
+                    return
 
 
 def run_voice_client(base_url: str = DEFAULT_BASE_URL) -> None:
+    from app import voice_config
+
+    engine = voice_config.WAKE_ENGINE
     model = _ensure_wake_model_loaded()
-    print(f"[voice_client] Ready. Say 'Hey Jarvis' or press SPACE (in this console) to talk. "
+    if engine == "vosk":
+        model_key = "hey_ark"
+        wake_phrase = "Hey ARK (offline Vosk fallback)"
+    else:
+        model_key = voice_wake.resolve_wake_model_name()
+        wake_phrase = "Hey ARK" if model_key == "hey_ark" else "Hey Jarvis"
+    print(f"[voice_client] Ready. Say '{wake_phrase}' or press SPACE (in this console) to talk. "
           f"Talking to backend at {base_url}.")
     while True:
         try:
-            _wait_for_trigger(model)
+            _wait_for_trigger(model, model_key=model_key, engine=engine)
             voice_tts.play_acknowledgment_chime()
             audio = voice_capture.record_bounded_command()
+            voice_tts.play_stop_listening_chime()
             path = _save_temp_wav(audio)
             try:
                 from app.audio_mode import transcribe_audio

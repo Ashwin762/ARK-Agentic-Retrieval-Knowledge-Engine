@@ -15,6 +15,9 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Union
 import copy
 
+import logging
+
+from app import policy_floor
 from app.tool_registry import Capabilities, RiskLevel, ToolDefinition
 
 
@@ -108,6 +111,14 @@ class PermissionDecision:
             self.requires_user_approval = (self.decision == Decision.ASK)
 
         self.metadata = metadata or {}
+        # Which layer produced this decision: "default", "user_policy",
+        # "grant:<id>", "approval" or "floor:<rule>". Kept out of to_dict()
+        # so existing serialized decisions are unchanged; the activity log
+        # records it.
+        self.decision_source = "default"
+        # "click" when only an on-screen click may approve this ASK (set by
+        # the floor: F1 capabilities and CRITICAL tools). Not in to_dict().
+        self.required_channel: Optional[str] = None
 
     @property
     def is_allowed(self) -> bool:
@@ -373,6 +384,36 @@ class PermissionPolicy:
           by writing again) -- are explicitly denied outright, never merely
           ask-gated.
         - Unknown capabilities require approval.
+        - Phase 2 daily skills (see docs/SIRI_ROADMAP.md section 3's full
+          classification table): ASSISTANT_REMINDER_READ, ASSISTANT_NOTES_READ
+          (deterministic reads of ARK's own bounded local JSON stores, the
+          same "bounded + pre-approved" shape as FILESYSTEM_READ/
+          KNOWLEDGE_GRAPH_READ) join allowed_capabilities at LOW. Every
+          Phase 2 WRITE/state-change capability (ASSISTANT_REMINDER_WRITE,
+          ASSISTANT_NOTES_WRITE, SYSTEM_VOLUME_CONTROL,
+          SYSTEM_BRIGHTNESS_CONTROL, DESKTOP_OPEN_URL, DESKTOP_CLIPBOARD_WRITE,
+          FILESYSTEM_SEARCH_CONTENTS) joins approval_required_capabilities at
+          MEDIUM, per the floor stated in this phase's own brief ("anything
+          that changes system state is at least MEDIUM/ASK"; FILESYSTEM_
+          SEARCH_CONTENTS is a READ, not a write, but joins this tier anyway
+          because reading file CONTENT -- not just a name -- is the same
+          "content crosses the trust boundary" reasoning that keeps
+          FILESYSTEM_READ_UNRESTRICTED's read side ask-gated too).
+          DESKTOP_CLIPBOARD_READ and DESKTOP_SCREEN_READ join approval_
+          required_capabilities at HIGH -- both can expose arbitrary live
+          secrets/content with zero pre-approval of what's actually there,
+          the same reasoning already applied to FILESYSTEM_READ_UNRESTRICTED;
+          both tools are ALSO structurally unregistered unless their own
+          ARK_ALLOW_CLIPBOARD_READ/ARK_ALLOW_SCREEN_READ flag is set (see
+          app.tool_registry.register_default_tools()), so this policy entry
+          only ever matters once an operator has already opted in.
+          DESKTOP_OPEN_URL is HIGH, not CRITICAL, matching the reasoning in
+          build_open_url_tool()'s own docstring: the URL argument reaches
+          the opened browser (unlike launch_application, where no argument
+          reaches the launched process), but it opens the user's own
+          default browser, never an arbitrary executable, and is hard-
+          gated by app.open_url_safety's https-only + private-IP-range
+          pre_permission_check before this policy is ever consulted.
         """
         return cls(
             allowed_capabilities={
@@ -380,6 +421,9 @@ class PermissionPolicy:
                 Capabilities.FILESYSTEM_SEARCH,
                 Capabilities.FILESYSTEM_LIST,
                 Capabilities.KNOWLEDGE_GRAPH_READ,
+                Capabilities.ASSISTANT_REMINDER_READ,
+                Capabilities.ASSISTANT_NOTES_READ,
+                Capabilities.SYSTEM_CLOCK_READ,  # M13: get_time / get_date
             },
             approval_required_capabilities={
                 Capabilities.FILESYSTEM_WRITE,
@@ -393,10 +437,21 @@ class PermissionPolicy:
                 Capabilities.AUDIO_DISCOVERY,
                 Capabilities.DESKTOP_READ,
                 Capabilities.DESKTOP_LAUNCH_APP,
+                Capabilities.DESKTOP_LAUNCH_KNOWN_APP,  # M13: launch_known_application (LOW, still ASK)
+                Capabilities.SYSTEM_MEDIA_CONTROL,      # M13: media_play_pause / media_next / media_prev
                 Capabilities.DESKTOP_UI_QUERY,
                 Capabilities.DESKTOP_INPUT,
                 Capabilities.BROWSER_CONTROL,
                 Capabilities.FILESYSTEM_READ_UNRESTRICTED,
+                Capabilities.ASSISTANT_REMINDER_WRITE,
+                Capabilities.ASSISTANT_NOTES_WRITE,
+                Capabilities.SYSTEM_VOLUME_CONTROL,
+                Capabilities.SYSTEM_BRIGHTNESS_CONTROL,
+                Capabilities.DESKTOP_OPEN_URL,
+                Capabilities.FILESYSTEM_SEARCH_CONTENTS,
+                Capabilities.DESKTOP_CLIPBOARD_WRITE,
+                Capabilities.DESKTOP_CLIPBOARD_READ,
+                Capabilities.DESKTOP_SCREEN_READ,
             },
             denied_capabilities={
                 "system.shutdown",
@@ -446,9 +501,15 @@ class PermissionEngine:
         self,
         policy: Optional[PermissionPolicy] = None,
         approval_manager: Optional[Any] = None,
+        user_policy: Optional[Any] = None,
     ):
         self._policy = copy.deepcopy(policy) if policy is not None else PermissionPolicy.default()
         self._approval_manager = approval_manager
+        # The user's policy layer (app.user_policy): a callable
+        # (tool_definition, arguments, context) -> ("allow"|"ask"|"deny", source)
+        # or None. None (the default, and every existing caller) means no
+        # user layer: decisions are exactly the default policy's.
+        self._user_policy = user_policy
 
     @property
     def policy(self) -> PermissionPolicy:
@@ -487,7 +548,7 @@ class PermissionEngine:
                     arguments=arguments,
                 )
                 if is_valid:
-                    return PermissionDecision(
+                    approved = PermissionDecision(
                         decision=Decision.ALLOW,
                         reason=f"Explicit user approval verified for approval '{approval_id}'.",
                         capability=tool_definition.capability,
@@ -496,6 +557,8 @@ class PermissionEngine:
                         requires_user_approval=False,
                         metadata={"approval_id": approval_id, "approved_by_user": True},
                     )
+                    approved.decision_source = "approval"
+                    return approved
                 else:
                     return PermissionDecision(
                         decision=Decision.ASK,
@@ -510,6 +573,117 @@ class PermissionEngine:
         return base_decision
 
     def _evaluate_policy(
+        self,
+        tool_definition: ToolDefinition,
+        arguments: Optional[Dict[str, Any]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> PermissionDecision:
+        """
+        Evaluates authorization in three layers:
+          0. The floor (app.policy_floor.floor_decision): DENY ends evaluation;
+             ASK(click) is applied last as a minimum. Nothing below can loosen it.
+          1. The default policy (steps 1-9 in _evaluate_default_policy).
+          2. The user's policy, if this engine has one: Deny/Ask can tighten
+             anything; Allow only turns a default ASK into ALLOW, and never
+             when the floor has a rule for this tool (F1/F2/F3). Scope, risk
+             ceiling and taint checks live in app.user_policy.
+        The result is never looser than the floor's minimum (stricter()).
+        """
+        if not isinstance(tool_definition, ToolDefinition):
+            raise PermissionEvaluationError(
+                f"Expected ToolDefinition instance, got '{type(tool_definition).__name__}'."
+            )
+        safe_arguments = arguments if isinstance(arguments, dict) else {}
+        safe_context = context if isinstance(context, dict) else {}
+
+        # Step 0: the floor.
+        floor = policy_floor.floor_decision(tool_definition, safe_arguments, safe_context)
+        if floor is not None and floor.decision == policy_floor.DENY:
+            return self._floor_to_decision(floor, tool_definition)
+
+        decision = self._evaluate_default_policy(tool_definition=tool_definition, arguments=arguments, context=context)
+
+        # The user's layer. It fails closed: if it raises, the result is at
+        # least ASK, never a default ALLOW.
+        if self._user_policy is not None and decision.decision != Decision.DENY:
+            try:
+                user = self._user_policy(tool_definition, safe_arguments, safe_context)
+            except Exception as e:
+                _log.warning("user permission layer failed for %s (%s); asking instead",
+                             tool_definition.name, type(e).__name__)
+                user = ("ask", "user_policy_error")
+            if user is not None:
+                decision = self._apply_user_decision(decision, user, tool_definition, floor)
+
+        if floor is not None:
+            # On a tie the floor's decision wins, so it keeps
+            # required_channel="click" and decision_source="floor:<rule>".
+            decision = stricter(self._floor_to_decision(floor, tool_definition), decision)
+        return decision
+
+    def _floor_to_decision(self, floor: "policy_floor.FloorRule", tool_definition: ToolDefinition) -> PermissionDecision:
+        is_deny = floor.decision == policy_floor.DENY
+        result = PermissionDecision(
+            decision=Decision.DENY if is_deny else Decision.ASK,
+            reason=floor.reason,
+            capability=tool_definition.capability,
+            tool_name=tool_definition.name,
+            risk_level=tool_definition.risk_level,
+            requires_user_approval=not is_deny,
+        )
+        result.decision_source = f"floor:{floor.rule}"
+        result.required_channel = floor.required_channel
+        return result
+
+    def _apply_user_decision(self, base: PermissionDecision, user: Any, tool_definition: ToolDefinition,
+                             floor: Optional["policy_floor.FloorRule"]) -> PermissionDecision:
+        try:
+            user_decision, source = user
+        except (TypeError, ValueError):
+            return base
+        if user_decision == "deny":
+            result = PermissionDecision(
+                decision=Decision.DENY,
+                reason=f"'{tool_definition.capability}' is turned off in your ARK permission settings.",
+                capability=tool_definition.capability,
+                tool_name=tool_definition.name,
+                risk_level=tool_definition.risk_level,
+            )
+            result.decision_source = str(source)
+            return result
+        if user_decision == "ask":
+            if base.decision != Decision.ALLOW:
+                if source == "user_policy_error" and base.decision == Decision.ASK:
+                    base.decision_source = "user_policy_error"
+                return base
+            result = PermissionDecision(
+                decision=Decision.ASK,
+                reason=f"Your ARK permission settings ask before '{tool_definition.capability}'.",
+                capability=tool_definition.capability,
+                tool_name=tool_definition.name,
+                risk_level=tool_definition.risk_level,
+                requires_user_approval=True,
+            )
+            result.decision_source = str(source)
+            return result
+        if user_decision == "allow":
+            if (base.decision != Decision.ASK or floor is not None
+                    or policy_floor.is_floor_capability(tool_definition.capability)
+                    or _get_risk_rank(tool_definition.risk_level) >= _RISK_RANK[RiskLevel.CRITICAL]):
+                return base
+            result = PermissionDecision(
+                decision=Decision.ALLOW,
+                reason=f"Allowed by your ARK permission settings ({source}).",
+                capability=tool_definition.capability,
+                tool_name=tool_definition.name,
+                risk_level=tool_definition.risk_level,
+                requires_user_approval=False,
+            )
+            result.decision_source = str(source)
+            return result
+        return base
+
+    def _evaluate_default_policy(
         self,
         tool_definition: ToolDefinition,
         arguments: Optional[Dict[str, Any]] = None,
@@ -753,3 +927,14 @@ class PermissionEngine:
         for defn in tool_definitions:
             decisions.append(self.evaluate(defn, context=context))
         return decisions
+
+
+_log = logging.getLogger("ark.permission_engine")
+_STRICTNESS = {Decision.ALLOW: 0, Decision.ASK: 1, Decision.DENY: 2}
+
+
+def stricter(a: PermissionDecision, b: PermissionDecision) -> PermissionDecision:
+    """The stricter of two decisions: DENY > ASK > ALLOW. On a tie the first
+    one is kept unchanged; the engine passes the floor's decision first so a
+    tie keeps the floor's required_channel and decision_source."""
+    return b if _STRICTNESS[b.decision] > _STRICTNESS[a.decision] else a

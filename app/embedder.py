@@ -33,7 +33,17 @@ from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS
 # ~494.5MB, but a SECOND one in the same long-running process pushes
 # steady-state RSS to ~539MB -- over Render's 512MB cap, and it stays
 # there) is documented in full in DEPLOYMENT.md and app/embedder_config.py.
+import os as _os
+
 _MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# P2.5: the default engine is ONNX Runtime (app.onnx_models) running the
+# official ONNX export of the SAME pinned model -- no torch/transformers in
+# the product. Measured on the 104-chunk benchmark: embeddings match the
+# sentence-transformers pipeline to 1.9e-7 (cosine 1.000000). The torch path
+# stays available for development only: ARK_EMBEDDING_ENGINE=torch, with
+# `pip install -r requirements-dev.txt`.
+EMBEDDING_ENGINE = (_os.getenv("ARK_EMBEDDING_ENGINE") or "onnx").strip().lower()
 
 if LOW_MEMORY_MODE:
     try:
@@ -59,12 +69,21 @@ if LOW_MEMORY_MODE:
         """Convert a list of text strings into embedding vectors"""
         return np.array(list(model.embed(texts, batch_size=_BATCH_SIZE)))
 
-else:
+elif EMBEDDING_ENGINE == "onnx":
+    from app.onnx_models import get_embedder as _get_onnx_embedder
+
+    def embed_text(text: str) -> np.ndarray:
+        """Convert a single text string into an embedding vector"""
+        return _get_onnx_embedder().encode([text])[0]
+
+    def embed_texts(texts: list) -> np.ndarray:
+        """Convert a list of text strings into embedding vectors"""
+        return _get_onnx_embedder().encode(list(texts))
+
+else:  # "torch": development only (requirements-dev.txt)
     from sentence_transformers import SentenceTransformer
 
-    # Load the embedding model once
-    # This model runs locally — no API needed
-    model = SentenceTransformer(_MODEL_NAME)
+    model = SentenceTransformer(_os.getenv("ARK_EMBEDDING_MODEL") or _MODEL_NAME)
 
     def embed_text(text: str) -> np.ndarray:
         """Convert a single text string into an embedding vector"""

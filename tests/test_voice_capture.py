@@ -80,6 +80,75 @@ def test_capture_bounded_empty_source_returns_empty_array():
     assert len(audio) == 0
 
 
+def _noisy_frame(rms_level, n=vcap.FRAME_SAMPLES):
+    """A frame whose RMS is approximately rms_level (a constant-amplitude
+    tone-free frame, same simplicity as _loud_frame/_quiet_frame -- RMS of
+    a constant-value array equals that value exactly)."""
+    return np.full(n, int(rms_level), dtype=np.int16)
+
+
+def test_adaptive_noise_floor_calibrates_from_leading_frames_then_raises_threshold():
+    """In a noisy room, ambient noise alone (RMS 300, well above the
+    fixed SILENCE_RMS_THRESHOLD of 150) must not look like 'speech never
+    stops' -- calibration should raise the effective threshold above it,
+    so real trailing silence AT THAT SAME noise level still cuts the
+    capture instead of running to max_seconds."""
+    frame_duration = vcap.FRAME_SAMPLES / float(vcap.SAMPLE_RATE)
+    calibration_frames_needed = max(1, int(round(vcap.CALIBRATION_SECONDS / frame_duration)))
+    silence_frames_needed = max(1, int(round(vcap.SILENCE_DURATION_SECONDS / frame_duration)))
+
+    ambient = 300.0  # above the old fixed threshold on its own
+    leading_noise = [_noisy_frame(ambient)] * calibration_frames_needed
+    speech = [_loud_frame()]
+    # "Silence" here is actually just the SAME ambient noise level, not
+    # true digital zero -- this is the case the fixed threshold handles
+    # badly (it would never be classified as silence).
+    trailing_ambient = [_noisy_frame(ambient)] * (silence_frames_needed + 5)
+
+    frames = leading_noise + speech + trailing_ambient
+    audio = vcap.capture_bounded(iter(frames), max_seconds=10.0, silence_seconds=vcap.SILENCE_DURATION_SECONDS)
+
+    expected_frame_count = calibration_frames_needed + 1 + silence_frames_needed
+    assert len(audio) == expected_frame_count * vcap.FRAME_SAMPLES, (
+        "adaptive calibration should raise the threshold above the measured ambient noise, "
+        "so trailing ambient-level audio is still treated as silence and cuts the capture"
+    )
+
+
+def test_adaptive_noise_floor_never_drops_below_the_fixed_floor_in_a_quiet_room():
+    """A quiet room (ambient ~0) must behave exactly like the original
+    fixed-threshold logic -- the floor (rms_threshold) is a lower bound
+    on the adaptive threshold, never replaced by something smaller."""
+    frame_duration = vcap.FRAME_SAMPLES / float(vcap.SAMPLE_RATE)
+    calibration_frames_needed = max(1, int(round(vcap.CALIBRATION_SECONDS / frame_duration)))
+    silence_frames_needed = max(1, int(round(vcap.SILENCE_DURATION_SECONDS / frame_duration)))
+
+    frames = (
+        [_quiet_frame()] * calibration_frames_needed
+        + [_loud_frame()]
+        + [_quiet_frame()] * (silence_frames_needed + 5)
+    )
+    audio = vcap.capture_bounded(iter(frames), max_seconds=10.0, silence_seconds=vcap.SILENCE_DURATION_SECONDS)
+
+    expected_frame_count = calibration_frames_needed + 1 + silence_frames_needed
+    assert len(audio) == expected_frame_count * vcap.FRAME_SAMPLES
+
+
+def test_adaptive_noise_floor_never_completes_if_speech_starts_immediately():
+    """Backward-compatible fallback: if speech starts before the
+    calibration window finishes, calibration never completes and the
+    FIXED threshold is used throughout -- same behavior as before this
+    feature existed (see test_capture_bounded_stops_early_on_silence_after_speech)."""
+    frame_duration = vcap.FRAME_SAMPLES / float(vcap.SAMPLE_RATE)
+    silence_frames_needed = max(1, int(round(vcap.SILENCE_DURATION_SECONDS / frame_duration)))
+
+    frames = [_loud_frame(), _loud_frame()] + [_quiet_frame()] * (silence_frames_needed + 5)
+    audio = vcap.capture_bounded(iter(frames), max_seconds=10.0, silence_seconds=vcap.SILENCE_DURATION_SECONDS)
+
+    expected_frame_count = 2 + silence_frames_needed
+    assert len(audio) == expected_frame_count * vcap.FRAME_SAMPLES
+
+
 def test_save_wav_roundtrip(tmp_path):
     import wave
     audio = np.array([100, -100, 200, -200], dtype=np.int16)

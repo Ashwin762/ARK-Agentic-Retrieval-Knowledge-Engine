@@ -33,7 +33,7 @@ logic -- same methodology as test_integration_policy_deny.py) so real
 spies can be attached to the tool's own handler and to
 PermissionEngine.evaluate() itself.
 
-Marked @pytest.mark.integration: costs real Groq LLM calls (planning +
+Marked groq_live (S3: scripted LLM by default, real Groq with --real-groq; tests that drive real apps also need --run-desktop): costs real Groq LLM calls (planning +
 verification per task) and spawns real `npx` MCP filesystem subprocesses.
 """
 
@@ -56,7 +56,7 @@ from app.local_agent import LocalAgentHost, HostConfig
 from app.agent_communication import create_agent_api_router
 from app import path_safety
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.groq_live, pytest.mark.usefixtures("scripted_llm")]  # S3: offline by default; --real-groq for the real model
 
 _PLANNING_REFUSAL_SIGNATURE = "Generated plan is missing 'steps'"
 _HARD_DENIED_PATH = os.path.join(
@@ -259,7 +259,7 @@ def test_hard_denied_path_blocked_before_permission_evaluation(unrestricted_stac
 # (c) Legitimate path outside both the sandbox and the denylist
 # =============================================================================
 
-def test_legitimate_path_outside_sandbox_and_denylist_works_after_approval(unrestricted_stack, tmp_path):
+def test_legitimate_path_outside_sandbox_and_denylist_works_after_approval(unrestricted_stack, tmp_path, click_proof_key):
     client = unrestricted_stack["client"]
     call_log = unrestricted_stack["call_log"]
     captured_decisions = unrestricted_stack["captured_decisions"]
@@ -295,7 +295,7 @@ def test_legitimate_path_outside_sandbox_and_denylist_works_after_approval(unres
 
     # ── 2. Approve ───────────────────────────────────────────────────
     approve_resp = client.post(
-        f"/api/v1/agent/approvals/{approval_id}/approve", json={"reason": "integration test approval"}
+        f"/api/v1/agent/approvals/{approval_id}/approve", json=click_proof_key(approval_id, "integration test approval")
     )
     assert approve_resp.status_code == 200, approve_resp.text
 
@@ -328,7 +328,7 @@ def test_legitimate_path_outside_sandbox_and_denylist_works_after_approval(unres
 #     smuggled into a request for a HARD-DENIED path
 # =============================================================================
 
-def test_hard_deny_cannot_be_bypassed_by_a_real_replayed_approval(unrestricted_stack):
+def test_hard_deny_cannot_be_bypassed_by_a_real_replayed_approval(unrestricted_stack, click_proof_key):
     client = unrestricted_stack["client"]
     call_log = unrestricted_stack["call_log"]
     captured_decisions = unrestricted_stack["captured_decisions"]
@@ -362,7 +362,7 @@ def test_hard_deny_cannot_be_bypassed_by_a_real_replayed_approval(unrestricted_s
 
         approve_resp = client.post(
             f"/api/v1/agent/approvals/{real_approval_id}/approve",
-            json={"reason": "legitimate approval for a DIFFERENT path -- about to be replayed"},
+            json=click_proof_key(real_approval_id, "legitimate approval for a DIFFERENT path -- about to be replayed"),
         )
         assert approve_resp.status_code == 200, approve_resp.text
         approved_data = approve_resp.json()

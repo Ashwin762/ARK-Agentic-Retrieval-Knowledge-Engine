@@ -1,0 +1,11 @@
+{
+  "denied_process_images": [
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
+    "lastpass.exe",
+    "dashlane.exe",
+    "credentialuibroker.exe"
+  ]
+}

@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { ApprovalRequestInfo } from '../types/approval';
+import { ApprovalRequestInfo, PlanSelection } from '../types/approval';
+import { speakText } from '../services/api';
+import { PlanCard } from './PlanCard';
 
 interface ApprovalCardProps {
   approval: ApprovalRequestInfo;
-  onApprove: (approvalId: string, reason?: string) => Promise<void>;
+  // B1: `selection` is set when some plan-card steps were unticked
+  onApprove: (approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDeny: (approvalId: string, reason?: string) => Promise<void>;
 }
 
@@ -16,6 +19,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+  const [isReadingAloud, setIsReadingAloud] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() => {
     const rem = Math.max(0, Math.floor(approval.expires_at - Date.now() / 1000));
     return rem;
@@ -34,12 +38,12 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
 
   const isExpired = approval.status === 'pending' && secondsRemaining <= 0;
 
-  const handleApprove = async () => {
+  const handleApprove = async (selection?: PlanSelection) => {
     if (isSubmitting || isExpired) return;
     setIsSubmitting(true);
     setError(null);
     try {
-      await onApprove(approval.approval_id, reason.trim() || undefined);
+      await onApprove(approval.approval_id, reason.trim() || undefined, selection);
     } catch (err: any) {
       setError(err.message || 'Failed to approve request');
     } finally {
@@ -61,6 +65,50 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
   };
 
   const riskClass = `risk-badge risk-${String(approval.risk_level).toLowerCase()}`;
+
+  // Speaks the action, risk level, and arguments aloud -- NEVER calls
+  // onApprove/onDeny. Approval still always requires the mouse/keyboard
+  // click below; this button only reads the card's own content back, it
+  // does not accept a spoken decision (see tests/
+  // test_voice_approval_card_read_aloud_never_reaches_approve_endpoint
+  // for the structural proof that no voice code path here can approve).
+  const buildSpokenSummary = () => {
+    const argPairs = Object.entries(approval.arguments || {})
+      .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`)
+      .join(', ');
+    const argsPart = argPairs ? ` Arguments: ${argPairs}.` : '';
+    return (
+      `This is a ${String(approval.risk_level).toLowerCase()} risk request to use ${approval.tool_name}. ` +
+      `Reason: ${approval.reason}.${argsPart} ` +
+      `This still needs your approval on screen -- voice cannot approve this.`
+    );
+  };
+
+  const handleReadAloud = async () => {
+    if (isReadingAloud) return;
+    setIsReadingAloud(true);
+    try {
+      await speakText(buildSpokenSummary());
+    } finally {
+      setIsReadingAloud(false);
+    }
+  };
+
+  // R3.5: plan / rewind / drift / red-line cards have their own formatted
+  // layout (no raw arguments); approving uses the same click handlers.
+  if (approval.card_view) {
+    return (
+      <PlanCard
+        approval={approval}
+        view={approval.card_view}
+        isSubmitting={isSubmitting}
+        isExpired={isExpired}
+        error={error}
+        onApprove={(selection) => handleApprove(selection)}
+        onCancel={handleDeny}
+      />
+    );
+  }
 
   const formatSeconds = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -153,6 +201,15 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
           >
             {showDetails ? '▼ Hide Arguments' : '▶ Inspect Action Arguments'}
           </button>
+          <button
+            type="button"
+            className="read-aloud-btn"
+            onClick={handleReadAloud}
+            disabled={isReadingAloud}
+            title="Speaks the action, risk level, and arguments aloud. Does not approve or deny -- that still needs a click."
+          >
+            {isReadingAloud ? '🔊 Reading...' : '🔊 Read it to me'}
+          </button>
         </div>
 
         {showDetails && (
@@ -180,7 +237,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
               <button
                 type="button"
                 className="btn-approve"
-                onClick={handleApprove}
+                onClick={() => handleApprove()}
                 disabled={isSubmitting}
               >
                 {isSubmitting ? 'Processing...' : '✓ Approve & Resume Execution'}

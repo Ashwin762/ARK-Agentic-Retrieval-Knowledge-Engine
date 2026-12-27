@@ -1,0 +1,41 @@
+engine,category,phrase,voice,source,detected,detect_latency_ms,mean_frame_inference_ms
+openwakeword_hey_jarvis,positive_hey_ark,hey ark,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.135
+vosk_hey_ark,positive_hey_ark,hey ark,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,560,1.202
+openwakeword_hey_jarvis,positive_hey_ark,hey ark,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.043
+vosk_hey_ark,positive_hey_ark,hey ark,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,560,1.435
+openwakeword_hey_jarvis,positive_hey_jarvis,hey jarvis,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,640,1.917
+vosk_hey_ark,positive_hey_jarvis,hey jarvis,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.244
+openwakeword_hey_jarvis,positive_hey_jarvis,hey jarvis,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,640,1.64
+vosk_hey_ark,positive_hey_jarvis,hey jarvis,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.764
+openwakeword_hey_jarvis,confuser,hey mark,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.131
+vosk_hey_ark,confuser,hey mark,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,560,3.25
+openwakeword_hey_jarvis,confuser,hey mark,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.945
+vosk_hey_ark,confuser,hey mark,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,560,2.551
+openwakeword_hey_jarvis,confuser,hey park,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.693
+vosk_hey_ark,confuser,hey park,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,560,2.253
+openwakeword_hey_jarvis,confuser,hey park,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.536
+vosk_hey_ark,confuser,hey park,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,560,1.48
+openwakeword_hey_jarvis,confuser,hey art,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.661
+vosk_hey_ark,confuser,hey art,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,560,1.733
+openwakeword_hey_jarvis,confuser,hey art,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.649
+vosk_hey_ark,confuser,hey art,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,400,1.416
+openwakeword_hey_jarvis,confuser,hey are k,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.882
+vosk_hey_ark,confuser,hey are k,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,True,480,2.237
+openwakeword_hey_jarvis,confuser,hey are k,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,2.697
+vosk_hey_ark,confuser,hey are k,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,True,480,2.007
+openwakeword_hey_jarvis,confuser,okay,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.732
+vosk_hey_ark,confuser,okay,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.408
+openwakeword_hey_jarvis,confuser,okay,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.652
+vosk_hey_ark,confuser,okay,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.74
+openwakeword_hey_jarvis,ordinary,what is the weather like today,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,3.332
+vosk_hey_ark,ordinary,what is the weather like today,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.489
+openwakeword_hey_jarvis,ordinary,what is the weather like today,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.497
+vosk_hey_ark,ordinary,what is the weather like today,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.624
+openwakeword_hey_jarvis,ordinary,can you set a timer for five minutes,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.004
+vosk_hey_ark,ordinary,can you set a timer for five minutes,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.947
+openwakeword_hey_jarvis,ordinary,can you set a timer for five minutes,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.656
+vosk_hey_ark,ordinary,can you set a timer for five minutes,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.699
+openwakeword_hey_jarvis,ordinary,remind me to call mom tomorrow,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,1.979
+vosk_hey_ark,ordinary,remind me to call mom tomorrow,TTS_MS_EN-US_DAVID_11.0,synthetic_tts,False,,2.229
+openwakeword_hey_jarvis,ordinary,remind me to call mom tomorrow,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,1.735
+vosk_hey_ark,ordinary,remind me to call mom tomorrow,TTS_MS_EN-US_ZIRA_11.0,synthetic_tts,False,,2.02

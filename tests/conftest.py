@@ -13,7 +13,84 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# P1.5: the backend loads the embedding model and cross-encoder in a
+# background thread on startup (app.model_warmup). Tests that enter
+# `with TestClient(app)` run startup events, and must never load real models.
+os.environ.setdefault("ARK_WARM_MODELS", "0")
+# P2: never load the developer's real Groq key (Credential Manager) or
+# ~/.ark/settings.json into the test process when api.main is imported.
+os.environ.setdefault("ARK_SKIP_USER_SETTINGS", "1")
+# S2: tests never write to the real audit log (vector_store/activity_log.json).
+# The env var covers backends tests start as subprocesses; the autouse
+# fixture below gives every in-process test its own empty log.
+import tempfile as _tempfile
+
+os.environ["ARK_ACTIVITY_LOG_PATH"] = os.path.join(_tempfile.mkdtemp(prefix="ark-test-audit-"), "activity_log.json")
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated_activity_log(tmp_path, monkeypatch):
+    from app import activity_log
+    monkeypatch.setattr(activity_log, "LOG_PATH", str(tmp_path / "activity_log.json"))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _blast_radius_sees_no_real_machine(monkeypatch):
+    """B2: the default suite never scans this PC's real Desktop/Start Menu
+    shortcuts, cloud-sync registry, Recycle Bin settings or Restart Manager;
+    tests/test_blast_radius_b2.py puts real (seeded) ones back where it needs
+    them. Git and path checks stay real: they only look upward from the
+    test's own temp files."""
+    from app import blast_radius
+    monkeypatch.setattr(blast_radius, "shortcut_roots", lambda: [])
+    monkeypatch.setattr(blast_radius, "cloud_roots", lambda: [])
+    monkeypatch.setattr(blast_radius, "bin_quota", lambda root: None)
+    monkeypatch.setattr(blast_radius, "open_files_provider", lambda paths, deadline: {})
+    yield
+
+
+# B3: rehearsal shadows go to a temp folder in the default suite (the real
+# default, %LOCALAPPDATA%\ARK\rehearsal, is checked on its own by the B3 tests).
+os.environ.setdefault("ARK_REHEARSAL_ROOT", os.path.join(_tempfile.mkdtemp(prefix="ark-test-rehearsal-"), "rehearsal"))
+
+
+@pytest.fixture(autouse=True)
+def _rehearsal_mode_is_the_default(monkeypatch):
+    """B3: the default suite never reads the developer's real Settings for
+    "Rehearse plans before showing them"; it is Automatic (the default) unless
+    a test sets it."""
+    from app import rehearsal
+    monkeypatch.setattr(rehearsal, "current_mode", lambda: "automatic")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_process_wide_safety_state():
+    """The F8 input lock (2 s tail after a desktop-input action) and the taint
+    tracker are process-wide by design; without this, one test's last click
+    would refuse the next test's first approval."""
+    from app import input_lock, taint
+    input_lock._reset_for_tests()
+    taint.tracker().reset()
+    yield
+
+
+@pytest.fixture
+def click_proof_key():
+    """S2: makes this test process act like a launcher-started backend (a
+    click-proof key is configured) and returns a function that builds the
+    body ARK's own approval card sends: channel "click" plus a valid proof."""
+    from app import click_proof
+    click_proof.set_key(click_proof.generate_key())
+
+    def body(approval_id, reason="integration test approval"):
+        return {"reason": reason, "channel": "click", "click_proof": click_proof.proof_for(approval_id)}
+
+    yield body
+    click_proof.set_key(None)
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +127,15 @@ def _reset_rate_limiter():
 # to run only the integration tests. See tests/README.md.
 
 def pytest_addoption(parser):
+    # S3: the former Groq-only integration files run on a scripted LLM by
+    # default; --real-groq runs them against the real model instead, and
+    # --run-desktop also runs the tests that drive real apps on this desktop.
+    parser.addoption("--real-groq", action="store_true", default=False,
+                     help="Use the real Groq model in tests marked groq_live (costs API calls).")
+    parser.addoption("--run-desktop", action="store_true", default=False,
+                     help="Also run tests marked real_desktop (they open and drive real apps on this PC).")
+    parser.addoption("--run-slow", action="store_true", default=False,
+                     help="Also run tests marked slow (e.g. the full 500-plan B3 rehearsal match-rate run).")
     parser.addoption(
         "--run-integration",
         action="store_true",
@@ -58,7 +144,46 @@ def pytest_addoption(parser):
     )
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "groq_live: runs on the scripted LLM by default, on real Groq with --real-groq")
+    config.addinivalue_line("markers", "real_desktop: opens and drives real apps; skipped unless --run-desktop")
+    config.addinivalue_line("markers", "llm_reliability: manual real-Groq plan reliability runs (R3.5); "
+                                       "skipped unless --real-groq")
+    config.addinivalue_line("markers", "slow: long deterministic runs (no model calls); skipped unless --run-slow")
+
+
+@pytest.fixture
+def scripted_llm(request, monkeypatch):
+    """S3: the scripted LLM (tests/scripted_llm.py) in place of Groq, unless
+    pytest runs with --real-groq."""
+    if request.config.getoption("--real-groq"):
+        yield None
+        return
+    from tests.scripted_llm import ScriptedLLM
+    llm = ScriptedLLM()
+    import app.agent_runtime as runtime_module
+    import app.model_gateway as gateway
+    monkeypatch.setattr(runtime_module, "get_llm", lambda *a, **k: llm)
+    monkeypatch.setattr(gateway, "get_llm", lambda *a, **k: llm)
+    yield llm
+
+
 def pytest_collection_modifyitems(config, items):
+    if not config.getoption("--real-groq"):
+        skip_llm = pytest.mark.skip(reason="real-Groq reliability runs -- manual only, with --real-groq")
+        for item in items:
+            if "llm_reliability" in item.keywords:
+                item.add_marker(skip_llm)
+    if not config.getoption("--run-desktop"):
+        skip_desktop = pytest.mark.skip(reason="drives real apps on this PC -- run with --run-desktop")
+        for item in items:
+            if "real_desktop" in item.keywords:
+                item.add_marker(skip_desktop)
+    if not config.getoption("--run-slow"):
+        skip_slow = pytest.mark.skip(reason="long run -- use --run-slow")
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip_slow)
     if config.getoption("--run-integration"):
         return
     if config.option.markexpr:

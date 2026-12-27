@@ -1,0 +1,15 @@
+stage,provider,latency_ms
+wake_word_to_listening,,234.74
+wake_word_to_listening,,241.51
+wake_word_to_listening,,234.13
+wake_word_to_listening,,237.41
+wake_word_to_listening,,236.18
+wake_word_to_listening,,236.07
+wake_word_to_listening,,233.17
+wake_word_to_listening_cold_start,,693.03
+end_of_speech_to_transcript,groq_whisper,839.93
+end_of_speech_to_transcript,groq_whisper,450.54
+end_of_speech_to_transcript,groq_whisper,658.66
+transcript_to_first_spoken_word,backend_chat,8172.55
+transcript_to_first_spoken_word,backend_chat,8330.07
+transcript_to_first_spoken_word,backend_chat,8904.04

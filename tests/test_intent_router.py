@@ -137,3 +137,47 @@ def test_decide_route_empty_message_returns_chat_without_calling_the_llm(monkeyp
 
     assert route == CHAT_ROUTE
     assert not calls
+
+
+# ── Prompt-scaling fix: the router's own tool list is shortlisted too ──
+#
+# Real registered tools: 25+, full name+description prompt measured at
+# ~6,650 chars -- already past model_gateway.py's LONG_INPUT_THRESHOLD
+# (2,000) on its own, meaning "intent_routing" (nominally FAST tier) was
+# silently escalating to STRONG on EVERY message, not just agent-routed
+# ones. _format_tools_for_router_prompt(registry, message=...) now
+# shortlists (same app.tool_shortlist BM25 ranking the planner's own
+# prompt uses) and truncates descriptions, exactly like AgentRuntime's
+# compact prompt mode.
+
+def test_format_tools_for_router_prompt_without_message_lists_everything_unchanged():
+    """Backward compatible: no message given -> every tool, exactly as before this fix existed."""
+    registry = _FakeRegistry([_tool(f"tool_{i}", f"Description number {i}.") for i in range(10)])
+    prompt = _format_tools_for_router_prompt(registry)
+    for i in range(10):
+        assert f"tool_{i}" in prompt
+
+
+def test_format_tools_for_router_prompt_with_message_shortlists_from_a_large_registry():
+    from app.tool_registry import ToolRegistry, register_default_tools
+
+    real_registry = ToolRegistry()
+    register_default_tools(real_registry)
+    full_prompt = _format_tools_for_router_prompt(real_registry)
+    shortlisted_prompt = _format_tools_for_router_prompt(real_registry, message="add milk to my notes")
+
+    assert len(shortlisted_prompt) < len(full_prompt)
+    assert "create_note" in shortlisted_prompt
+
+
+def test_format_tools_for_router_prompt_stays_under_the_long_input_threshold():
+    """The real, measured regression this fix addresses: the router's own prompt, not just the planner's, must stay well under model_gateway.py's LONG_INPUT_THRESHOLD (2,000 chars)."""
+    from app.tool_registry import ToolRegistry, register_default_tools
+    from app.model_gateway import LONG_INPUT_THRESHOLD
+
+    registry = ToolRegistry()
+    register_default_tools(registry)
+    for message in ("add milk to my notes", "volume to 30", "what's on my screen", "hello, how are you today"):
+        prompt = _format_tools_for_router_prompt(registry, message=message)
+        user_content = f"User message: {message}\n\nRegistered tools:\n{prompt}"
+        assert len(user_content) < LONG_INPUT_THRESHOLD, f"{message!r} produced {len(user_content)} chars"

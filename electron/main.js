@@ -1,0 +1,620 @@
+// ARK desktop shell -- Phase 1 of docs/SIRI_ROADMAP.md.
+//
+// Wraps the existing React console (built, unmodified output of
+// `npm run build` in frontend/) in a tray app with a global hotkey and a
+// small always-on-top command bar that can expand to the full console.
+// Also starts/supervises the existing backend command
+// (`venv\Scripts\python.exe -m uvicorn api.main:app --port 8000`,
+// unchanged from DEMO_START.md).
+//
+// Deliberately contains NO tool/capability/permission/approval logic of
+// its own -- see docs/SIRI_ROADMAP.md section 4. The only thing this file
+// does with approvals is read the existing, already-public GET
+// /api/v1/agent/approvals endpoint to decide whether to show an OS
+// notification; it never approves, denies, or otherwise acts on one.
+const { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, Notification, ipcMain, screen, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+// P1.5: one backend for the whole product. The window attaches to the ARK
+// launcher's backend (~/.ark/backend.json) and never starts its own;
+// (The old electron/backendSupervisor.js was removed in P2.)
+const { findLauncherBackend, startLauncher } = require('./backendLocator');
+const { isPidAlive } = require('./assistantPresence');
+const { startStaticServer, STATIC_PORT } = require('./staticServer');
+const { WakeWordSupervisor } = require('./wakeWordSupervisor');
+const { watchAssistant } = require('./assistantPresence');
+
+// Verification-only, gated behind ARK_SCREENSHOT_MODE=1 (never set by a
+// normal launch). Lets the real app grant itself a fake mic device so a
+// Listening-state screenshot can be captured without real hardware --
+// mirrors the same Chromium flags this repo's own Python Playwright
+// verification script already used for the plain web console.
+if (process.env.ARK_SCREENSHOT_MODE === '1') {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+}
+
+const BAR_SIZE = { width: 440, height: 620 };
+const CONSOLE_SIZE = { width: 1100, height: 760 };
+const DEFAULT_HOTKEY = 'Control+Space';
+// Hold-to-talk default. NOTE, stated plainly rather than faked: Electron's
+// globalShortcut API only ever fires on key-DOWN -- there is no OS-level
+// key-up event it exposes, so this cannot be a literal "hold the key while
+// speaking, release to stop" like a native push-to-talk binding. Each press
+// toggles the EXISTING renderer push-to-talk capture (ark:ptt-toggle ->
+// useJarvisVoice's startPushToTalk/stopPushToTalk, unchanged) on, then a
+// second press (or the existing silence/hard-cap cutoff) ends it.
+const DEFAULT_PTT_HOTKEY = 'Control+Alt+Space';
+
+const CONFIG_PATH = path.join(app.getPath('userData'), 'shell-config.json');
+
+function loadConfig() {
+  try {
+    const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return {
+      hotkey: typeof parsed.hotkey === 'string' && parsed.hotkey.trim() ? parsed.hotkey : DEFAULT_HOTKEY,
+      pttHotkey: typeof parsed.pttHotkey === 'string' && parsed.pttHotkey.trim() ? parsed.pttHotkey : DEFAULT_PTT_HOTKEY,
+      startWithWindows: Boolean(parsed.startWithWindows),
+      wakeWordEnabled: Boolean(parsed.wakeWordEnabled), // OFF by default -- see docs/SIRI_ROADMAP.md
+    };
+  } catch {
+    return { hotkey: DEFAULT_HOTKEY, pttHotkey: DEFAULT_PTT_HOTKEY, startWithWindows: false, wakeWordEnabled: false };
+  }
+}
+
+function saveConfig(cfg) {
+  try {
+    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
+  } catch (e) {
+    console.error('[ark-shell] failed to save config:', e);
+  }
+}
+
+let config = loadConfig();
+let mainWindow = null;
+let tray = null;
+let paused = false;
+let currentMode = 'bar'; // 'bar' | 'console'
+let backendPort = null; // the launcher's backend, or null while ARK isn't running
+let backendWatchTimer = null;
+let parentWatchTimer = null;
+let startRequested = false;
+// P2: the tray assistant opens this window on a page ("--open=settings" /
+// "--open=setup"); the console reads it from the URL hash.
+const OPEN_PAGES = new Set(['settings', 'setup', 'history']);
+function pageFromArgv(argv) {
+  const arg = (argv || []).find((a) => typeof a === 'string' && a.startsWith('--open='));
+  const page = arg ? arg.slice('--open='.length) : null;
+  return OPEN_PAGES.has(page) ? page : null;
+}
+let pendingPage = pageFromArgv(process.argv);
+let startRequestedAt = 0;
+const START_TIMEOUT_MS = 120000;
+let wakeWordSupervisor = null;
+// True while the Windows tray assistant (python -m ark) is running -- see
+// electron/assistantPresence.js. It owns Ctrl+Alt+Space and the mic then,
+// so this shell releases its push-to-talk hotkey and pauses its wake word.
+let assistantRunning = false;
+let stopAssistantWatch = null;
+let approvalPollTimer = null;
+let reminderPollTimer = null;
+const notifiedApprovalIds = new Set();
+const notifiedReminderIds = new Set();
+
+// Mirrors useJarvisVoice's VoiceState -- updated from the wake-word
+// child process's own JSON events (see wakeWordSupervisor.js), not
+// guessed. Drives the tray tooltip's mic-active indicator.
+let voiceState = 'idle';
+let lastRawWakeState = null; // the Python helper's own state string, pre-mapping
+
+function onWakeWordEvent(event) {
+  if (event.event === 'state') {
+    // Manual barge-in for the wake-word path: the Python helper is about
+    // to start a bounded capture (wake word just fired) -- cut off any
+    // reply ARK is still speaking so it never talks over the user. Fires
+    // once per fresh capture (transition INTO 'capturing'), fire-and-forget.
+    if (event.state === 'capturing' && lastRawWakeState !== 'capturing') {
+      fetch(`http://127.0.0.1:${backendPort}/api/v1/voice/stop-speaking`, { method: 'POST' }).catch(() => {});
+    }
+    lastRawWakeState = event.state;
+    voiceState = event.state === 'capturing' || event.state === 'transcribing' ? 'listening' : event.state;
+  } else if (event.event === 'error') {
+    lastRawWakeState = null;
+    voiceState = 'idle';
+  }
+  updateTrayIndicator();
+  if (mainWindow) {
+    mainWindow.webContents.send('ark:voice-event', event);
+  }
+}
+
+function updateTrayIndicator() {
+  if (!tray) return;
+  const listening = Boolean(wakeWordSupervisor && wakeWordSupervisor.isRunning);
+  const micActive = listening && voiceState !== 'idle';
+  const base = (paused ? 'ARK (paused)' : 'ARK') + (assistantRunning ? ' -- voice handled by the ARK tray assistant' : '');
+  if (!listening) {
+    tray.setToolTip(base);
+  } else if (micActive) {
+    tray.setToolTip(`${base} -- mic active (${voiceState})`);
+  } else {
+    tray.setToolTip(`${base} -- listening for "Hey ARK"`);
+  }
+}
+
+// Called once at startup and whenever the tray assistant starts or stops.
+function onAssistantPresence(running) {
+  assistantRunning = running;
+  if (running) {
+    if (globalShortcut.isRegistered(config.pttHotkey)) globalShortcut.unregister(config.pttHotkey);
+    if (globalShortcut.isRegistered(DEFAULT_PTT_HOTKEY)) globalShortcut.unregister(DEFAULT_PTT_HOTKEY);
+    if (wakeWordSupervisor && wakeWordSupervisor.isRunning) wakeWordSupervisor.stop();
+    console.log('[ark-shell] tray assistant is running: push-to-talk hotkey released, wake word paused');
+  } else {
+    registerPttHotkey();
+    if (wakeWordSupervisor && config.wakeWordEnabled && !wakeWordSupervisor.isRunning) wakeWordSupervisor.start();
+    console.log('[ark-shell] tray assistant stopped: push-to-talk hotkey restored');
+  }
+  updateTrayIndicator();
+}
+
+function setWakeWordEnabled(enabled) {
+  config.wakeWordEnabled = enabled;
+  saveConfig(config);
+  if (enabled && !assistantRunning) {
+    wakeWordSupervisor.start();
+  } else {
+    wakeWordSupervisor.stop();
+    voiceState = 'idle';
+  }
+  if (tray) tray.setContextMenu(buildTrayMenu());
+  updateTrayIndicator();
+  if (mainWindow) {
+    mainWindow.webContents.send('ark:voice-event', { event: 'service_toggled', running: enabled });
+  }
+}
+
+function barBounds() {
+  const display = screen.getPrimaryDisplay();
+  const { width: sw } = display.workAreaSize;
+  return {
+    x: Math.round((sw - BAR_SIZE.width) / 2),
+    y: 80,
+    width: BAR_SIZE.width,
+    height: BAR_SIZE.height,
+  };
+}
+
+function consoleBounds() {
+  const display = screen.getPrimaryDisplay();
+  const { width: sw, height: sh } = display.workAreaSize;
+  return {
+    x: Math.round((sw - CONSOLE_SIZE.width) / 2),
+    y: Math.round((sh - CONSOLE_SIZE.height) / 2),
+    width: CONSOLE_SIZE.width,
+    height: CONSOLE_SIZE.height,
+  };
+}
+
+function setBarMode() {
+  if (!mainWindow) return;
+  currentMode = 'bar';
+  mainWindow.setResizable(false);
+  mainWindow.setAlwaysOnTop(true, 'floating');
+  mainWindow.setBounds(barBounds());
+}
+
+function setConsoleMode() {
+  if (!mainWindow) return;
+  currentMode = 'console';
+  mainWindow.setAlwaysOnTop(false);
+  mainWindow.setResizable(true);
+  mainWindow.setBounds(consoleBounds());
+}
+
+function toggleVisibility() {
+  if (!mainWindow) return;
+  if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
+    mainWindow.hide();
+  } else {
+    if (currentMode !== 'console') setBarMode();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+}
+
+function showLoadingScreen() {
+  if (!mainWindow) return;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
+  <style>
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    .box { text-align:center; }
+    .orb { width:56px; height:56px; margin:0 auto 16px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #56e3ff, #0d1426 70%); box-shadow:0 0 24px #56e3ff88; animation:pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { transform:scale(1); opacity:0.85; } 50% { transform:scale(1.08); opacity:1; } }
+    p { font-size: 13px; color:#b9c3dd; }
+  </style></head><body><div class="box"><div class="orb"></div><p>Starting ARK backend...</p></div></body></html>`;
+  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+}
+
+function showErrorScreen(message) {
+  if (!mainWindow) return;
+  const safe = String(message).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
+  <style>
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    .box { max-width: 420px; padding: 24px; text-align:center; }
+    h1 { font-size: 16px; color:#56e3ff; margin-bottom: 12px; }
+    p { font-size: 13px; line-height:1.5; color:#b9c3dd; }
+  </style></head><body><div class="box">
+    <h1>ARK backend could not start</h1>
+    <p>${safe}</p>
+    <p>Fix the issue above, then reopen ARK from the tray icon.</p>
+  </div></body></html>`;
+  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    ...barBounds(),
+    frame: false,
+    alwaysOnTop: true,
+    resizable: false,
+    show: false,
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.on('close', (e) => {
+    if (!app.isQuitting) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+  mainWindow.webContents.on('will-navigate', handleShellNavigation);
+
+  loadConsoleUrl();
+}
+
+function loadConsoleUrl() {
+  if (!backendPort) {
+    showStartArkScreen();
+    return;
+  }
+  // The console reads ?backend= (loopback only) for its API base URL.
+  const backend = encodeURIComponent(`http://127.0.0.1:${backendPort}`);
+  const hash = pendingPage ? `#${pendingPage}` : '';
+  pendingPage = null;
+  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/?backend=${backend}${hash}`);
+}
+
+function showStartArkScreen() {
+  if (!mainWindow) return;
+  const starting = startRequested;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
+  <style>
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    .box { max-width: 380px; padding: 24px; text-align:center; }
+    h1 { font-size: 16px; color:#56e3ff; margin-bottom: 10px; }
+    p { font-size: 13px; line-height:1.5; color:#b9c3dd; }
+    a.btn { display:inline-block; margin-top:14px; padding:9px 18px; border-radius:6px; background:#1e7b4a; color:#fff; text-decoration:none; font-size:13px; }
+  </style></head><body><div class="box">
+    <h1>${starting ? 'Starting ARK...' : 'Start ARK first'}</h1>
+    <p>${starting ? 'This window connects as soon as ARK is ready.' : 'This window shows the history and settings of ARK. It needs the ARK app (tray assistant and engine) to be running.'}</p>
+    ${starting ? '' : '<a class="btn" href="ark://start">Start ARK</a>'}
+  </div></body></html>`;
+  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+}
+
+// Attach to the launcher's backend when it's up; show "Start ARK first" when it isn't.
+async function refreshBackend() {
+  if (startRequested && !backendPort && Date.now() - startRequestedAt > START_TIMEOUT_MS) {
+    startRequested = false; // the launcher didn't come up: offer the button again
+    console.error('[ark-shell] ARK did not start within 2 minutes; see logs\ark.log');
+    if (mainWindow) showStartArkScreen();
+  }
+  const found = await findLauncherBackend();
+  const port = found ? found.port : null;
+  if (port === backendPort) return;
+  backendPort = port;
+  console.log(port ? `[ark-shell] attached to the ARK backend on port ${port}` : '[ark-shell] ARK backend not running');
+  if (port) startRequested = false;
+  if (mainWindow) loadConsoleUrl();
+}
+
+// "Start ARK" button (ark://start link on the start screen).
+function handleShellNavigation(event, url) {
+  if (typeof url === 'string' && url.startsWith('ark://start')) {
+    event.preventDefault();
+    if (!startRequested) {
+      startRequested = true;
+      startRequestedAt = Date.now();
+      startLauncher();
+      console.log('[ark-shell] starting the ARK launcher');
+    }
+    showStartArkScreen();
+  }
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'Open ARK', click: () => { toggleVisibility(); if (mainWindow && !mainWindow.isVisible()) toggleVisibility(); } },
+    { type: 'separator' },
+    {
+      label: paused ? 'Resume ARK' : 'Pause ARK',
+      click: () => {
+        paused = !paused;
+        tray.setContextMenu(buildTrayMenu());
+        tray.setToolTip(paused ? 'ARK (paused)' : 'ARK');
+      },
+    },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: config.startWithWindows,
+      click: (menuItem) => {
+        config.startWithWindows = menuItem.checked;
+        saveConfig(config);
+        app.setLoginItemSettings({ openAtLogin: config.startWithWindows });
+      },
+    },
+    {
+      // OFF by default (see loadConfig) -- continuous mic listening only
+      // ever starts because the user explicitly checked this.
+      label: 'Listening for Hey ARK',
+      type: 'checkbox',
+      checked: config.wakeWordEnabled,
+      click: (menuItem) => setWakeWordEnabled(menuItem.checked),
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit',
+      click: () => {
+        app.isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png'));
+  tray = new Tray(icon);
+  tray.setToolTip('ARK');
+  tray.setContextMenu(buildTrayMenu());
+  tray.on('click', toggleVisibility);
+}
+
+function registerHotkey() {
+  globalShortcut.unregisterAll();
+  const ok = globalShortcut.register(config.hotkey, () => {
+    if (paused) return;
+    toggleVisibility();
+  });
+  if (!ok) {
+    console.error(`[ark-shell] failed to register hotkey '${config.hotkey}'; falling back to ${DEFAULT_HOTKEY}`);
+    if (config.hotkey !== DEFAULT_HOTKEY) {
+      config.hotkey = DEFAULT_HOTKEY;
+      saveConfig(config);
+      globalShortcut.register(DEFAULT_HOTKEY, () => { if (!paused) toggleVisibility(); });
+    }
+  }
+  registerPttHotkey();
+}
+
+function registerPttHotkey() {
+  if (assistantRunning) return; // the tray assistant owns this combo
+  const ok = globalShortcut.register(config.pttHotkey, () => {
+    if (paused || !mainWindow) return;
+    // Each press TOGGLES the renderer's own existing push-to-talk
+    // capture (see DEFAULT_PTT_HOTKEY's comment for why this can't be a
+    // true hold binding) -- show the window so the command-bar state
+    // indicator is visible while recording.
+    if (mainWindow.isVisible() && mainWindow.isMinimized() === false) {
+      // already visible, leave it as-is
+    } else if (currentMode !== 'console') {
+      setBarMode();
+      mainWindow.show();
+    }
+    mainWindow.webContents.send('ark:ptt-toggle');
+  });
+  if (!ok) {
+    console.error(`[ark-shell] failed to register push-to-talk hotkey '${config.pttHotkey}'; falling back to ${DEFAULT_PTT_HOTKEY}`);
+    if (config.pttHotkey !== DEFAULT_PTT_HOTKEY) {
+      config.pttHotkey = DEFAULT_PTT_HOTKEY;
+      saveConfig(config);
+      globalShortcut.register(DEFAULT_PTT_HOTKEY, () => {
+        if (!paused && mainWindow) mainWindow.webContents.send('ark:ptt-toggle');
+      });
+    }
+  }
+}
+
+async function pollApprovals() {
+  // The tray assistant shows its own card + prompt; one notifier, not two.
+  if (paused || !backendPort || assistantRunning) return;
+  try {
+    const res = await fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/approvals?status=pending`);
+    if (!res.ok) return;
+    const pending = await res.json();
+    for (const approval of pending) {
+      const id = approval.approval_id || approval.id;
+      if (!id || notifiedApprovalIds.has(id)) continue;
+      notifiedApprovalIds.add(id);
+      if (Notification.isSupported()) {
+        const n = new Notification({
+          title: 'ARK needs your approval',
+          body: `${approval.tool_name || 'An action'} is waiting for you to approve or deny it.`,
+        });
+        n.on('click', () => {
+          if (mainWindow) {
+            setConsoleMode();
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        });
+        n.show();
+      }
+    }
+  } catch {
+    // Backend not reachable yet (starting up) -- silently retry next tick.
+  }
+}
+
+async function pollDueReminders() {
+  // The tray assistant toasts + speaks due reminders and acknowledges them;
+  // while it holds the alert lease (app/alert_owner.py) this window only lists
+  // them in the console, never notifies. The lease (not the lock file) decides,
+  // so the hand-off back to this window is automatic when the assistant stops.
+  if (paused || !backendPort) return;
+  try {
+    const ownerRes = await fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/reminders/owner`);
+    if (ownerRes.ok && (await ownerRes.json()).owner === 'assistant') return;
+  } catch {
+    return; // backend unreachable: nothing to announce anyway
+  }
+  try {
+    const res = await fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/reminders/due`);
+    if (!res.ok) return;
+    const due = await res.json();
+    for (const reminder of due) {
+      const id = reminder.id;
+      if (!id || notifiedReminderIds.has(id)) continue;
+      notifiedReminderIds.add(id);
+      // Deliberately does NOT call /acknowledge here -- doing so would
+      // make the console's own toast (same /reminders/due endpoint)
+      // never see this reminder if Electron's poll ran first, and the
+      // task explicitly wants BOTH the Electron notification AND the
+      // console toast to fire for the same reminder. notifiedReminderIds
+      // (this process's own in-memory set) is what stops Electron from
+      // showing the SAME reminder twice; acknowledging on the backend is
+      // left to a human dismissing it in the console (or clicking this
+      // native notification, below), which is the real "I saw this" signal.
+      if (Notification.isSupported()) {
+        const n = new Notification({
+          title: 'ARK reminder',
+          body: reminder.text || 'Reminder',
+        });
+        n.on('click', () => {
+          fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/reminders/${id}/acknowledge`, { method: 'POST' }).catch(() => {});
+          if (mainWindow) {
+            setConsoleMode();
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        });
+        n.show();
+      }
+    }
+  } catch {
+    // Backend not reachable yet (starting up) -- silently retry next tick.
+  }
+}
+
+app.whenReady().then(async () => {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+    return;
+  }
+  app.on('second-instance', (_event, argv) => {
+    const page = pageFromArgv(argv);
+    if (mainWindow) {
+      if (page && backendPort) {
+        pendingPage = page;
+        setConsoleMode();
+        loadConsoleUrl();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  if (process.env.ARK_SCREENSHOT_MODE === '1') {
+    const { session } = require('electron');
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true));
+  }
+
+  // Quit with the process that started us (electron/run.js sets
+  // ARK_PARENT_PID), so stopping `npm run electron` never leaves this shell
+  // -- or the wake-word child it owns -- running on its own.
+  const parentPid = Number(process.env.ARK_PARENT_PID);
+  if (Number.isInteger(parentPid) && parentPid > 0) {
+    parentWatchTimer = setInterval(() => {
+      if (!isPidAlive(parentPid)) {
+        console.log('[ark-shell] parent process exited; quitting');
+        app.isQuitting = true;
+        app.quit();
+      }
+    }, 2000);
+  }
+
+  createWindow();
+  createTray();
+  // Before any hotkey registration, so the shell never grabs Ctrl+Alt+Space
+  // while the tray assistant already owns it.
+  stopAssistantWatch = watchAssistant(onAssistantPresence);
+  registerHotkey();
+  app.setLoginItemSettings({ openAtLogin: config.startWithWindows });
+
+  wakeWordSupervisor = new WakeWordSupervisor(onWakeWordEvent);
+  if (config.wakeWordEnabled && !assistantRunning) wakeWordSupervisor.start();
+  updateTrayIndicator();
+
+  ipcMain.on('ark:expand', () => setConsoleMode());
+  ipcMain.on('ark:collapse', () => setBarMode());
+  ipcMain.handle('ark:get-wake-word-status', () => Boolean(wakeWordSupervisor && wakeWordSupervisor.isRunning));
+  // P2: folder picker for watched folders. Returns only the path the user chose;
+  // the backend still validates it before saving.
+  ipcMain.handle('ark:pick-folder', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
+    return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+  });
+
+  try {
+    await startStaticServer(STATIC_PORT);
+  } catch (e) {
+    createWindow(); // ensure window exists before showing error
+    showErrorScreen(
+      `${e.message} (run "npm run build" in frontend/, then reopen ARK.)`
+    );
+    mainWindow.show();
+    return;
+  }
+
+  showLoadingScreen();
+  mainWindow.show();
+  await refreshBackend();
+  if (!backendPort) showStartArkScreen();
+  if (backendPort && process.env.ARK_SCREENSHOT_MODE === '1') {
+    mainWindow.webContents.once('did-finish-load', () => {
+      require('./screenshotHarness').run(mainWindow, { setBarMode, setConsoleMode, tray });
+    });
+  }
+  backendWatchTimer = setInterval(refreshBackend, 3000);
+
+  approvalPollTimer = setInterval(pollApprovals, 3000);
+  reminderPollTimer = setInterval(pollDueReminders, 3000);
+});
+
+app.on('window-all-closed', () => {
+  // Tray app: closing the window never quits the app (see the 'close'
+  // handler above); this only fires on an actual app.quit().
+});
+
+app.on('before-quit', () => {
+  app.isQuitting = true;
+  globalShortcut.unregisterAll();
+  if (approvalPollTimer) clearInterval(approvalPollTimer);
+  if (reminderPollTimer) clearInterval(reminderPollTimer);
+  if (backendWatchTimer) clearInterval(backendWatchTimer);
+  if (parentWatchTimer) clearInterval(parentWatchTimer);
+  if (wakeWordSupervisor) wakeWordSupervisor.stop();
+  if (stopAssistantWatch) stopAssistantWatch();
+});

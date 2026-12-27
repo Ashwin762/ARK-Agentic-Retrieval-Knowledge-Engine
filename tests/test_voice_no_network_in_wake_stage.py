@@ -20,6 +20,7 @@ import os
 
 APP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
 VOICE_WAKE_PATH = os.path.join(APP_DIR, "voice_wake.py")
+VOICE_WAKE_VOSK_PATH = os.path.join(APP_DIR, "voice_wake_vosk.py")
 VOICE_SETUP_PATH = os.path.join(APP_DIR, "voice_setup.py")
 
 NETWORK_IDENTIFIERS = {
@@ -106,3 +107,39 @@ def test_voice_setup_is_a_separate_module_and_does_use_network():
     assert "download_models" in ids or "download_models" in source, (
         "voice_setup.py should call openwakeword.utils.download_models"
     )
+    assert "download_vosk_model" in source, (
+        "voice_setup.py should also expose the Vosk model download step"
+    )
+
+
+def test_voice_wake_vosk_module_exists():
+    assert os.path.exists(VOICE_WAKE_VOSK_PATH)
+
+
+def test_voice_wake_vosk_never_references_network_primitives():
+    """Same structural proof as test_voice_wake_never_references_network_primitives,
+    applied to the Vosk fallback scorer: no network-capable import anywhere
+    in app/voice_wake_vosk.py, even though its own docstring discusses the
+    (separate, explicit) download step in prose."""
+    source, tree = _source_and_tree(VOICE_WAKE_VOSK_PATH)
+    assert "network" in source.lower(), (
+        "expected the module docstring to discuss network primitives in prose"
+    )
+    import_ids = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                import_ids.add(alias.name.split(".")[0])
+                if alias.asname:
+                    import_ids.add(alias.asname)
+    network_imports = import_ids & {"requests", "urllib", "urllib2", "http", "httpx", "socket",
+                                     "websocket", "websockets", "aiohttp"}
+    assert not network_imports, f"app/voice_wake_vosk.py imports network-capable modules: {sorted(network_imports)}"
+
+
+def test_voice_wake_vosk_expected_identifiers_present():
+    _, tree = _source_and_tree(VOICE_WAKE_VOSK_PATH)
+    ids = _collect_identifiers(tree)
+    expected = {"vosk", "numpy", "json", "SetGrammar", "AcceptWaveform"}
+    missing = expected - ids
+    assert not missing, f"expected identifiers missing (broken/empty file?): {sorted(missing)}"

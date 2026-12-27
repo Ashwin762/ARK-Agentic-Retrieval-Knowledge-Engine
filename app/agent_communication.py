@@ -26,9 +26,10 @@ from abc import ABC, abstractmethod
 import asyncio
 import hmac
 import json
+import os
 import time
 import urllib.parse
-from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Union
+from typing import Literal, Any, AsyncGenerator, Callable, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -51,7 +52,9 @@ from app.local_agent import (
 )
 from app.rate_limiter import enforce_task_submission_rate_limit, enforce_route_intent_rate_limit
 from app.intent_router import decide_route as decide_route_intent
+from app import click_proof, input_lock, policy_floor
 from app.approval_manager import (
+    ApprovalChannelError,
     ApprovalManager,
     ApprovalRequest,
     ApprovalStatus,
@@ -356,17 +359,25 @@ class TaskSubmitRequest(BaseModel):
     goal: str = Field(..., description="The user goal or task for the agent.")
     context: Optional[Dict[str, Any]] = Field(default=None, description="Optional execution context.")
     task_id: Optional[str] = Field(default=None, description="Optional custom task identifier.")
+    response_style: Optional[Literal["voice"]] = Field(
+        default=None,
+        description="'voice' adds a short spoken_answer next to the full final_answer (Windows assistant). "
+                    "Omitted by the web UI, whose answers are unchanged.",
+    )
 
 
 class ApprovalDecisionRequest(BaseModel):
     """Request schema for approving or denying an approval request."""
     reason: Optional[str] = Field(default=None, description="Optional human rationale for decision.")
     approved_by: Optional[str] = Field(default=None, description="Optional approver identity.")
+    channel: Optional[str] = Field(default=None, description="How it was approved: 'click' or 'voice'.")
+    click_proof: Optional[str] = Field(default=None, description="HMAC proof from ARK's own approval card.")
 
 
 class TaskResumeRequest(BaseModel):
     """Request schema for resuming an approval-suspended task."""
     approval_id: str = Field(..., description="The ID of the approved consent request.")
+    response_style: Optional[Literal["voice"]] = Field(default=None, description="See TaskSubmitRequest.")
 
 
 class TaskCancelRequest(BaseModel):
@@ -381,6 +392,255 @@ class RouteIntentRequest(BaseModel):
 
 
 ALLOWED_LOOPBACK_ORIGINS = {"127.0.0.1", "localhost", "::1", "testclient"}
+
+
+def _log_approval_decision_to_activity_log(req, human_decision: str) -> None:
+    """
+    Phase 5 item 3: records the human's own resolution of an ASK request
+    (never the request's arguments, which may include a document path,
+    recipient, or other tool-specific detail -- only tool/capability/
+    risk/decision metadata, same enumerated-fields contract as
+    app.activity_log.log_entry itself). This produces its own row,
+    separate from whatever row AgentRuntime._execute_via_boundary logs
+    when/if the resumed task actually executes -- an ask-approve-execute
+    sequence is honestly 2-3 chronological rows, not one row this module
+    would have to reach into agent_runtime.py state to unify. Wrapped so
+    a logging failure can never affect the real approve/deny outcome,
+    which has already been committed by the time this runs.
+    """
+    try:
+        from app.activity_log import log_entry
+
+        log_entry(
+            tool_name=req.tool_name,
+            capability=req.capability,
+            risk_level=req.risk_level,
+            decision="ask",
+            human_decision=human_decision,
+            result_status=human_decision,
+            task_id=req.task_id,
+        )
+    except Exception as e:
+        print(f"[agent_communication] activity log write failed (approval decision itself is unaffected): {type(e).__name__}: {e}")
+
+
+def _log_approval_with_channel(req, channel: str) -> None:
+    try:
+        from app.activity_log import log_action
+
+        log_action(
+            tool_name=req.tool_name,
+            capability=req.capability,
+            risk_level=req.risk_level,
+            decision="ask",
+            human_decision="approved",
+            result_status="approved",
+            task_id=req.task_id,
+            decision_source="approval",
+            approval_channel=channel,
+        )
+    except Exception as e:
+        print(f"[agent_communication] activity log write failed (approval decision itself is unaffected): {type(e).__name__}: {e}")
+
+
+def resolve_approval_channel(approval_manager, approval_id: str, channel: Optional[str],
+                             proof: Optional[str]) -> str:
+    """Floor rules F4 and F8 for the agent API's approve endpoint. Returns
+    the channel to record, or raises HTTPException:
+      409 while ARK is acting on the screen (F8);
+      400 for an unknown channel;
+      403 for a click without a valid proof when this backend has a click
+          key (started by the launcher), and for any floor (F1) action that
+          isn't a verified click. Voice is checked by ApprovalManager.approve()."""
+    if input_lock.active():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=input_lock.MESSAGE)
+    if channel not in (None, "click", "voice"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="channel must be 'click' or 'voice'.")
+    if channel == "voice":
+        return "voice"
+    if click_proof.is_configured():
+        if channel != "click" or not click_proof.verify(approval_id, proof):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="This approval needs a click on ARK's own approval card.")
+        return "click"
+    # No launcher key: the click can't be verified. ApprovalManager accepts
+    # "click_unverified" only for LOW/MEDIUM non-floor actions (HIGH/CRITICAL
+    # need ARK_DEV_ALLOW_UNVERIFIED_CLICK=1; F1 never).
+    try:
+        req = approval_manager.get_request(approval_id)
+        if policy_floor.requires_click(req.capability):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="This action can only be approved with a click on ARK's own approval card.")
+    except ApprovalNotFoundError:
+        pass  # approve() reports the 404
+    return "click_unverified"
+
+
+def perform_approval(host, approval_id: str, reason: str, channel: str):
+    """Approves with an already-checked channel, emits the host event and
+    writes the activity log. Shared by the agent API's approve endpoint and
+    the Settings window's (api/settings_api.py)."""
+    if not host.approval_manager:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Approval manager not configured on host.",
+        )
+    try:
+        from app.agent_runtime import BRANCH_TOOL
+        if host.approval_manager.get_request(approval_id).tool_name == BRANCH_TOOL:
+            # B4: a branch card is answered only by choosing one branch (its own
+            # approve_plan, bound to its own digest), never by a plain approval
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Pick one of the two ways on the card with its Choose button.")
+    except ApprovalNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval request '{approval_id}' not found.")
+    try:
+        req = host.approval_manager.approve(approval_id=approval_id, reason=reason or "", channel=channel)
+    except ApprovalNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval request '{approval_id}' not found.")
+    except ApprovalChannelError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except ApprovalStateError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    host._emit_event(
+        event_type=HostEventType.APPROVAL_APPROVED,
+        detail=f"Approval '{approval_id}' approved by user",
+        task_id=req.task_id,
+        data={"approval_id": approval_id, "reason": reason, "channel": channel},
+    )
+    _log_approval_with_channel(req, channel)
+    return req.to_dict()
+
+
+class PlanSelectionRequest(BaseModel):
+    """B1: the plan-card steps the user left ticked, by their card numbers."""
+    selected: List[int] = Field(..., description="Card step numbers that stay ticked.")
+    digest: str = Field(..., description="The digest of the card the user ticked on.")
+    reason: Optional[str] = Field(default=None)
+    channel: Optional[str] = Field(default=None, description="Must be 'click'.")
+    click_proof: Optional[str] = Field(default=None, description="HMAC proof from ARK's own approval card.")
+
+
+def perform_selection(host, approval_id: str, selected, digest: str, channel: str) -> Dict[str, Any]:
+    """B1: approve some of a plan card's steps. Shared by the agent API (the
+    overlay, with a click proof) and the Settings router (the window's own
+    click). Voice can't choose steps. Returns {"approved", "approval_id",
+    "task_id", "changes", "skipped", "approval"} where "approval" is the card
+    now pending or approved, with its card_view."""
+    from app.agent_runtime import PlanSelectionError
+    from app.local_agent import LocalAgentError, TaskNotFoundError
+    if channel not in ("click", "click_unverified"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Choosing steps needs a click on the card; it can't be done by voice.")
+    if not host.approval_manager:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Approval manager not configured on host.")
+    try:
+        out = host.select_plan_steps(approval_id, selected, digest, channel)
+    except ApprovalNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval request '{approval_id}' not found.")
+    except ApprovalChannelError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except (PlanSelectionError, LocalAgentError, TaskNotFoundError, ApprovalStateError) as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT if isinstance(e, ApprovalStateError)
+                            else status.HTTP_400_BAD_REQUEST, detail=str(e))
+    req = host.approval_manager.get_request(out["approval_id"])
+    data = req.to_dict()
+    try:
+        from app import card_view
+        data["card_view"] = card_view.build(data)
+    except Exception:
+        data["card_view"] = None
+    if out["approved"]:
+        host._emit_event(
+            event_type=HostEventType.APPROVAL_APPROVED,
+            detail=f"Approval '{out['approval_id']}' approved by user with {len(selected)} ticked steps",
+            task_id=req.task_id,
+            data={"approval_id": out["approval_id"], "reason": "approved with the steps you ticked", "channel": channel},
+        )
+        _log_approval_with_channel(req, channel)
+    return {**out, "approval": data}
+
+
+def _card_payload(host, approval_id: str) -> Dict[str, Any]:
+    req = host.approval_manager.get_request(approval_id)
+    data = req.to_dict()
+    try:
+        from app import card_view
+        data["card_view"] = card_view.build(data)
+    except Exception:
+        data["card_view"] = None
+    return data
+
+
+def perform_branch_request(host, approval_id: str, channel: str) -> Dict[str, Any]:
+    """B4: "Show me another way" on a waiting folder-organising card (a click
+    on the card; the typed/spoken phrase goes through submit_task). Runs no
+    step: it makes one organiser call and replaces the card. Returns
+    {"approval_id", "kind", "note", "task_id", "approval"}."""
+    from app.agent_runtime import BranchError
+    from app.local_agent import LocalAgentError, TaskNotFoundError
+    if not host.approval_manager:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Approval manager not configured on host.")
+    try:
+        out = host.request_branches(approval_id, channel)
+    except ApprovalNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval request '{approval_id}' not found.")
+    except (BranchError, LocalAgentError, TaskNotFoundError, ApprovalStateError) as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return {**out, "approval": _card_payload(host, out["approval_id"])}
+
+
+def perform_branch_choice(host, approval_id: str, label: str, digest: str, channel: str,
+                          selected=None) -> Dict[str, Any]:
+    """B4: the user clicked "Choose" on branch `label` of a branch card. Always
+    a click; voice can't pick a branch. Returns {"approved", "approval_id",
+    "task_id", "branch", "changes", "approval"}."""
+    from app.agent_runtime import BranchError, PlanSelectionError
+    from app.local_agent import LocalAgentError, TaskNotFoundError
+    if channel not in ("click", "click_unverified"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Picking a branch needs a click on the card; it can't be done by voice.")
+    if not host.approval_manager:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Approval manager not configured on host.")
+    if label not in ("A", "B") or not isinstance(digest, str):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="branch (A or B) and digest are needed.")
+    try:
+        out = host.choose_branch(approval_id, label, digest, channel, selected=selected)
+    except ApprovalNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval request '{approval_id}' not found.")
+    except ApprovalChannelError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except (BranchError, PlanSelectionError, LocalAgentError, TaskNotFoundError, ApprovalStateError) as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT if isinstance(e, ApprovalStateError)
+                            else status.HTTP_400_BAD_REQUEST, detail=str(e))
+    data = _card_payload(host, out["approval_id"])
+    if out.get("approved"):
+        req = host.approval_manager.get_request(out["approval_id"])
+        host._emit_event(
+            event_type=HostEventType.APPROVAL_APPROVED,
+            detail=f"Approval '{out['approval_id']}' approved by user: branch {label} chosen",
+            task_id=req.task_id,
+            data={"approval_id": out["approval_id"], "reason": f"branch {label} chosen", "channel": channel},
+        )
+        _log_approval_with_channel(req, channel)
+    return {**out, "approval": data}
+
+
+class BranchRequest(BaseModel):
+    """B4: "Show me another way" on a plan card."""
+    channel: Optional[str] = Field(default=None, description="'click' (the card's button) or 'voice'.")
+
+
+class BranchChoiceRequest(BaseModel):
+    """B4: the branch the user clicked "Choose" on."""
+    branch: str = Field(..., description="'A' or 'B'.")
+    digest: str = Field(..., description="That branch's own card digest.")
+    selected: Optional[List[int]] = Field(default=None, description="Ticked steps inside the branch (B1).")
+    channel: Optional[str] = Field(default=None, description="Must be 'click'.")
+    click_proof: Optional[str] = Field(default=None, description="HMAC proof from ARK's own approval card.")
 
 
 def create_agent_api_router(
@@ -430,11 +690,27 @@ def create_agent_api_router(
 
     @router.get("/status")
     def get_status(dependencies=Depends(verify_loopback_and_auth)):
-        """Returns the Local Agent Host status and configuration."""
+        """
+        Returns the Local Agent Host status and configuration.
+
+        model_provider/permission_mode are read-only env reporting for the
+        UI's status chips (Jarvis mode) -- plain os.getenv reads, no change
+        to how either is actually decided (that logic stays entirely in
+        app.model_gateway / app.permission_engine, untouched). sandbox_dir
+        is likewise a read-only report of the real, existing
+        app.mcp_client.SANDBOX_DIR constant -- not a new path, not a new
+        capability, just surfacing it for the home panel's System Status
+        card.
+        """
+        from app.mcp_client import SANDBOX_DIR
+
         return {
             "status": host.status.value,
             "is_running": host.is_running,
             "config": host.config.to_dict(),
+            "model_provider": (os.getenv("ARK_MODEL_PROVIDER") or "groq").strip().lower(),
+            "permission_mode": "public" if (os.getenv("ARK_DEPLOYMENT_MODE") or "").strip().lower() == "public" else "local",
+            "sandbox_dir": SANDBOX_DIR,
         }
 
     @router.post("/route-intent")
@@ -502,7 +778,8 @@ def create_agent_api_router(
                 context=payload.context,
                 task_id=payload.task_id,
             )
-            return task.to_dict()
+            from app.voice_style import apply_to_task
+            return apply_to_task(task.to_dict(), payload.response_style)
         except InvalidTaskError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
         except HostNotRunningError as e:
@@ -548,7 +825,8 @@ def create_agent_api_router(
             )
         try:
             task = host.resume_task(task_id=task_id, approval_id=payload.approval_id)
-            return task.to_dict()
+            from app.voice_style import apply_to_task
+            return apply_to_task(task.to_dict(), payload.response_style)
         except HostTaskNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -577,6 +855,127 @@ def create_agent_api_router(
             )
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    @router.post("/kill-switch")
+    def kill_switch(dependencies=Depends(verify_loopback_and_auth)):
+        """
+        Phase 5 item 4: one visible "Stop everything" control.
+
+        Cancels every task that is not already in a terminal state
+        (host.cancel_task already cancels that task's own pending
+        approval, if it has one -- see LocalAgentHost.cancel_task), then
+        sweeps approval_manager for any PENDING request left over (one
+        not tied 1:1 to a cancelled task, e.g. a race) and cancels those
+        too, then best-effort stops any in-progress local speech. Wake-
+        word listening and mic capture are frontend-only state (the
+        Web Speech API / MediaRecorder), so the caller must also disable
+        those client-side -- this endpoint cannot reach into the
+        browser.
+
+        Never raises on a per-item failure (a task/approval that
+        resolved itself a moment earlier is not an error here) -- always
+        returns a summary of what it actually stopped.
+        """
+        cancelled_tasks = []
+        cancelled_approvals = []
+        for task in host.list_tasks():
+            if task.status in (
+                LocalTaskStatus.PENDING,
+                LocalTaskStatus.RUNNING,
+                LocalTaskStatus.WAITING_FOR_APPROVAL,
+            ):
+                # host.cancel_task already cancels this task's own pending
+                # approval as part of cancelling the task (see its own
+                # docstring) -- capture that id here, before it happens,
+                # so the response reflects it instead of only catching
+                # approvals that are pending for some OTHER reason below.
+                linked_approval_id = (
+                    task.pending_approval_id if task.status == LocalTaskStatus.WAITING_FOR_APPROVAL else None
+                )
+                try:
+                    host.cancel_task(task_id=task.task_id, reason="Kill switch activated by user.")
+                    cancelled_tasks.append(task.task_id)
+                    if linked_approval_id:
+                        cancelled_approvals.append(linked_approval_id)
+                except Exception:
+                    pass
+
+        if host.approval_manager:
+            for req in host.approval_manager.list_requests(status=ApprovalStatus.PENDING):
+                if req.approval_id in cancelled_approvals:
+                    continue
+                try:
+                    host.approval_manager.cancel(req.approval_id, reason="Kill switch activated by user.")
+                    cancelled_approvals.append(req.approval_id)
+                except Exception:
+                    pass
+
+        speech_stopped = False
+        try:
+            from app.voice_web_bridge import stop_speaking
+            stop_speaking()
+            speech_stopped = True
+        except Exception:
+            pass
+
+        host._emit_event(
+            event_type=HostEventType.HOST_STATE_CHANGED,
+            detail=f"Kill switch: cancelled {len(cancelled_tasks)} task(s), "
+                   f"{len(cancelled_approvals)} approval(s).",
+            data={"cancelled_tasks": cancelled_tasks, "cancelled_approvals": cancelled_approvals},
+        )
+        return {
+            "success": True,
+            "cancelled_tasks": cancelled_tasks,
+            "cancelled_approvals": cancelled_approvals,
+            "speech_stopped": speech_stopped,
+        }
+
+    @router.get("/activity-log")
+    def get_activity_log(
+        tool_name: Optional[str] = Query(None),
+        decision: Optional[str] = Query(None),
+        result_status: Optional[str] = Query(None),
+        since: Optional[float] = Query(None),
+        until: Optional[float] = Query(None),
+        limit: Optional[int] = Query(200, ge=1, le=2000),
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """
+        Phase 5 item 3: what ARK did -- tool, capability, risk, the
+        permission decision, whether/how a human resolved an ASK, when,
+        and the result status. Never email bodies, clipboard text, or
+        screen contents -- see app.activity_log.log_entry's own
+        docstring for why that is structurally true, not just a promise
+        here.
+        """
+        from app.activity_log import list_entries
+
+        return {
+            "entries": list_entries(
+                tool_name=tool_name,
+                decision=decision,
+                result_status=result_status,
+                since=since,
+                until=until,
+                limit=limit,
+            )
+        }
+
+    @router.post("/activity-log/clear")
+    def clear_activity_log(payload: dict, dependencies=Depends(verify_loopback_and_auth)):
+        """Deletes every activity log entry. Requires an explicit
+        confirm: true -- a half-typed or accidental request changes
+        nothing."""
+        if not isinstance(payload, dict) or payload.get("confirm") is not True:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Set confirm: true to clear the activity log.",
+            )
+        from app.activity_log import clear_log
+
+        clear_log()
+        return {"success": True}
 
     def _collapse_to_refusal(req, reason: str) -> Dict[str, Any]:
         """
@@ -717,6 +1116,10 @@ def create_agent_api_router(
                 caveat = "This control may submit a form or take an action on the site that cannot be undone."
                 data["approval_warning"] = (f"{base} {caveat}".strip()) if base else caveat
 
+        # R3.5: the plan / rewind / drift / red-line cards, formatted once for
+        # every window (display only; not part of the hashed approval).
+        from app import card_view
+        data["card_view"] = card_view.build(data)
         return data
 
     @router.get("/approvals")
@@ -762,37 +1165,73 @@ def create_agent_api_router(
         payload: Optional[ApprovalDecisionRequest] = None,
         dependencies=Depends(verify_loopback_and_auth),
     ):
-        """Grants human approval for a pending consent request."""
+        """Grants human approval for a pending consent request. Floor rules
+        F4 (channel; click proof) and F8 (input lock) are checked first."""
         if not host.approval_manager:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Approval manager not configured on host.",
             )
         reason = payload.reason if payload else ""
+        channel = resolve_approval_channel(
+            host.approval_manager, approval_id,
+            payload.channel if payload else None,
+            payload.click_proof if payload else None,
+        )
         try:
-            req = host.approval_manager.approve(approval_id=approval_id, reason=reason or "")
-            host._emit_event(
-                event_type=HostEventType.APPROVAL_APPROVED,
-                detail=f"Approval '{approval_id}' approved by user",
-                task_id=req.task_id,
-                data={"approval_id": approval_id, "reason": reason},
-            )
-            return req.to_dict()
-        except ApprovalNotFoundError:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Approval request '{approval_id}' not found.",
-            )
-        except ApprovalStateError as e:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=str(e),
-            )
+            return perform_approval(host, approval_id, reason or "", channel)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(e),
             )
+
+    @router.post("/approvals/{approval_id}/approve-selection")
+    def approve_selection(
+        approval_id: str,
+        payload: PlanSelectionRequest,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """B1: approve only the ticked steps of a plan card. Needs a click
+        (with the card's click proof when this backend has a click key);
+        floor rules F4/F8 are checked as for any approval."""
+        if payload.channel == "voice":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Choosing steps needs a click on the card; it can't be done by voice.")
+        channel = resolve_approval_channel(host.approval_manager, approval_id, payload.channel or "click",
+                                           payload.click_proof)
+        return perform_selection(host, approval_id, payload.selected, payload.digest, channel)
+
+    @router.post("/approvals/{approval_id}/another-way")
+    def another_way(
+        approval_id: str,
+        payload: Optional[BranchRequest] = None,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """B4: show two ways for a waiting folder-organising card. Approves
+        nothing; one organiser call."""
+        if input_lock.active():
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=input_lock.MESSAGE)
+        channel = "voice" if (payload and payload.channel == "voice") else "click"
+        return perform_branch_request(host, approval_id, channel)
+
+    @router.post("/approvals/{approval_id}/choose-branch")
+    def choose_branch(
+        approval_id: str,
+        payload: BranchChoiceRequest,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """B4: pick one branch of a branch card. A click only (with the card's
+        click proof when this backend has a click key)."""
+        if payload.channel == "voice":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Picking a branch needs a click on the card; it can't be done by voice.")
+        channel = resolve_approval_channel(host.approval_manager, approval_id, payload.channel or "click",
+                                           payload.click_proof)
+        return perform_branch_choice(host, approval_id, payload.branch, payload.digest, channel,
+                                     selected=payload.selected)
 
     @router.post("/approvals/{approval_id}/deny")
     def deny_request(
@@ -815,6 +1254,7 @@ def create_agent_api_router(
                 task_id=req.task_id,
                 data={"approval_id": approval_id, "reason": reason},
             )
+            _log_approval_decision_to_activity_log(req, human_decision="denied")
             return req.to_dict()
         except ApprovalNotFoundError:
             raise HTTPException(
@@ -831,6 +1271,68 @@ def create_agent_api_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(e),
             )
+
+    @router.get("/reminders/owner")
+    def get_reminder_alert_owner(dependencies=Depends(verify_loopback_and_auth)):
+        """Who announces due reminders right now (app.alert_owner). While the
+        tray assistant holds the lease, the console and Electron only list
+        due reminders -- no toast, no notification, no acknowledgement."""
+        from app.alert_owner import ALERT_OWNER
+        return ALERT_OWNER.state()
+
+    @router.post("/reminders/owner")
+    def claim_reminder_alert_owner(payload: Dict[str, Any], dependencies=Depends(verify_loopback_and_auth)):
+        """The tray assistant claims/renews the alert lease (every few seconds)."""
+        from app.alert_owner import ALERT_OWNER
+        try:
+            return ALERT_OWNER.claim(str((payload or {}).get("owner", "")))
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    @router.delete("/reminders/owner")
+    def release_reminder_alert_owner(owner: str = "assistant", dependencies=Depends(verify_loopback_and_auth)):
+        """Released on a clean quit so the console takes over immediately."""
+        from app.alert_owner import ALERT_OWNER
+        return ALERT_OWNER.release(owner)
+
+    @router.get("/rewind/status")
+    def rewind_status(dependencies=Depends(verify_loopback_and_auth)):
+        """R2: is a rewind running? (New actions wait until it's done; the
+        assistant says "Rewinding, one moment".)"""
+        from app import rewind
+        return {"active": rewind.active() is not None}
+
+    @router.post("/notifications/take")
+    def take_notifications(dependencies=Depends(verify_loopback_and_auth)):
+        """S2: the tray assistant takes ARK's queued notifications (from the
+        show_notification tool) and shows them. Taking empties the queue."""
+        from app.notifications import take
+        return {"notifications": take()}
+
+    @router.get("/reminders/due")
+    def get_due_reminders(dependencies=Depends(verify_loopback_and_auth)):
+        """
+        Polled by the Electron shell (native OS notification) and the web
+        console (in-app toast) -- see app.reminders_store's module
+        docstring for why "due" is a computed property, not a background
+        scheduler. Read-only; firing a reminder is nothing more than this
+        endpoint starting to include it.
+        """
+        from app.reminders_store import due_reminders
+        return due_reminders()
+
+    @router.post("/reminders/{reminder_id}/acknowledge")
+    def acknowledge_reminder(reminder_id: str, dependencies=Depends(verify_loopback_and_auth)):
+        """Marks one due reminder as acknowledged so it stops appearing in /reminders/due."""
+        from app.reminders_store import acknowledge_reminder as _acknowledge_reminder
+
+        found = _acknowledge_reminder(reminder_id)
+        if not found:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Reminder '{reminder_id}' not found.",
+            )
+        return {"reminder_id": reminder_id, "acknowledged": True}
 
     @router.get("/events")
     def get_events(

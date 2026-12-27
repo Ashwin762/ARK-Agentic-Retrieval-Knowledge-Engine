@@ -25,9 +25,12 @@ Architectural Boundary:
   - NEVER executes shell commands or subprocesses.
 """
 
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional, Union
 import time
 import uuid
+
+from app import input_lock, policy_floor, taint
 
 from app.tool_registry import (
     ToolRegistry,
@@ -67,6 +70,120 @@ class ExecutionInfrastructureError(ExecutionBoundaryError):
 # =============================================================================
 # 2. Request & Result Models
 # =============================================================================
+
+def _input_lock_for(tool_definition: ToolDefinition):
+    """Floor rule F8: while a tool that acts on the user's screen or shell
+    runs (and 2 s after), approvals, grants and loosening policy changes are
+    refused by the backend (app.input_lock)."""
+    if policy_floor.locks_input(getattr(tool_definition, "capability", "")):
+        return input_lock.hold()
+    return nullcontext()
+
+
+def _context_with_taint(context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """S2 taint: if this task already ran a tool that brought untrusted
+    content into the model's context, evaluate with context["tainted"]=True
+    (a caller's tainted=False never overrides that). Clean turns get the
+    caller's context unchanged."""
+    if not isinstance(context, dict):
+        if taint.tracker().is_tainted(taint.CURRENT_TASK_ID.get()):
+            return {"tainted": True}
+        return context
+    tracker = taint.tracker()
+    if tracker.is_tainted(_taint_task_id(context)) or tracker.conversation_tainted(
+            context.get("conversation_id"), context.get("history_refs")):
+        out = dict(context)
+        out["tainted"] = True
+        return out
+    return context
+
+
+def _taint_task_id(context: Dict[str, Any]) -> Optional[str]:
+    """The task id from the context (resumes, direct callers), else the
+    task AgentRuntime is running right now (a task's first run, whose
+    context the caller supplied without one)."""
+    return context.get("task_id") or taint.CURRENT_TASK_ID.get()
+
+
+def _is_tainted(context: Optional[Dict[str, Any]]) -> bool:
+    return isinstance(context, dict) and context.get("tainted") is True
+
+
+def _mark_taint(tool_definition: ToolDefinition, context: Optional[Dict[str, Any]], output: Any = None) -> None:
+    if taint.taints(tool_definition):
+        ctx = context if isinstance(context, dict) else {}
+        taint.tracker().mark(_taint_task_id(ctx), getattr(tool_definition, "capability", ""),
+                             conversation_id=ctx.get("conversation_id"),
+                             tokens=taint.extract_tokens(output) if output is not None else None)
+
+
+def _wait_for_rewind() -> None:
+    """R2: while a rewind runs, every other tool call waits for it to finish
+    (the rewind's own inverse calls pass straight through)."""
+    try:
+        from app import rewind
+        rewind.wait_if_rewinding()
+    except Exception:
+        pass
+
+
+async def _wait_for_rewind_async() -> None:
+    """R3: the async path never blocks the event loop while a rewind runs."""
+    try:
+        from app import rewind
+        await rewind.wait_if_rewinding_async()
+    except Exception:
+        pass
+
+
+def _preview_mismatch(request: "ExecutionRequest"):
+    """R3: re-run the dry run of a previewed step on the real system and
+    compare it with the approved one. Returns the differences, or None."""
+    ctx = request.context if isinstance(request.context, dict) else {}
+    diff = []
+    approved = ctx.get("preview_change")
+    if isinstance(approved, dict) and ctx.get("preview_tool") == request.tool_name:
+        from app import preview
+        now = preview.dry_run(request.tool_name, request.arguments or {})
+        diff = preview.differences(approved, now)
+    # B2: a file this step moves was opened in another app since the card
+    # ("budget.xlsx was opened in Excel since you approved") -> pause, like drift
+    baseline = ctx.get("open_baseline")
+    if isinstance(baseline, dict) and baseline:
+        try:
+            from app import blast_radius
+            diff = list(diff) + blast_radius.newly_open(baseline)
+        except Exception:
+            pass
+    return diff or None
+
+
+def _record_undo(tool_definition: ToolDefinition, request: "ExecutionRequest", tool_result: ToolResult) -> Optional[str]:
+    """S3: the boundary -- never the tool -- writes the undo journal. A
+    reversible tool returns "_undo" (the inverse call + what must still hold);
+    it's taken out of the output here and recorded only if the tool succeeded."""
+    output = tool_result.output
+    if not isinstance(output, dict) or "_undo" not in output:
+        return None
+    undo = output.pop("_undo")
+    if not tool_result.success:
+        return None
+    try:
+        from app import undo_journal
+        ctx = request.context if isinstance(request.context, dict) else {}
+        origin = ctx.get("origin")
+        if origin not in ("voice", "hotkey", "window", "agent", "settings") and not str(origin or "").startswith("routine:"):
+            origin = "agent"
+        meta = {"task_id": _taint_task_id(ctx), "origin": origin, "routine_id": ctx.get("routine_id"),
+                "conversation_id": ctx.get("conversation_id"), "rewind_id": ctx.get("rewind_id")}
+        undo_id = undo_journal.record(request.tool_name, getattr(tool_definition, "capability", ""),
+                                      request.arguments or {}, undo, meta=meta)
+    except Exception:
+        return None
+    if undo_id:
+        output["undo_id"] = undo_id
+    return undo_id
+
 
 def _generate_request_id() -> str:
     """Generates a safe, locally unique request identifier."""
@@ -138,6 +255,13 @@ class ExecutionResult:
         else:
             self.error = None
 
+        # Which policy layer decided (PermissionDecision.decision_source), for
+        # the activity log. Not part of to_dict().
+        self.decision_source: Optional[str] = getattr(permission_decision, "decision_source", None)
+        # Whether this request was evaluated as part of a tainted turn (S2).
+        self.tainted: Optional[bool] = None
+        # The undo journal entry the boundary wrote for this call (S3), if any.
+        self.undo_id: Optional[str] = None
         if isinstance(permission_decision, PermissionDecision):
             self.permission_decision: Optional[Dict[str, Any]] = permission_decision.to_dict()
         elif isinstance(permission_decision, dict):
@@ -207,11 +331,17 @@ class ExecutionBoundary:
 
     def execute_request(self, request: ExecutionRequest) -> ExecutionResult:
         """Executes a validated ExecutionRequest synchronously."""
-        return self._execute_sync(request)
+        tainted = _is_tainted(_context_with_taint(request.context))
+        result = self._execute_sync(request)
+        result.tainted = tainted
+        return result
 
     async def execute_request_async(self, request: ExecutionRequest) -> ExecutionResult:
         """Executes a validated ExecutionRequest asynchronously."""
-        return await self._execute_async(request)
+        tainted = _is_tainted(_context_with_taint(request.context))
+        result = await self._execute_async(request)
+        result.tainted = tainted
+        return result
 
     def execute(
         self,
@@ -254,6 +384,7 @@ class ExecutionBoundary:
     # -------------------------------------------------------------------------
 
     def _execute_sync(self, request: ExecutionRequest) -> ExecutionResult:
+        _wait_for_rewind()
         start_time = time.perf_counter()
 
         # Step 1: Tool Lookup from Registry
@@ -299,11 +430,23 @@ class ExecutionBoundary:
                     metadata={"execution_time_seconds": elapsed, "status": "hard_denied"},
                 )
 
+        # Step 1.7 (R3): a step of a previewed plan must still do exactly what
+        # was approved; if its dry run now differs, stop before anything runs.
+        mismatch = _preview_mismatch(request)
+        if mismatch:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ExecutionResult(
+                success=False, tool_name=request.tool_name, request_id=request.request_id, output=None,
+                error={"message": "; ".join(mismatch), "type": "PreviewMismatch"}, permission_decision=None,
+                metadata={"execution_time_seconds": elapsed, "status": "preview_mismatch", "differences": mismatch},
+            )
+
         # Step 2: Evaluate Permission
+        eval_context = _context_with_taint(request.context)
         decision = self._permission_engine.evaluate(
             tool_definition=tool_definition,
             arguments=request.arguments,
-            context=request.context,
+            context=eval_context,
         )
 
         # Step 3: Enforce Permission Gate (NO ALLOW -> NO EXECUTE)
@@ -355,7 +498,12 @@ class ExecutionBoundary:
 
         # Step 5: Execute through Tool Registry abstraction ONLY
         try:
-            tool_result = self._registry.invoke(request.tool_name, request.arguments)
+            with _input_lock_for(tool_definition):
+                tool_result = None
+                try:
+                    tool_result = self._registry.invoke(request.tool_name, request.arguments)
+                finally:
+                    _mark_taint(tool_definition, request.context, getattr(tool_result, "output", None))
         except ToolValidationError as e:
             elapsed = round(time.perf_counter() - start_time, 4)
             return ExecutionResult(
@@ -384,8 +532,9 @@ class ExecutionBoundary:
         merged_metadata = dict(tool_result.metadata)
         merged_metadata["execution_time_seconds"] = elapsed
         merged_metadata["status"] = "executed" if tool_result.success else "execution_failed"
+        undo_id = _record_undo(tool_definition, request, tool_result)
 
-        return ExecutionResult(
+        result = ExecutionResult(
             success=tool_result.success,
             tool_name=request.tool_name,
             request_id=request.request_id,
@@ -394,8 +543,11 @@ class ExecutionBoundary:
             permission_decision=decision,
             metadata=merged_metadata,
         )
+        result.undo_id = undo_id
+        return result
 
     async def _execute_async(self, request: ExecutionRequest) -> ExecutionResult:
+        await _wait_for_rewind_async()
         start_time = time.perf_counter()
 
         # Step 1: Tool Lookup from Registry
@@ -441,11 +593,23 @@ class ExecutionBoundary:
                     metadata={"execution_time_seconds": elapsed, "status": "hard_denied"},
                 )
 
+        # Step 1.7 (R3): a step of a previewed plan must still do exactly what
+        # was approved; if its dry run now differs, stop before anything runs.
+        mismatch = _preview_mismatch(request)
+        if mismatch:
+            elapsed = round(time.perf_counter() - start_time, 4)
+            return ExecutionResult(
+                success=False, tool_name=request.tool_name, request_id=request.request_id, output=None,
+                error={"message": "; ".join(mismatch), "type": "PreviewMismatch"}, permission_decision=None,
+                metadata={"execution_time_seconds": elapsed, "status": "preview_mismatch", "differences": mismatch},
+            )
+
         # Step 2: Evaluate Permission
+        eval_context = _context_with_taint(request.context)
         decision = self._permission_engine.evaluate(
             tool_definition=tool_definition,
             arguments=request.arguments,
-            context=request.context,
+            context=eval_context,
         )
 
         # Step 3: Enforce Permission Gate (NO ALLOW -> NO EXECUTE)
@@ -497,7 +661,12 @@ class ExecutionBoundary:
 
         # Step 5: Execute through Tool Registry abstraction ONLY
         try:
-            tool_result = await self._registry.invoke_async(request.tool_name, request.arguments)
+            with _input_lock_for(tool_definition):
+                tool_result = None
+                try:
+                    tool_result = await self._registry.invoke_async(request.tool_name, request.arguments)
+                finally:
+                    _mark_taint(tool_definition, request.context, getattr(tool_result, "output", None))
         except ToolValidationError as e:
             elapsed = round(time.perf_counter() - start_time, 4)
             return ExecutionResult(
@@ -526,8 +695,9 @@ class ExecutionBoundary:
         merged_metadata = dict(tool_result.metadata)
         merged_metadata["execution_time_seconds"] = elapsed
         merged_metadata["status"] = "executed" if tool_result.success else "execution_failed"
+        undo_id = _record_undo(tool_definition, request, tool_result)
 
-        return ExecutionResult(
+        result = ExecutionResult(
             success=tool_result.success,
             tool_name=request.tool_name,
             request_id=request.request_id,
@@ -536,3 +706,5 @@ class ExecutionBoundary:
             permission_decision=decision,
             metadata=merged_metadata,
         )
+        result.undo_id = undo_id
+        return result

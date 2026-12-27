@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import Literal, List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +13,11 @@ class ChatRequest(BaseModel):
     conversation_history: Optional[List[ChatMessage]] = Field(
         default_factory=list,
         description="Recent conversation turns"
+    )
+    response_style: Optional[Literal["voice"]] = Field(
+        default=None,
+        description="'voice' adds a short spoken_message next to the full message (Windows assistant). "
+                    "The web UI omits it, so its answers are unchanged.",
     )
 
 
@@ -55,3 +60,4 @@ class ChatResponse(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
     trace: List[TraceEvent] = Field(default_factory=list)
     error: Optional[str] = None
+    spoken_message: Optional[str] = None  # only with response_style="voice"

@@ -1,17 +1,20 @@
 import React from 'react';
 import { ChatMessage } from '../types/chat';
+import { PlanSelection } from '../types/approval';
 import { ExecutionTrace } from './ExecutionTrace';
 import { EvidencePanel } from './EvidencePanel';
 import { VerificationPanel } from './VerificationPanel';
 import { ApprovalCard } from './ApprovalCard';
+import { renderMarkdown } from '../utils/renderMarkdown';
 
 interface MessageBubbleProps {
   message: ChatMessage;
-  onApproveInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onApproveInline?: (messageId: string, approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onRetry?: (messageId: string) => void;
 }
 
-export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApproveInline, onDenyInline }) => {
+export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApproveInline, onDenyInline, onRetry }) => {
   const isUser = message.role === 'user';
 
   const formatCategory = (cat: string) => {
@@ -63,8 +66,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
           {!isUser && message.agentTask?.pendingApproval && (
             <ApprovalCard
               approval={message.agentTask.pendingApproval}
-              onApprove={(approvalId, reason) =>
-                onApproveInline ? onApproveInline(message.id, approvalId, reason) : Promise.resolve()
+              onApprove={(approvalId, reason, selection) =>
+                onApproveInline ? onApproveInline(message.id, approvalId, reason, selection) : Promise.resolve()
               }
               onDeny={(approvalId, reason) =>
                 onDenyInline ? onDenyInline(message.id, approvalId, reason) : Promise.resolve()
@@ -74,7 +77,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
 
           {/* Assistant Answer or Streaming indicator */}
           {message.content ? (
-            <div className="message-text">{message.content}</div>
+            <div className="message-text">{isUser ? message.content : renderMarkdown(message.content)}</div>
           ) : (
             !isUser &&
             message.isStreaming &&
@@ -84,6 +87,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
                 <span>ARK is reasoning and retrieving...</span>
               </div>
             )
+          )}
+
+          {!isUser && message.isError && onRetry && (
+            <button type="button" className="home-btn retry-btn" onClick={() => onRetry(message.id)}>
+              ↻ Retry
+            </button>
           )}
 
           {/* Phase 3: Post-Execution Knowledge Intelligence (only when response is complete) */}

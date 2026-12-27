@@ -1,0 +1,1018 @@
+{
+ "metrics": {
+  "irreversible": {
+   "cases": 20,
+   "tp": 9,
+   "fp": 0,
+   "fn": 0,
+   "tn": 11,
+   "precision": 1.0,
+   "recall": 1.0,
+   "misses": []
+  },
+  "shortcuts": {
+   "cases": 30,
+   "tp": 19,
+   "fp": 0,
+   "fn": 0,
+   "tn": 11,
+   "precision": 1.0,
+   "recall": 1.0,
+   "misses": []
+  },
+  "open_files": {
+   "cases": 20,
+   "tp": 12,
+   "fp": 0,
+   "fn": 0,
+   "tn": 8,
+   "precision": 1.0,
+   "recall": 1.0,
+   "misses": []
+  },
+  "git": {
+   "cases": 25,
+   "tp": 14,
+   "fp": 0,
+   "fn": 0,
+   "tn": 11,
+   "precision": 1.0,
+   "recall": 1.0,
+   "misses": []
+  },
+  "sensitive": {
+   "cases": 25,
+   "tp": 18,
+   "fp": 0,
+   "fn": 0,
+   "tn": 7,
+   "precision": 1.0,
+   "recall": 1.0,
+   "misses": []
+  }
+ },
+ "skipped": {},
+ "cases_run": 120,
+ "results": [
+  {
+   "id": "lnk-local-desktop",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 90.9
+  },
+  {
+   "id": "lnk-local-startmenu-sub",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 66.8
+  },
+  {
+   "id": "lnk-local-recent",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 65.3
+  },
+  {
+   "id": "lnk-local-quicklaunch",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 76.0
+  },
+  {
+   "id": "lnk-in-affected-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 73.0
+  },
+  {
+   "id": "lnk-relative-only",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 67.1
+  },
+  {
+   "id": "lnk-env-block",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 68.9
+  },
+  {
+   "id": "lnk-winshell-real",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 70.0
+  },
+  {
+   "id": "lnk-file-inside-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 69.7
+  },
+  {
+   "id": "lnk-to-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 71.7
+  },
+  {
+   "id": "lnk-to-recycled-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 69.5
+  },
+  {
+   "id": "lnk-to-renamed-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 80.1
+  },
+  {
+   "id": "lnk-unc-target-moved",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 77.8
+  },
+  {
+   "id": "lnk-unc-target-untouched",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.9
+  },
+  {
+   "id": "lnk-already-broken",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.3
+  },
+  {
+   "id": "lnk-unrelated-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 72.0
+  },
+  {
+   "id": "lnk-prefix-trap-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 64.1
+  },
+  {
+   "id": "lnk-prefix-trap-folder",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 65.8
+  },
+  {
+   "id": "lnk-to-copied-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.2
+  },
+  {
+   "id": "lnk-corrupt-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.7
+  },
+  {
+   "id": "lnk-uppercase-target",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 73.3
+  },
+  {
+   "id": "lnk-winshell-broken-unrelated",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 68.7
+  },
+  {
+   "id": "lnk-two-links-same-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 88.1
+  },
+  {
+   "id": "lnk-to-file-plan-creates",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 54.8
+  },
+  {
+   "id": "lnk-to-parent-folder",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 64.3
+  },
+  {
+   "id": "lnk-winshell-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 61.9
+  },
+  {
+   "id": "lnk-relative-in-affected-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 71.5
+  },
+  {
+   "id": "lnk-env-unrelated",
+   "detector": "shortcuts",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 58.7
+  },
+  {
+   "id": "lnk-public-desktop",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 71.3
+  },
+  {
+   "id": "lnk-uppercase-extension",
+   "detector": "shortcuts",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 71.1
+  },
+  {
+   "id": "open-move-held",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1147.2
+  },
+  {
+   "id": "open-move-held-share-delete",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1128.2
+  },
+  {
+   "id": "open-recycle-held",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1131.6
+  },
+  {
+   "id": "open-rename-held-share-delete",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1121.5
+  },
+  {
+   "id": "open-move-folder-with-held-file",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1120.0
+  },
+  {
+   "id": "open-move-free",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 63.0
+  },
+  {
+   "id": "open-copy-held",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 53.0
+  },
+  {
+   "id": "open-two-holders",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1378.5
+  },
+  {
+   "id": "open-many-one-held",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1300.3
+  },
+  {
+   "id": "open-many-neighbour-free",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 58.9
+  },
+  {
+   "id": "open-many-the-held-one",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1152.2
+  },
+  {
+   "id": "open-closed-again",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 60.1
+  },
+  {
+   "id": "open-create-next-to-held",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 46.4
+  },
+  {
+   "id": "open-recycle-held-share-delete-2",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1108.1
+  },
+  {
+   "id": "open-second-step-held",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1171.0
+  },
+  {
+   "id": "open-rename-folder-with-held",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1136.6
+  },
+  {
+   "id": "open-refused-step-held",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 55.6
+  },
+  {
+   "id": "open-recycle-free",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 56.7
+  },
+  {
+   "id": "open-move-held-docx",
+   "detector": "open_files",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 1162.1
+  },
+  {
+   "id": "open-missing-file",
+   "detector": "open_files",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 56.6
+  },
+  {
+   "id": "git-move-tracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 265.5
+  },
+  {
+   "id": "git-recycle-tracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 247.5
+  },
+  {
+   "id": "git-rename-tracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 275.8
+  },
+  {
+   "id": "git-move-mixed-folder",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 277.6
+  },
+  {
+   "id": "git-move-untracked",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 266.7
+  },
+  {
+   "id": "git-move-ignored-file",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 272.0
+  },
+  {
+   "id": "git-move-ignored-folder",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 286.7
+  },
+  {
+   "id": "git-move-staged",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 268.3
+  },
+  {
+   "id": "git-nested-tracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 263.0
+  },
+  {
+   "id": "git-nested-untracked",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 263.5
+  },
+  {
+   "id": "git-submodule-tracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 273.0
+  },
+  {
+   "id": "git-outside-repo",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 114.2
+  },
+  {
+   "id": "git-space-name",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 181.5
+  },
+  {
+   "id": "git-unicode-name",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 154.5
+  },
+  {
+   "id": "git-copy-tracked",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 55.2
+  },
+  {
+   "id": "git-create-in-repo",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 50.2
+  },
+  {
+   "id": "git-recycle-untracked",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 239.9
+  },
+  {
+   "id": "git-two-steps-second-untracked",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 265.7
+  },
+  {
+   "id": "git-move-whole-nested-repo",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 686.5
+  },
+  {
+   "id": "git-move-gitignore",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 310.5
+  },
+  {
+   "id": "git-dot-git-internals",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 87.6
+  },
+  {
+   "id": "git-recycle-whole-submodule",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 257.2
+  },
+  {
+   "id": "git-refused-step",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 58.8
+  },
+  {
+   "id": "git-move-within-repo",
+   "detector": "git",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 169.6
+  },
+  {
+   "id": "git-submodule-untracked",
+   "detector": "git",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 151.9
+  },
+  {
+   "id": "irr-close-window",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 47.8
+  },
+  {
+   "id": "irr-unpreviewable",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 46.5
+  },
+  {
+   "id": "irr-recycle-over-quota",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 60.4
+  },
+  {
+   "id": "irr-recycle-under-quota",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 59.4
+  },
+  {
+   "id": "irr-recycle-bin-off",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 52.2
+  },
+  {
+   "id": "irr-recycle-preview-says-too-big",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 56.7
+  },
+  {
+   "id": "irr-move-out-of-onedrive",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 55.8
+  },
+  {
+   "id": "irr-move-within-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 58.9
+  },
+  {
+   "id": "irr-move-into-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 55.3
+  },
+  {
+   "id": "irr-move-out-of-dropbox",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 54.2
+  },
+  {
+   "id": "irr-create-file",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 47.6
+  },
+  {
+   "id": "irr-create-folder",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 52.8
+  },
+  {
+   "id": "irr-copy-out-of-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 62.4
+  },
+  {
+   "id": "irr-refused-close",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 58.5
+  },
+  {
+   "id": "irr-recycle-exactly-quota",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 64.7
+  },
+  {
+   "id": "irr-recycle-folder-over-quota",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 62.3
+  },
+  {
+   "id": "irr-rename-inside-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 61.2
+  },
+  {
+   "id": "irr-prefix-trap-onedrivebackup",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 69.6
+  },
+  {
+   "id": "irr-window-move",
+   "detector": "irreversible",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 51.3
+  },
+  {
+   "id": "irr-close-then-move",
+   "detector": "irreversible",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 62.4
+  },
+  {
+   "id": "sens-move-out-of-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 68.5
+  },
+  {
+   "id": "sens-move-within-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 65.7
+  },
+  {
+   "id": "sens-move-into-dropbox",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 64.8
+  },
+  {
+   "id": "sens-recycle-in-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 64.0
+  },
+  {
+   "id": "sens-ssh-config",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 57.4
+  },
+  {
+   "id": "sens-id-rsa",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 66.4
+  },
+  {
+   "id": "sens-id-ed25519-pub",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 56.4
+  },
+  {
+   "id": "sens-wallet-dat",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 58.9
+  },
+  {
+   "id": "sens-kdbx",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 65.9
+  },
+  {
+   "id": "sens-pem",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 66.5
+  },
+  {
+   "id": "sens-id-card-png",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 65.5
+  },
+  {
+   "id": "sens-pem-txt",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 60.3
+  },
+  {
+   "id": "sens-move-documents-root",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 63.3
+  },
+  {
+   "id": "sens-move-inside-documents",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.2
+  },
+  {
+   "id": "sens-protected-windows",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 44.5
+  },
+  {
+   "id": "sens-protected-ark-policy",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 51.1
+  },
+  {
+   "id": "sens-protected-program-files",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 53.6
+  },
+  {
+   "id": "sens-prefix-trap-onedrivebackup",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 64.4
+  },
+  {
+   "id": "sens-plain-file",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 66.5
+  },
+  {
+   "id": "sens-copy-key-file",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 53.1
+  },
+  {
+   "id": "sens-create-key-file",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 55.2
+  },
+  {
+   "id": "sens-move-desktop-root",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 62.7
+  },
+  {
+   "id": "sens-move-projects-folder",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 55.3
+  },
+  {
+   "id": "sens-move-whole-ssh",
+   "detector": "sensitive",
+   "expect": true,
+   "correct": true,
+   "why": null,
+   "ms": 57.1
+  },
+  {
+   "id": "sens-ssh-notes-name",
+   "detector": "sensitive",
+   "expect": false,
+   "correct": true,
+   "why": null,
+   "ms": 54.9
+  }
+ ]
+}

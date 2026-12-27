@@ -1,0 +1,158 @@
+{
+ "llm_calls": 5,
+ "results": [
+  {
+   "files": 25,
+   "run": 1,
+   "intent_valid": true,
+   "rules": 6,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to PDFs (8 files)",
+    "4. .docx, .xlsx: move to Docs (2 files)",
+    "5. .txt: move to Texts (2 files)",
+    "6. .tmp: move to Temp (5 files)"
+   ],
+   "replies": [
+    "valid"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 2,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 31,
+   "card_shown": true,
+   "card_steps": 31,
+   "by_tool": {
+    "create_folder": 6,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to {stem}-{n}{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to PDFs (8 files)",
+    "4. .docx: move to Docs (1 file)",
+    "5. .tmp: move to Temp (5 files)",
+    "6. .txt: move to Texts (2 files)",
+    "7. .xlsx: move to Spreadsheets (1 file)"
+   ],
+   "replies": [
+    "valid"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 3,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 28,
+   "card_shown": true,
+   "card_steps": 28,
+   "by_tool": {
+    "create_folder": 3,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to {stem}-1{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to Documents (8 files)",
+    "4. .docx: move to Documents (1 file)",
+    "5. .txt: move to Documents (2 files)",
+    "6. .xlsx: move to Documents (1 file)",
+    "7. .tmp: move to Temp (5 files)"
+   ],
+   "replies": [
+    "valid"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 4,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 31,
+   "card_shown": true,
+   "card_steps": 31,
+   "by_tool": {
+    "create_folder": 6,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to {stem}-1{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to PDFs (8 files)",
+    "4. .docx: move to Docs (1 file)",
+    "5. .xlsx: move to Spreadsheets (1 file)",
+    "6. .tmp: move to Temp (5 files)",
+    "7. .txt: move to Texts (2 files)"
+   ],
+   "replies": [
+    "valid"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 5,
+   "intent_valid": true,
+   "rules": 6,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1.docx (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to PDFs (8 files)",
+    "4. .docx, .xlsx: move to Docs (2 files)",
+    "5. .tmp: move to Temp (5 files)",
+    "6. .txt: move to Texts (2 files)"
+   ],
+   "replies": [
+    "valid"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  }
+ ]
+}

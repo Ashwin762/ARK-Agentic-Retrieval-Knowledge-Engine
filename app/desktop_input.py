@@ -227,6 +227,19 @@ def _resolve_image(pid: int) -> str:
         return ""
 
 
+def _ark_own_target(element) -> tuple:
+    """Floor rule F7: refuse any element owned by one of ARK's own processes.
+    Runs after is_input_target_hard_denied(), which already refuses an
+    element whose process can't be resolved (blank image fails closed), so
+    an unreadable PID defers to that check here."""
+    from app.desktop_input_safety import is_ark_own_process
+    try:
+        pid = int(element.CurrentProcessId)
+    except Exception:
+        return False, ""
+    return is_ark_own_process(pid)
+
+
 def _owning_image(element) -> str:
     try:
         return _resolve_image(element.CurrentProcessId)
@@ -258,6 +271,83 @@ def _native_hwnd(el):
         return int(el.CurrentNativeWindowHandle)
     except Exception:
         return 0
+
+
+# ---------------------------------------------------------------------------
+# Window-specific approval binding (closes the gap where an approval for
+# invoke_ui_element/set_ui_value was bound only to an app_id -- a LOGICAL
+# app identity -- not to the specific live window instance a human actually
+# saw when approving). Reads a window's own Name (title) and ClassName,
+# the same category of top-level-window IDENTITY/STATE read already used a
+# few lines above for the deny-floor re-check (win_class) -- never a
+# field's value/content.
+# ---------------------------------------------------------------------------
+def _window_identity(window) -> dict:
+    """hwnd/title/class of one top-level window, best-effort (blank/0 on
+    any read failure rather than raising -- identity binding that can't be
+    read simply isn't added, handled by the caller)."""
+    try:
+        title = window.CurrentName or ""
+    except Exception:
+        title = ""
+    try:
+        wclass = window.CurrentClassName or ""
+    except Exception:
+        wclass = ""
+    return {"window_hwnd": _native_hwnd(window), "window_title": title, "window_class": wclass}
+
+
+def bind_window_identity_if_needed(tool_name: str, arguments: dict) -> None:
+    """
+    Called once by the agent runtime, immediately before an ASK approval is
+    created for invoke_ui_element/set_ui_value (the app_id-based tools --
+    run_ui_sequence is NOT in scope here, it already binds to one exact
+    window instance via its own signed, hwnd-bound reference tokens).
+    Mutates `arguments` IN PLACE, adding window_hwnd/window_title/
+    window_class for the one live window currently matching app_id's
+    allowlisted process image -- so the approval's action hash (computed
+    from these exact arguments by approval_manager.calculate_action_hash)
+    binds to THAT SPECIFIC WINDOW INSTANCE, not just the app's logical
+    identity. These fields also appear verbatim in the approval card's
+    existing "Inspect Action Arguments" section -- the human-readable
+    window identifier the approval is now bound to, with no separate UI
+    change needed.
+
+    No-op for any other tool. No-op (idempotent) if `arguments` already
+    carries a window_hwnd -- a step's arguments dict is reused unchanged
+    across the ASK pass and the later approved resume, so this must never
+    re-resolve and silently rebind to a DIFFERENT live window on a later
+    call.
+
+    Deliberately does NOT refuse on ambiguity (>1 window) here -- that is
+    already refused earlier and unconditionally by
+    app.tool_registry._desktop_input_action_pre_check, which runs before
+    the Permission Engine is even consulted, so an ambiguous target should
+    never reach this function in the normal flow. If it is reached anyway
+    (e.g. a second window opened in the moment between that check and
+    here), this simply adds no binding; the existing, unchanged
+    len()==0 / len()>1 checks inside _revalidate_target remain as
+    last-resort defense-in-depth, exactly as before this change.
+    """
+    if tool_name not in ("invoke_ui_element", "set_ui_value"):
+        return
+    if "window_hwnd" in arguments:
+        return
+    app_id = arguments.get("app_id")
+    if not isinstance(app_id, str) or not app_id.strip():
+        return
+    from app.input_target_apps_config import get_input_target_app
+    entry = get_input_target_app(app_id)
+    if entry is None:
+        return
+    try:
+        iuia, UIA = _uia()
+        windows = _matching_top_windows(iuia, UIA, entry["process_image"])
+    except Exception:
+        return
+    if len(windows) != 1:
+        return
+    arguments.update(_window_identity(windows[0]))
 
 
 def _resolve_window_by_hwnd(iuia, UIA, hwnd: int):
@@ -372,7 +462,8 @@ def _is_password(UIA, el) -> bool:
         return True
 
 
-def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str):
+def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str,
+                        expected_hwnd: int = None, expected_title: str = None):
     """
     THE single re-validation gate, called immediately before every action.
     Locates the live window + element fresh, runs every gate, and returns
@@ -380,6 +471,22 @@ def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str):
     TargetElementChanged on any mismatch -- never retargets, never acts on
     a fallback.
     `kind` is "invoke" or "setvalue" (selects + null-checks the pattern).
+
+    `expected_hwnd`/`expected_title`: when set (by
+    bind_window_identity_if_needed at approval time -- see its docstring),
+    this call is bound to one SPECIFIC window instance, not merely "the
+    app's process image." Closes a real gap: without this, an approval
+    created while exactly one window was open could silently re-target a
+    DIFFERENT window of the same app_id/process_image if the original
+    closed and a new one opened before execution (a replayed/consumed
+    approval landing on the wrong window), and a window that changed
+    title between approval and execution (e.g. a different file now
+    showing in the same app) went completely undetected. Both are refused
+    here as TargetWindowChanged, nothing sent. When expected_hwnd is None
+    (no caller passed a binding -- e.g. an older arguments shape, or a
+    direct test call), behavior is UNCHANGED from before this gap was
+    closed: any single live window of the app's process image is used,
+    still refusing on 0 or >1 matches exactly as before.
     """
     from app.input_target_apps_config import get_input_target_app
     from app.desktop_input_safety import is_input_target_hard_denied
@@ -394,18 +501,42 @@ def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str):
     expected_image = entry["process_image"]
 
     windows = _matching_top_windows(iuia, UIA, expected_image)
-    if len(windows) == 0:
-        raise TargetWindowChanged(
-            f"No live window owned by approved process '{expected_image}' for app '{app_id}' "
-            f"was found at action time -- it may have been closed or replaced. Nothing was sent."
-        )
-    if len(windows) > 1:
-        raise AmbiguousTarget(
-            f"{len(windows)} live windows of app '{app_id}' ('{expected_image}') are open -- the "
-            f"approval binds to the app, not a specific window, so ARK will not guess which one. "
-            f"Close the extra window(s) and try again. Nothing was sent."
-        )
-    window = windows[0]
+
+    if expected_hwnd is not None:
+        window = None
+        for w in windows:
+            if _native_hwnd(w) == expected_hwnd:
+                window = w
+                break
+        if window is None:
+            raise TargetWindowChanged(
+                f"The specific window approved for app '{app_id}' (hwnd={expected_hwnd}) is no "
+                f"longer open. It may have been closed; this approval will not be retargeted to "
+                f"a different window of the same app. Nothing was sent."
+            )
+        try:
+            live_title = window.CurrentName or ""
+        except Exception:
+            live_title = ""
+        if expected_title is not None and live_title != expected_title:
+            raise TargetWindowChanged(
+                f"The approved window's title changed since approval for app '{app_id}' "
+                f"(was {expected_title!r}, now {live_title!r}) -- refusing in case this is now a "
+                f"different document/context than what was approved. Nothing was sent."
+            )
+    else:
+        if len(windows) == 0:
+            raise TargetWindowChanged(
+                f"No live window owned by approved process '{expected_image}' for app '{app_id}' "
+                f"was found at action time -- it may have been closed or replaced. Nothing was sent."
+            )
+        if len(windows) > 1:
+            raise AmbiguousTarget(
+                f"{len(windows)} live windows of app '{app_id}' ('{expected_image}') are open -- the "
+                f"approval binds to the app, not a specific window, so ARK will not guess which one. "
+                f"Close the extra window(s) and try again. Nothing was sent."
+            )
+        window = windows[0]
 
     # set_ui_value only: refuse when the window has more than one tab. UIA
     # does not tie the resolved editor element to the VISIBLE tab, and a
@@ -438,6 +569,8 @@ def _revalidate_target(app_id: str, automation_id: str, name: str, kind: str):
 
     live_image = _owning_image(el)
     denied, reason = is_input_target_hard_denied(live_image, win_class)
+    if not denied:
+        denied, reason = _ark_own_target(el)
     if denied:
         raise TargetElementChanged(
             f"The live target in app '{app_id}' is hard-denied at action time: {reason} Nothing was sent."
@@ -587,9 +720,13 @@ def list_actionable_controls(app_id: str) -> dict:
     }
 
 
-def invoke_element(app_id: str, automation_id: str = "", name: str = "") -> dict:
-    """Invoke (press) one approved actionable element. Re-validates immediately before acting."""
-    el, pattern, identity = _revalidate_target(app_id, automation_id, name, kind="invoke")
+def invoke_element(app_id: str, automation_id: str = "", name: str = "",
+                    expected_hwnd: int = None, expected_title: str = None) -> dict:
+    """Invoke (press) one approved actionable element. Re-validates immediately before acting.
+    expected_hwnd/expected_title (from the approval's window binding, when present) pin this to
+    the one specific window instance approved -- see _revalidate_target's docstring."""
+    el, pattern, identity = _revalidate_target(app_id, automation_id, name, kind="invoke",
+                                                expected_hwnd=expected_hwnd, expected_title=expected_title)
     pattern.Invoke()
     label = identity["name"] or identity["automation_id"] or "element"
     return {
@@ -602,11 +739,15 @@ def invoke_element(app_id: str, automation_id: str = "", name: str = "") -> dict
     }
 
 
-def set_value_element(app_id: str, text: str, automation_id: str = "", name: str = "") -> dict:
-    """Replace the contents of one approved editable field. Re-validates immediately before acting."""
+def set_value_element(app_id: str, text: str, automation_id: str = "", name: str = "",
+                       expected_hwnd: int = None, expected_title: str = None) -> dict:
+    """Replace the contents of one approved editable field. Re-validates immediately before acting.
+    expected_hwnd/expected_title (from the approval's window binding, when present) pin this to
+    the one specific window instance approved -- see _revalidate_target's docstring."""
     if not isinstance(text, str):
         raise DesktopInputError("text must be a string.")
-    el, pattern, identity = _revalidate_target(app_id, automation_id, name, kind="setvalue")
+    el, pattern, identity = _revalidate_target(app_id, automation_id, name, kind="setvalue",
+                                                expected_hwnd=expected_hwnd, expected_title=expected_title)
     pattern.SetValue(text)
     label = identity["name"] or identity["automation_id"] or "field"
     return {
@@ -686,6 +827,8 @@ def _revalidate_reference(token: str, kind: str):
 
     live_image = _owning_image(el)
     denied, reason = is_input_target_hard_denied(live_image, win_class)
+    if not denied:
+        denied, reason = _ark_own_target(el)
     if denied:
         raise TargetElementChanged(f"The referenced target is hard-denied at action time: {reason} Nothing was sent.")
     if live_image != f.get("process_image"):

@@ -436,7 +436,7 @@ def test_local_agent_host_cancel_flow(permission_stack):
 # 5. Control Plane REST API & Client Tests
 # =============================================================================
 
-def test_control_plane_api_approval_endpoints(permission_stack):
+def test_control_plane_api_approval_endpoints(permission_stack, click_proof_key):
     mgr, engine, boundary, reg = permission_stack
 
     plan_data = {
@@ -502,7 +502,7 @@ def test_control_plane_api_approval_endpoints(permission_stack):
     # 5. Approve request
     r_appr = client.post(
         f"/api/v1/agent/approvals/{appr_id}/approve",
-        json={"reason": "Approved via REST API"},
+        json=click_proof_key(appr_id, "Approved via REST API"),
         headers=headers,
     )
     assert r_appr.status_code == 200

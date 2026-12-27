@@ -27,7 +27,27 @@ MAX_COMMAND_SECONDS = 7.0
 # Silence cutoff: this many consecutive seconds of low-RMS audio ends the
 # capture early (the common case -- most commands are a few seconds).
 SILENCE_DURATION_SECONDS = 0.8
-SILENCE_RMS_THRESHOLD = 150.0  # int16 RMS; empirically quiet-room noise floor is well below this
+SILENCE_RMS_THRESHOLD = 150.0  # int16 RMS; empirically quiet-room noise floor is well below this; also the ADAPTIVE floor's minimum (see calibration below)
+
+# Adaptive noise-floor calibration: the leading ~240ms of a capture (the
+# gap between the start earcon and the user actually speaking) is sampled
+# as an estimate of THIS room's ambient noise, and the silence-cutoff
+# threshold is raised above it (never below SILENCE_RMS_THRESHOLD) for the
+# rest of the capture. Fixes the real failure mode of a single fixed
+# threshold: in a noisier room, ambient noise alone can sit above 150 RMS,
+# which would make capture_bounded think speech never stops. If speech
+# starts immediately (within the calibration window), calibration never
+# completes and behavior is unchanged from the fixed threshold -- this is
+# a deliberate, safe fallback, not a bug.
+CALIBRATION_SECONDS = 0.24
+NOISE_FLOOR_MULTIPLIER = 2.0
+# If a frame DURING the calibration window is at least this loud, it is
+# almost certainly real speech starting immediately, not ambient noise --
+# calibration aborts and detection falls back to the static floor from
+# that frame on, instead of risking folding a loud speech frame into the
+# "ambient" average. Comfortably above realistic room noise (even a noisy
+# room) and comfortably below normal speech RMS at typical mic gain.
+CALIBRATION_ABORT_RMS = 2000.0
 
 
 def compute_rms(frame: np.ndarray) -> float:
@@ -48,6 +68,8 @@ def capture_bounded(
     sample_rate: int = SAMPLE_RATE,
     frame_samples: int = FRAME_SAMPLES,
     rms_threshold: float = SILENCE_RMS_THRESHOLD,
+    calibration_seconds: float = CALIBRATION_SECONDS,
+    noise_floor_multiplier: float = NOISE_FLOOR_MULTIPLIER,
 ) -> np.ndarray:
     """
     Consumes frames from `frames` (any iterable -- a generator over a real
@@ -60,19 +82,52 @@ def capture_bounded(
         on leading silence before the user starts speaking).
     Never consumes more than max_seconds worth of frames from the
     iterable, even if it is infinite (a live mic stream).
+
+    Adaptive noise floor: the leading `calibration_seconds` of frames --
+    as long as they're all still BEFORE any speech is detected -- are
+    averaged into an ambient-RMS estimate, and the silence threshold used
+    for the rest of the capture becomes max(rms_threshold, ambient_rms *
+    noise_floor_multiplier). If speech starts within that calibration
+    window, calibration never completes and `rms_threshold` alone is used
+    throughout -- the original, unconditional behavior -- which is the
+    deliberate, safe fallback for a quiet room / immediate speech.
     """
     frame_duration = frame_samples / float(sample_rate)
     max_frames = max(1, int(round(max_seconds / frame_duration)))
     silence_frames_needed = max(1, int(round(silence_seconds / frame_duration)))
+    calibration_frames_needed = max(1, int(round(calibration_seconds / frame_duration)))
 
     collected = []
     consecutive_silence = 0
     heard_speech = False
+    calibration_rms_values = []
+    effective_threshold = rms_threshold
 
     for i, frame in enumerate(frames):
         collected.append(frame)
 
-        if is_silent_frame(frame, rms_threshold):
+        if not heard_speech and len(calibration_rms_values) < calibration_frames_needed:
+            frame_rms = compute_rms(frame)
+            if frame_rms >= CALIBRATION_ABORT_RMS:
+                # Unambiguous speech during the calibration window --
+                # abort calibration, fall back to the static floor, and
+                # let this frame fall through to the normal check below
+                # (it's real speech, so it should be evaluated normally,
+                # not silently discarded as "calibration data").
+                calibration_rms_values = []
+                effective_threshold = rms_threshold
+            else:
+                # Ambient-range frame: pure calibration data, never fed
+                # into the heard_speech/silence state machine itself.
+                calibration_rms_values.append(frame_rms)
+                if len(calibration_rms_values) == calibration_frames_needed:
+                    ambient_rms = sum(calibration_rms_values) / len(calibration_rms_values)
+                    effective_threshold = max(rms_threshold, ambient_rms * noise_floor_multiplier)
+                if (i + 1) >= max_frames:
+                    break
+                continue
+
+        if is_silent_frame(frame, effective_threshold):
             if heard_speech:
                 consecutive_silence += 1
         else:

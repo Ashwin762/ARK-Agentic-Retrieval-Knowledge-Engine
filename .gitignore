@@ -6,8 +6,27 @@ venv/
 vector_store/
 uploads/
 supervisor_workdir/
+logs/
 data/
 *.faiss
 *.pkl
 node_modules/
 dist/
+# Phase 3 voice-first: wake-word model files are downloaded locally (see
+# app/voice_setup.py), never committed -- models/.gitkeep documents the
+# directory's purpose for a fresh checkout.
+models/*
+!models/.gitkeep
+!models/.gitignore
+# Phase 4 (Google Calendar + Gmail, read-only): the OAuth client secrets
+# file and any local copy of a token are never committed. The refresh
+# token itself lives only in the OS credential store (keyring), never a
+# file -- these patterns are a defensive backstop in case a client JSON
+# or a stray token file is ever placed inside the repo for local dev
+# convenience, not the primary safeguard.
+.ark/
+google_client.json
+google_token.json
+*google_token*
+# P2 installer: staging area and built installers (installer/build_installer.py)
+build/

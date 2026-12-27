@@ -1,0 +1,17 @@
+{
+  "_comment": "Apps launch_known_application may open (LOW risk, still asks; a spoken yes is accepted). Human-edited only: no code writes this file. Each entry lists candidate paths (environment variables expanded); the first existing file wins, and entries with no existing path are skipped. No arguments are ever passed. Anything not listed here goes through launch_application (CRITICAL, click to approve).",
+  "known_apps": [
+    {"id": "notepad", "label": "Notepad", "paths": ["%WINDIR%\\System32\\notepad.exe"]},
+    {"id": "calc", "label": "Calculator", "paths": ["%WINDIR%\\System32\\calc.exe"]},
+    {"id": "explorer", "label": "File Explorer", "paths": ["%WINDIR%\\explorer.exe"]},
+    {"id": "code", "label": "Visual Studio Code", "paths": [
+      "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+      "%ProgramFiles%\\Microsoft VS Code\\Code.exe"
+    ]},
+    {"id": "chrome", "label": "Google Chrome", "paths": [
+      "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+      "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
+      "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+    ]}
+  ]
+}

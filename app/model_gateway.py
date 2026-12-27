@@ -76,6 +76,13 @@ TASK_ROUTING = {
     "query_classification": (FAST,   0.0),
     "intent_routing":       (FAST,   0.0),
     "planning":             (FAST,   0.0),
+    # Explicit STRONG-tier planning for a goal app.request_complexity's
+    # zero-LLM classifier flags as multi-step/document/open-ended (see
+    # AgentRuntime._choose_planning_task_type) -- before this existed,
+    # EVERY planning call used FAST regardless of real complexity; only
+    # a raw character-length overflow ever promoted one to STRONG.
+    # Config-switchable via ARK_ADAPTIVE_TIER_ROUTING (default on).
+    "planning_complex":     (STRONG, 0.0),
     "query_rewrite":        (FAST,   0.0),
     "fact_extraction":      (FAST,   0.0),
     "answer_generation":    (STRONG, 0.3),
@@ -127,6 +134,19 @@ class BaseModelProvider(ABC):
     def describe_image(self, image_path: str, prompt: Optional[str] = None) -> str:
         """Sends an image to the vision model and returns factual description."""
         pass
+
+    def describe_image_bytes(self, image_bytes: bytes, mime_type: str = "image/png", prompt: Optional[str] = None) -> str:
+        """
+        Same as describe_image(), but takes raw image bytes directly --
+        no file is read, written, or required to exist anywhere.
+        Added for app.screen_qa's ask_about_screen tool, whose explicit
+        requirement is that a captured screenshot is NEVER saved to disk
+        at any point. Default implementation here (not abstract, so
+        existing subclasses don't need to change) raises
+        CapabilityNotSupportedError -- only providers that override this
+        (GroqProvider) actually support it.
+        """
+        raise CapabilityNotSupportedError(f"{type(self).__name__} does not support describe_image_bytes().")
 
 
 # ── Native Ollama Chat Model (LangChain BaseChatModel adapter) ───────────────
@@ -309,6 +329,9 @@ class GroqProvider(BaseModelProvider):
         return self._chat_cache[cache_key]
 
     def describe_image(self, image_path: str, prompt: Optional[str] = None) -> str:
+        # Checked in this exact order (api key, then file) to preserve
+        # describe_image's pre-existing, tested behavior -- a missing
+        # key is reported even when the path is also bad.
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
             return "Error: GROQ_API_KEY is not set. Please set GROQ_API_KEY in your .env file."
@@ -320,13 +343,21 @@ class GroqProvider(BaseModelProvider):
         if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
             return f"Error: unsupported image format '{ext}' — please use PNG, JPG, or WEBP."
 
+        mime_type = mimetypes.guess_type(image_path)[0] or "image/png"
+        with open(image_path, "rb") as f:
+            image_bytes = f.read()
+        return self.describe_image_bytes(image_bytes, mime_type=mime_type, prompt=prompt)
+
+    def describe_image_bytes(self, image_bytes: bytes, mime_type: str = "image/png", prompt: Optional[str] = None) -> str:
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            return "Error: GROQ_API_KEY is not set. Please set GROQ_API_KEY in your .env file."
+
         try:
             from groq import Groq
             client = Groq(api_key=api_key)
 
-            mime_type = mimetypes.guess_type(image_path)[0] or "image/png"
-            with open(image_path, "rb") as f:
-                b64_image = base64.b64encode(f.read()).decode("utf-8")
+            b64_image = base64.b64encode(image_bytes).decode("utf-8")
 
             default_prompt = (
                 "Describe this image in detail and factually. Cover: what objects or "
@@ -440,9 +471,18 @@ class OllamaProvider(BaseModelProvider):
         if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
             return f"Error: unsupported image format '{ext}' — please use PNG, JPG, or WEBP."
 
+        with open(image_path, "rb") as f:
+            image_bytes = f.read()
+        return self.describe_image_bytes(image_bytes, prompt=prompt)
+
+    def describe_image_bytes(self, image_bytes: bytes, mime_type: str = "image/png", prompt: Optional[str] = None) -> str:
+        if not self._vision_model:
+            raise CapabilityNotSupportedError(
+                "Ollama vision model is not configured. Set ARK_OLLAMA_VISION_MODEL (e.g. 'llama3.2-vision' or 'llava')."
+            )
+
         try:
-            with open(image_path, "rb") as f:
-                b64_image = base64.b64encode(f.read()).decode("utf-8")
+            b64_image = base64.b64encode(image_bytes).decode("utf-8")
 
             default_prompt = (
                 "Describe this image in detail and factually. Cover: what objects or "
@@ -537,6 +577,10 @@ class ModelGateway:
         provider = self.get_active_provider()
         return provider.describe_image(image_path=image_path, prompt=question)
 
+    def describe_image_bytes(self, image_bytes: bytes, mime_type: str = "image/png", question: Optional[str] = None) -> str:
+        provider = self.get_active_provider()
+        return provider.describe_image_bytes(image_bytes=image_bytes, mime_type=mime_type, prompt=question)
+
     def get_capabilities(self, provider_name: Optional[str] = None) -> Set[str]:
         return self.get_provider(provider_name).capabilities
 
@@ -568,6 +612,58 @@ def describe_image(image_path: str, question: Optional[str] = None) -> str:
     Multimodal image description using the active model provider.
     """
     return _gateway.describe_image(image_path=image_path, question=question)
+
+
+def describe_image_bytes(image_bytes: bytes, mime_type: str = "image/png", question: Optional[str] = None) -> str:
+    """
+    Same as describe_image(), but takes raw image bytes directly -- no
+    file is ever read, written, or required to exist. Used by
+    app.screen_qa's ask_about_screen tool, whose captured screenshot
+    must never touch disk.
+    """
+    return _gateway.describe_image_bytes(image_bytes=image_bytes, mime_type=mime_type, question=question)
+
+
+class _StreamedResponse:
+    """Mimics a LangChain BaseChatModel.invoke() return value's one
+    relevant attribute (.content) so callers of invoke_llm() need no
+    other change whether a response was streamed or not."""
+    def __init__(self, content: str):
+        self.content = content
+
+
+def invoke_llm(llm: BaseChatModel, messages: List[BaseMessage], on_token=None):
+    """
+    Single call site for "ask this chat model for a response, optionally
+    streaming tokens as they arrive" -- used by the latency-reduction
+    task's streaming feature (item 3) so app.chat/app.web_mode/
+    app.doc_mode don't each reimplement the same streaming-vs-invoke
+    branch. When `on_token` is None (the default -- every pre-existing
+    caller), behavior is EXACTLY llm.invoke(messages), unchanged. When
+    `on_token` is given, streams via llm.stream(messages) (LangChain's
+    standard provider-agnostic streaming interface -- ChatGroq genuinely
+    streams token-by-token, not one invoke wrapped as a single chunk),
+    calling on_token(delta) for each non-empty text delta as it arrives,
+    and returns an object whose .content is the full accumulated text --
+    same shape contract as llm.invoke()'s response, so callers never
+    need to branch on which path ran. A broken on_token callback is
+    logged and otherwise ignored, never allowed to break generation.
+    """
+    if on_token is None:
+        return llm.invoke(messages)
+
+    chunks: List[str] = []
+    for chunk in llm.stream(messages):
+        delta = chunk.content if isinstance(chunk.content, str) else ""
+        if not delta:
+            continue
+        chunks.append(delta)
+        try:
+            on_token(delta)
+        except Exception as e:
+            logger.warning(f"on_token callback failed, continuing generation: {e}")
+
+    return _StreamedResponse("".join(chunks))
 
 
 def get_active_provider() -> BaseModelProvider:

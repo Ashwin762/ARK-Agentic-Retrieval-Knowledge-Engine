@@ -1,0 +1,20 @@
+# Development-only extras. NOT shipped in the Windows installer.
+#
+#   pip install -r requirements.txt -r requirements-dev.txt
+#
+# torch / transformers via sentence-transformers: only for comparing against
+# the original embedding + re-ranking pipeline. The product runs the same
+# pinned models' official ONNX exports on ONNX Runtime (app/onnx_models.py).
+# Select the torch path explicitly with ARK_EMBEDDING_ENGINE=torch.
+# Measured on the 104-chunk / 50-question benchmark: identical Recall@5,
+# NDCG@5 and MRR for all five retrieval configurations (P2.5).
+sentence-transformers==5.4.1
+torch==2.14.0
+transformers==5.16.1
+# Test runner (also not shipped).
+pytest==9.1.1
+pytest-cov==7.1.0
+pytest-timeout==2.4.0
+# R2: random test order (shared-state leaks) and property-based tests.
+pytest-randomly==5.1.0
+hypothesis==6.177.1

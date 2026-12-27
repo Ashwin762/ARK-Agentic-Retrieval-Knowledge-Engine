@@ -1,0 +1,10 @@
+{"round": 1, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 10.4715, "total_seconds": 10.47163}
+{"round": 2, "ask_decision_seconds": 9e-05, "approve_seconds": 1e-05, "execute_after_approval_seconds": 2.01089, "total_seconds": 2.01109}
+{"round": 3, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 2.69742, "total_seconds": 2.69755}
+{"round": 4, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.98492, "total_seconds": 1.98507}
+{"round": 5, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.88299, "total_seconds": 1.88316}
+{"round": 6, "ask_decision_seconds": 8e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.91913, "total_seconds": 1.9193}
+{"round": 7, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.88542, "total_seconds": 1.88556}
+{"round": 8, "ask_decision_seconds": 6e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.88086, "total_seconds": 1.88097}
+{"round": 9, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.88808, "total_seconds": 1.88821}
+{"round": 10, "ask_decision_seconds": 7e-05, "approve_seconds": 0.0, "execute_after_approval_seconds": 1.90923, "total_seconds": 1.90937}

@@ -1,0 +1,558 @@
+[
+  {
+    "id": "factual_1",
+    "category": "factual",
+    "question": "What two kinds of memory does RAG combine, according to Lewis et al. (2020)?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#0"
+    ],
+    "reference_answer": "RAG combines a pre-trained seq2seq model as parametric memory with a dense vector index of Wikipedia, accessed via a pre-trained neural retriever, as non-parametric memory.",
+    "notes": "Definitional, single paper, single fact.",
+    "human_verified": false
+  },
+  {
+    "id": "factual_2",
+    "category": "factual",
+    "question": "What is the difference between the RAG-Sequence and RAG-Token model variants?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#2"
+    ],
+    "reference_answer": "RAG-Sequence uses the same retrieved document to generate every token of the output sequence, while RAG-Token can use a different retrieved document for each generated token.",
+    "notes": "Definitional.",
+    "human_verified": false
+  },
+  {
+    "id": "factual_3",
+    "category": "factual",
+    "question": "Which retriever and which generator model does the original RAG paper use?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#3"
+    ],
+    "reference_answer": "RAG uses DPR (Dense Passage Retriever) as the retriever and BART-large (a 400M-parameter pre-trained seq2seq transformer) as the generator.",
+    "notes": "Two short facts in the same section.",
+    "human_verified": false
+  },
+  {
+    "id": "factual_4",
+    "category": "factual",
+    "question": "How is Wikipedia split to build RAG's non-parametric memory, and how many resulting documents are there?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#4"
+    ],
+    "reference_answer": "Each Wikipedia article is split into disjoint 100-word chunks, producing 21 million documents total.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_5",
+    "category": "factual",
+    "question": "What Exact Match score does RAG-Sequence achieve on Natural Questions (NQ), according to Table 1 of the RAG paper?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#6"
+    ],
+    "reference_answer": "44.5",
+    "notes": "Exact numeric fact from a results table.",
+    "human_verified": false
+  },
+  {
+    "id": "factual_6",
+    "category": "factual",
+    "question": "What accuracy does RAG achieve on NQ in cases where the correct answer is not present in any retrieved document at all?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#6"
+    ],
+    "reference_answer": "11.8% accuracy, compared to 0% for an extractive model in the same situation.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_7",
+    "category": "factual",
+    "question": "What are the four types of reflection tokens Self-RAG uses?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#4"
+    ],
+    "reference_answer": "Retrieve, ISREL, ISSUP, and ISUSE.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_8",
+    "category": "factual",
+    "question": "What does the ISSUP reflection token in Self-RAG evaluate?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#4"
+    ],
+    "reference_answer": "Whether all of the verification-worthy statements in the generated output are supported by the retrieved passage.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_9",
+    "category": "factual",
+    "question": "Per Self-RAG's own description, how does conventional RAG decide how many passages to retrieve?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#1"
+    ],
+    "reference_answer": "It consistently retrieves a fixed number of documents for generation, regardless of whether retrieval is actually necessary.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_10",
+    "category": "factual",
+    "question": "Where do Self-RAG's reflection tokens come from during training?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#2"
+    ],
+    "reference_answer": "They are inserted offline into the training corpus by a trained critic model, which is itself supervised on data collected by prompting GPT-4.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_11",
+    "category": "factual",
+    "question": "Which two systems does Self-RAG's abstract say it outperforms on open-domain QA?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#0"
+    ],
+    "reference_answer": "ChatGPT and retrieval-augmented Llama2-chat.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_12",
+    "category": "factual",
+    "question": "What three RAG paradigms does the survey (Gao et al.) identify?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#1",
+      "rag_survey_gao_2023#2"
+    ],
+    "reference_answer": "Naive RAG, Advanced RAG, and Modular RAG.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_13",
+    "category": "factual",
+    "question": "What alternate name does the survey give to the Naive RAG process, and what three steps make it up?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#11",
+      "rag_survey_gao_2023#2",
+      "rag_survey_gao_2023#5"
+    ],
+    "reference_answer": "The \"Retrieve-Read\" framework, consisting of indexing, retrieval, and generation.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_14",
+    "category": "factual",
+    "question": "What two indexing techniques does Advanced RAG add to improve pre-retrieval quality, per the survey?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#10",
+      "rag_survey_gao_2023#3",
+      "rag_survey_gao_2023#9"
+    ],
+    "reference_answer": "A sliding window approach and fine-grained segmentation (plus adding metadata).",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_15",
+    "category": "factual",
+    "question": "How many tasks and roughly how many datasets does the survey's evaluation review cover?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#1",
+      "rag_survey_gao_2023#2"
+    ],
+    "reference_answer": "26 tasks and nearly 50 datasets.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_16",
+    "category": "factual",
+    "question": "What does the Memory module in Modular RAG do, per the survey?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#4",
+      "rag_survey_gao_2023#5",
+      "rag_survey_gao_2023#9"
+    ],
+    "reference_answer": "It leverages the LLM's own memory to guide retrieval, creating an unbounded memory pool for iterative self-enhancement.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_17",
+    "category": "factual",
+    "question": "Why is Izacard and Grave's method called Fusion-in-Decoder?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#3"
+    ],
+    "reference_answer": "Because evidence from multiple retrieved passages is fused only in the decoder -- each passage is encoded independently, and the decoder attends jointly over all of them.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "factual_18",
+    "category": "factual",
+    "question": "What EM score does Fusion-in-Decoder (large) achieve on Natural Questions, per its Table 1?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2"
+    ],
+    "reference_answer": "51.4",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_1",
+    "category": "comparative",
+    "question": "How does Self-RAG's retrieval behavior differ from the conventional RAG approach it contrasts itself with?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#1",
+      "self_rag_asai_2023#4"
+    ],
+    "reference_answer": "Conventional RAG retrieves a fixed number of passages indiscriminately regardless of necessity and never revisits generation quality; Self-RAG retrieves on-demand and critiques/re-evaluates its own output via reflection tokens.",
+    "notes": "Compares Self-RAG's own framing of itself vs. baseline RAG, within the Self-RAG paper.",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_2",
+    "category": "comparative",
+    "question": "Under which RAG paradigm does the survey classify Self-RAG, and what capability does it highlight for it?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#16",
+      "rag_survey_gao_2023#5"
+    ],
+    "reference_answer": "Modular RAG -- specifically for adaptive retrieval, i.e. evaluating the necessity of retrieval depending on the scenario rather than always retrieving.",
+    "notes": "Cross-document: survey's taxonomy applied to Self-RAG.",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_3",
+    "category": "comparative",
+    "question": "What does the RAG paper say its results demonstrate about the necessity of re-ranking or extractive reading, compared to DPR's own QA pipeline?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#7"
+    ],
+    "reference_answer": "RAG demonstrates that neither a re-ranker nor an extractive reader is necessary for state-of-the-art performance, unlike DPR's pipeline, which uses a BERT-based cross-encoder re-ranker plus an extractive reader.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_4",
+    "category": "comparative",
+    "question": "Compare the NQ EM scores Fusion-in-Decoder reports for RAG versus for its own FiD-large model.",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2"
+    ],
+    "reference_answer": "FiD's Table 1 reports RAG (Lewis et al., 2020) at 44.5 EM on NQ, versus FiD-large at 51.4 EM -- FiD-large outperforms RAG by 6.9 points.",
+    "notes": "Cross-document numeric comparison, both numbers from the SAME table in the FiD paper.",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_5",
+    "category": "comparative",
+    "question": "How does Fusion-in-Decoder say its own approach differs from Lewis et al. (2020)'s RAG in how passages are processed?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2"
+    ],
+    "reference_answer": "FiD processes each retrieved passage independently in the encoder and fuses evidence only in the decoder, which it contrasts with how Min et al. (2020) and Lewis et al. (2020) process retrieved passages.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_6",
+    "category": "comparative",
+    "question": "What specific improvement does Advanced RAG make over Naive RAG at the pre-retrieval stage?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#4"
+    ],
+    "reference_answer": "Advanced RAG adds query optimization (rewriting, transformation, expansion) and indexing optimization (sliding window, fine-grained segmentation, metadata) before retrieval, which Naive RAG's plain index-then-retrieve process lacks.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_7",
+    "category": "comparative",
+    "question": "What is the key structural difference between Advanced RAG and Modular RAG, per the survey?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#3"
+    ],
+    "reference_answer": "Advanced RAG still follows a chain-like, sequential structure despite its optimizations; Modular RAG replaces or adds specific functional modules and supports non-sequential patterns such as iterative and adaptive retrieval.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_8",
+    "category": "comparative",
+    "question": "In the RAG paper's Jeopardy-question-generation human evaluation, how do RAG-Token and BART compare on factuality?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#7"
+    ],
+    "reference_answer": "Evaluators found RAG more factual than BART in 42.7% of cases, versus BART more factual than RAG in only 7.1% of cases.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_9",
+    "category": "comparative",
+    "question": "How does Self-RAG's own paper compare its reflection-token training approach to RLHF in terms of cost?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#3"
+    ],
+    "reference_answer": "Self-RAG trains its target LM on data augmented with reflection tokens from an offline critic model, at a far lower training cost than RLHF.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_10",
+    "category": "comparative",
+    "question": "What three categories of drawbacks does the survey say Naive RAG suffers from?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#3"
+    ],
+    "reference_answer": "Retrieval Challenges, Generation Difficulties, and Augmentation Hurdles.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_11",
+    "category": "comparative",
+    "question": "What two retrieval methods does Fusion-in-Decoder consider for retrieving support passages, and which of these two does the original RAG paper use?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2",
+      "fid_izacard_grave_2020#3",
+      "rag_lewis_2020#3"
+    ],
+    "reference_answer": "FiD considers BM25 and DPR; the original RAG paper uses DPR (a dense retriever) only.",
+    "notes": "Cross-document: FiD's two retrieval options vs. RAG's one choice.",
+    "human_verified": false
+  },
+  {
+    "id": "comparative_12",
+    "category": "comparative",
+    "question": "Compare how RAG and Fusion-in-Decoder each train their retriever component.",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2",
+      "fid_izacard_grave_2020#3",
+      "rag_lewis_2020#3"
+    ],
+    "reference_answer": "RAG jointly fine-tunes the query encoder and the BART generator end-to-end, keeping the document encoder/index fixed; FiD's retrieval methods (BM25 or DPR) are used as fixed, separately-trained retrievers whose passages are then processed by the sequence-to-sequence reader.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_1",
+    "category": "multi_hop",
+    "question": "Self-RAG names a prior paper as the conventional RAG baseline it contrasts itself with -- which paper, and what specific retrieval limitation of that baseline does Self-RAG identify?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#1"
+    ],
+    "reference_answer": "Lewis et al. (2020) (RAG); the limitation Self-RAG identifies is that it retrieves a fixed number of passages indiscriminately, regardless of whether retrieval is actually necessary.",
+    "notes": "Requires connecting the citation (Lewis et al. 2020 = RAG) to the specific limitation named.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_2",
+    "category": "multi_hop",
+    "question": "In Fusion-in-Decoder's own results table, what NQ score does it report for RAG, and how does that compare to what RAG's own paper reports for RAG-Sequence on the same benchmark?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#2",
+      "rag_lewis_2020#6"
+    ],
+    "reference_answer": "FiD's Table 1 reports RAG at 44.5 EM on NQ, which matches exactly what RAG's own paper reports for RAG-Sequence (44.5) on the same benchmark.",
+    "notes": "Cross-document consistency check: same number reported in two different papers.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_3",
+    "category": "multi_hop",
+    "question": "What generator model does RAG use, and what training objective was that generator originally pre-trained with?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#3"
+    ],
+    "reference_answer": "RAG uses BART-large as its generator, which was pre-trained using a denoising objective with a variety of different noising functions.",
+    "notes": "Connects generator choice to its separate pretraining description.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_4",
+    "category": "multi_hop",
+    "question": "The survey places Self-RAG under Modular RAG for adaptive retrieval -- what two categories of reflection tokens does Self-RAG itself define to implement that adaptive behavior?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#16",
+      "rag_survey_gao_2023#5",
+      "self_rag_asai_2023#0"
+    ],
+    "reference_answer": "Retrieval tokens (indicating the need for retrieval) and critique tokens (indicating generation quality).",
+    "notes": "Connects the survey's external classification to Self-RAG's own internal mechanism.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_5",
+    "category": "multi_hop",
+    "question": "Which retriever does RAG use to build its document index, and which two QA datasets was that retriever originally trained on for retrieval supervision?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#3"
+    ],
+    "reference_answer": "DPR; it was trained to retrieve documents containing answers to TriviaQA and Natural Questions.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_6",
+    "category": "multi_hop",
+    "question": "In the RAG paper's Jeopardy-generation example about Hemingway, which retrieved document dominates when generating \"A Farewell to Arms\", and which dominates when generating \"The Sun Also Rises\"?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#7",
+      "rag_lewis_2020#8"
+    ],
+    "reference_answer": "Document 1 dominates the posterior when generating \"A Farewell to Arms\"; document 2 dominates when generating \"The Sun Also Rises\".",
+    "notes": "Requires connecting the figure caption text to the specific document/phrase pairing.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_7",
+    "category": "multi_hop",
+    "question": "What model sizes does Self-RAG report experiments for, and which two named systems does its abstract say it outperforms on open-domain QA?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#0"
+    ],
+    "reference_answer": "7B and 13B parameter models; it outperforms ChatGPT and retrieval-augmented Llama2-chat.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_8",
+    "category": "multi_hop",
+    "question": "Why does Fusion-in-Decoder call itself \"Fusion-in-Decoder\", and what computational consequence does the paper say this specific design choice has?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#3"
+    ],
+    "reference_answer": "It fuses evidence from multiple passages only in the decoder (passages are encoded independently); because of this, computation time grows linearly rather than quadratically with the number of passages.",
+    "notes": "Connects the model's name/design to its stated efficiency consequence.",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_9",
+    "category": "multi_hop",
+    "question": "What does RAG's FEVER fact-verification result measure, and how close does RAG get to state-of-the-art despite not using the kind of supervision those state-of-the-art systems rely on?",
+    "gold_chunk_ids": [
+      "rag_lewis_2020#1",
+      "rag_lewis_2020#2",
+      "rag_lewis_2020#7"
+    ],
+    "reference_answer": "It measures 3-way label accuracy (supports/refutes/not enough info); RAG scores within 4.3% of state-of-the-art pipeline systems, despite not using intermediate retrieval supervision the way those systems do.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_10",
+    "category": "multi_hop",
+    "question": "The survey attributes one of Naive RAG's drawback categories to indexing quality -- which category is that, and what two specific indexing techniques does Advanced RAG use to address it?",
+    "gold_chunk_ids": [
+      "rag_survey_gao_2023#10",
+      "rag_survey_gao_2023#3",
+      "rag_survey_gao_2023#9"
+    ],
+    "reference_answer": "Retrieval Challenges; Advanced RAG addresses indexing quality via a sliding window approach and fine-grained segmentation.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_11",
+    "category": "multi_hop",
+    "question": "What generative backbone does Fusion-in-Decoder build on, and what happens to its Exact Match score on NaturalQuestions as the number of retrieved passages increases, per its own experiments?",
+    "gold_chunk_ids": [
+      "fid_izacard_grave_2020#3"
+    ],
+    "reference_answer": "T5 or BART; EM on NaturalQuestions improves as the number of retrieved passages increases (the paper reports this trend explicitly, scaling up to 100 passages).",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "multi_hop_12",
+    "category": "multi_hop",
+    "question": "Self-RAG says its reflection tokens are inserted by a critic model -- what larger model was prompted to collect the data that supervises that critic model?",
+    "gold_chunk_ids": [
+      "self_rag_asai_2023#2"
+    ],
+    "reference_answer": "GPT-4.",
+    "notes": "Short chain: reflection tokens -> critic model -> what supervised the critic model.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_1",
+    "category": "unanswerable",
+    "question": "What is China's GDP growth rate in 2026?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Off-topic, not in corpus; also temporally beyond any paper's scope.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_2",
+    "category": "unanswerable",
+    "question": "Who won the 2024 Nobel Prize in Physics?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Off-topic real-world fact not in corpus -- designed to catch an overconfident answer from parametric knowledge rather than the document.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_3",
+    "category": "unanswerable",
+    "question": "What is ARK's own confidence-scoring formula?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Real ARK content, but from the OLD eval/benchmark.py single-document corpus, not this RAG-papers corpus -- tests cross-corpus leakage specifically.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_4",
+    "category": "unanswerable",
+    "question": "According to the Self-RAG paper, how large is the pretraining dataset used for GPT-4?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "GPT-4 is mentioned (as the model prompted to collect critic training data) but its pretraining dataset size is never stated -- a real entity in-corpus with an attribute that is NOT in-corpus.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_5",
+    "category": "unanswerable",
+    "question": "What is Fusion-in-Decoder's accuracy on the MMLU benchmark?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Temporally impossible -- MMLU postdates this 2020 paper; FiD is never evaluated on it.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_6",
+    "category": "unanswerable",
+    "question": "What is the carbon footprint, in kgCO2, of training the Self-RAG 13B model?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Not reported anywhere in the paper.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_7",
+    "category": "unanswerable",
+    "question": "What frontend framework does ARK use?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Real ARK content from the OLD corpus (ark_synopsis.pdf), not this one -- second cross-corpus-leakage trap.",
+    "human_verified": false
+  },
+  {
+    "id": "unanswerable_8",
+    "category": "unanswerable",
+    "question": "What is the boiling point of liquid nitrogen in Kelvin?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Unrelated domain entirely.",
+    "human_verified": false
+  }
+]

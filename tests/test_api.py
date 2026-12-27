@@ -178,7 +178,7 @@ def test_chat_endpoint_error_handling():
 
 
 def test_chat_stream_endpoint_emits_progress_and_complete_events():
-    def mock_route_and_execute(user_input, uploaded_file_path=None, on_progress=None, conversation_history=None):
+    def mock_route_and_execute(user_input, uploaded_file_path=None, on_progress=None, conversation_history=None, on_token=None):
         if on_progress:
             on_progress("Routing", "document_qa — question about doc")
             on_progress("Retrieval", "Retrieving relevant chunks")

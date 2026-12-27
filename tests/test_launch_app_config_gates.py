@@ -131,3 +131,65 @@ def test_launch_application_pre_permission_check_missing_app_id_is_not_a_hard_de
         hard_denied, reason = tool.definition.pre_permission_check(bad_args)
         assert hard_denied is False, f"expected no hard denial for {bad_args!r}, got reason={reason!r}"
         assert reason == ""
+
+
+def test_launch_and_input_deny_floors_cannot_drift_apart():
+    """
+    Regression test for a real gap: the launch-time floor
+    (app.desktop_launch_safety) was once missing regedit.exe and mmc.exe,
+    which the input-time floor (app.desktop_input_safety) already denied.
+    Both floors now derive from the ONE shared
+    HARD_DENY_EXECUTABLE_BASENAMES set -- this test fails the moment that
+    stops being true, either because the import is removed or because a
+    future edit adds a name to one floor's own checker function without
+    going through the shared set.
+    """
+    from app.desktop_launch_safety import HARD_DENY_EXECUTABLE_BASENAMES, is_executable_hard_denied
+    from app.desktop_input_safety import DENIED_PROCESS_IMAGES, is_input_target_hard_denied
+
+    assert HARD_DENY_EXECUTABLE_BASENAMES, "the shared denylist must not be empty"
+    assert HARD_DENY_EXECUTABLE_BASENAMES.issubset(DENIED_PROCESS_IMAGES), (
+        "every name the launch floor hard-denies must also be hard-denied by the input floor -- "
+        "DENIED_PROCESS_IMAGES is no longer built as a superset of the shared set"
+    )
+
+    for name in sorted(HARD_DENY_EXECUTABLE_BASENAMES):
+        launch_denied, launch_reason = is_executable_hard_denied(f"C:\\Somewhere\\{name}")
+        assert launch_denied is True, f"launch floor stopped denying '{name}' even though it is in the shared set"
+        assert name in launch_reason.lower()
+
+        input_denied, input_reason = is_input_target_hard_denied(name)
+        assert input_denied is True, f"input floor stopped denying '{name}' even though it is in the shared set"
+        assert name in input_reason.lower()
+
+
+@pytest.mark.parametrize("name", [
+    "regedit.exe", "mmc.exe", "taskmgr.exe", "systemsettings.exe",
+    "consent.exe", "lsass.exe", "userinit.exe", "winlogon.exe",
+    "cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe",
+    "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
+    "regsvr32.exe", "msiexec.exe", "psexec.exe", "reg.exe",
+])
+def test_every_shell_class_name_is_refused_regardless_of_config(name, isolated_allowlist):
+    """
+    'Shell-class' here means: an executable identity that hands out a
+    command shell, registry/privilege surface, or arbitrary further
+    execution. Even if a human mistakenly allowlists one of these under
+    a fresh app_id, launch_application() must still refuse it -- proven
+    here with a REAL poisoned allowlist entry per name, not just a check
+    against the raw set.
+    """
+    from app import launchable_apps_config
+    from app.launch_app import launch_application
+
+    poisoned_id = f"poisoned_{name.replace('.', '_')}"
+    entry = {"id": poisoned_id, "label": "poisoned", "path": f"C:\\Windows\\System32\\{name}", "added_at": "2026-09-27T00:00:00Z"}
+    real_get = launchable_apps_config.get_launchable_app
+    launchable_apps_config.get_launchable_app = lambda app_id, _e=entry: dict(_e) if app_id == _e["id"] else real_get(app_id)
+    try:
+        result = launch_application(poisoned_id)
+    finally:
+        launchable_apps_config.get_launchable_app = real_get
+
+    assert result["success"] is False, f"expected '{name}' to be hard-denied even via a poisoned allowlist entry"
+    assert name in result["error"].lower()

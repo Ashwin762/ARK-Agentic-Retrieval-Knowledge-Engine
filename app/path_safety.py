@@ -91,6 +91,33 @@ def _candidate_hard_denied_roots() -> list:
     # ARK's own known secret file.
     roots.append(os.path.join(REPO_ROOT, ".env"))
 
+    # Floor rule F6 (docs/proposal_system_control.md section 3): no agent
+    # tool may read or write ARK's own policy, settings, allowlists, audit
+    # log, code or install folder -- otherwise a file tool could loosen
+    # ARK's own permissions. Plus the Startup folder, so nothing can make
+    # itself run at sign-in (the all-users one is under ProgramData above).
+    roots.extend(ark_protected_roots(home))
+
+    return roots
+
+
+def ark_protected_roots(home: str = None) -> list:
+    home = home or os.path.expanduser("~")
+    roots = [
+        os.path.join(home, ".ark"),                      # policy.json, settings, routines, runtime files
+        os.path.join(REPO_ROOT, "config"),               # allowlists, watched folders, known apps
+        os.path.join(REPO_ROOT, "vector_store"),         # activity (audit) log, indexes, memory
+        os.path.join(REPO_ROOT, "app"),                  # ARK's own code
+        os.path.join(REPO_ROOT, "api"),
+        os.path.join(REPO_ROOT, "ark"),
+        os.path.join(REPO_ROOT, "electron"),
+        os.path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup"),
+    ]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        roots.append(os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"))
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    roots.append(os.path.join(local, "ARK"))             # the installed app (python, window, models, app)
     return roots
 
 

@@ -1,7 +1,10 @@
 streamlit==1.57.0
 faiss-cpu==1.13.2
 rank_bm25==0.2.2
-sentence-transformers==5.4.1
+# Embeddings + re-ranking run on ONNX Runtime (onnxruntime, pinned below) with
+# the `tokenizers` package (pulled in by faster-whisper): app/onnx_models.py.
+# torch / transformers / sentence-transformers are dev-only: requirements-dev.txt.
+tokenizers==0.23.2
 langchain_groq==1.1.2
 langchain_core==1.3.2
 pypdf==6.10.2
@@ -41,13 +44,53 @@ scipy==1.18.1; sys_platform == 'win32'
 scikit-learn==1.9.0; sys_platform == 'win32'
 sounddevice==0.5.6; sys_platform == 'win32'
 pyttsx3==2.99; sys_platform == 'win32'
+# Phase 3 (voice-first): offline fallback keyword spotter for "hey ark"
+# (restricted grammar, see app/voice_wake_vosk.py) -- selectable by config
+# alongside openwakeword, never a replacement for it by default. Does NOT
+# download a model file itself; see SETUP.md for the one-time model
+# download step (same "explicit, announced, one-time" posture as
+# app.voice_setup's openwakeword models).
+vosk==0.3.45; sys_platform == 'win32'
+# Phase 3 (voice-first): optional LOCAL speech-to-text provider (faster-
+# whisper, CTranslate2-based Whisper inference) so a voice command can be
+# transcribed without sending audio to Groq -- see app/voice_stt_local.py.
+# Off by default (ARK_VOICE_STT_PROVIDER unset/"groq"); model files are
+# downloaded lazily on first real use of the "local" provider, not at
+# import time, and never silently.
+faster-whisper==1.2.1; sys_platform == 'win32'
+# Windows tray assistant (python -m ark): tray icon (pystray, LGPLv3).
+pystray==0.19.5; sys_platform == 'win32'
+# Default assistant voice (ARK_TTS_ENGINE=winrt): Windows.Media.SpeechSynthesis
+# through the MIT-licensed pywinrt projections. Uses the voices built into
+# Windows; nothing is downloaded.
+# Piper (piper-tts) is GPL-3.0-or-later and NOT supported for distribution,
+# so it is no longer installed by default. For a local experiment only:
+#   pip install piper-tts==1.9.1   and set ARK_TTS_ENGINE=piper + ARK_PIPER_VOICE.
+winrt-runtime==4.2.1; sys_platform == 'win32'
+winrt-Windows.Foundation==4!10.0.28000.3231; sys_platform == 'win32'
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231; sys_platform == 'win32'
+winrt-Windows.Media.SpeechSynthesis==4!10.0.28000.3231; sys_platform == 'win32'
+winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == 'win32'
+# S2 system settings: Wi-Fi / Bluetooth radio on-off (Windows.Devices.Radios).
+winrt-Windows.Devices.Radios==4!10.0.28000.3231; sys_platform == 'win32'
 groq==0.37.1
+# Test runner: requirements-dev.txt
 pandas==3.0.5
 tabulate==0.10.0
-pytest==9.1.1
-pytest-cov==7.1.0
-pytest-timeout==2.4.0
 fastapi>=0.115.0
 uvicorn>=0.30.0
 python-multipart>=0.0.12
+# Phase 4 (Google Calendar + Gmail, read-only): OAuth 2.0 desktop flow
+# with PKCE (google-auth-oauthlib's InstalledAppFlow autogenerates a
+# code_verifier by default -- confirmed by reading its real source, not
+# assumed), token refresh (google-auth), and the Calendar/Gmail REST
+# clients (google-api-python-client). Off by default (ARK_ALLOW_GOOGLE
+# unset) -- see app/google_config.py.
+google-auth==2.63.1
+google-auth-oauthlib==1.5.0
+google-api-python-client==2.202.0
+# Refresh-token storage: real OS credential store (Windows Credential
+# Manager via WinVaultKeyring, confirmed live -- DPAPI-backed under the
+# hood), never the repo or a JSON file. See app/google_oauth.py.
+keyring==25.7.0
 

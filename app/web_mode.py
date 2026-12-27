@@ -1,7 +1,9 @@
+from typing import Callable, Optional
+
 import requests
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.evaluator import evaluate_answer
-from app.model_gateway import get_llm
+from app.model_gateway import get_llm, invoke_llm
 from dotenv import load_dotenv
 import os
 
@@ -42,9 +44,13 @@ def web_search(query: str, num_results: int = 5) -> list:
         print(f"Web search error: {e}")
         return []
 
-def ask_web(question: str) -> dict:
+def ask_web(question: str, on_token: Optional[Callable[[str], None]] = None) -> dict:
     """
-    Answer a question using live web search results
+    Answer a question using live web search results.
+
+    on_token (optional): see app.model_gateway.invoke_llm -- streams the
+    answer-generation call's text deltas as they arrive. None (default)
+    is unchanged, blocking behavior.
     """
     print(f"Searching web for: {question}")
     
@@ -89,7 +95,7 @@ and mention the sources used:"""
     ]
     
     llm = get_llm("answer_generation", text_length=len(context) + len(question), temperature=0.3)
-    response = llm.invoke(messages)
+    response = invoke_llm(llm, messages, on_token=on_token)
 
     # Score the answer for real using ARK's evaluator (faithfulness/relevance/completeness)
     eval_result = evaluate_answer(question, response.content, context)

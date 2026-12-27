@@ -115,6 +115,7 @@ def test_medium_approval_does_use_spoken_consent_machinery(monkeypatch):
     monkeypatch.setattr(vc, "get_approval", lambda base_url, aid: _make_approval("medium"))
     monkeypatch.setattr(vc.voice_tts, "speak", lambda *a, **k: None)
     monkeypatch.setattr(vc.voice_tts, "play_acknowledgment_chime", lambda *a, **k: None)
+    monkeypatch.setattr(vc.voice_tts, "play_stop_listening_chime", lambda *a, **k: None)
     monkeypatch.setattr(vc.voice_capture, "record_bounded_command", lambda *a, **k: np.zeros(1600, dtype=np.int16))
     monkeypatch.setattr(vc, "_save_temp_wav", lambda audio: "fake.wav")
     monkeypatch.setattr(vc, "_cleanup_temp_wav", lambda path: None)

@@ -1,0 +1,236 @@
+{
+ "llm_calls": 10,
+ "budget": 10,
+ "goal": "clean up the test folder and show me two options",
+ "both_valid": 6,
+ "one_valid": 0,
+ "none_valid": 4,
+ "results": [
+  {
+   "files": 25,
+   "run": 1,
+   "valid": 0,
+   "verdict": "none",
+   "intents_differ": null,
+   "expanded": [],
+   "steps": [],
+   "differences": 0,
+   "card": null,
+   "llm_calls": 1,
+   "failures": [
+    "the reply must be {\"branches\": [intent, intent]}",
+    "status failed: The organising rules were rejected (the reply must be {\"branches\": [intent, intent]}), so nothing was planned and nothing was changed."
+   ],
+   "summaries": [],
+   "raw_head": "{\"branches\":[{\"summary\":\"Organize by file type: move each extension into its own folder, recycle temporary files.\",\"rules\":[{\"match\":{\"extension\":[\".docx\"]},\"action\":\"move\",\"target\":\"Docs\"},{\"match\":{",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 2,
+   "valid": 0,
+   "verdict": "none",
+   "intents_differ": null,
+   "expanded": [],
+   "steps": [],
+   "differences": 0,
+   "card": null,
+   "llm_calls": 1,
+   "failures": [
+    "the reply must be {\"branches\": [intent, intent]}",
+    "status failed: The organising rules were rejected (the reply must be {\"branches\": [intent, intent]}), so nothing was planned and nothing was changed."
+   ],
+   "summaries": [],
+   "raw_head": "{\"branches\":[{\"summary\":\"Organize by file type\",\"rules\":[{\"match\":{},\"action\":\"create_folder\",\"target\":\"pdf\"},{\"match\":{},\"action\":\"create_folder\",\"target\":\"docx\"},{\"match\":{},\"action\":\"create_folder\"",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 3,
+   "valid": 0,
+   "verdict": "none",
+   "intents_differ": null,
+   "expanded": [],
+   "steps": [],
+   "differences": 0,
+   "card": null,
+   "llm_calls": 1,
+   "failures": [
+    "the reply must be {\"branches\": [intent, intent]}",
+    "status failed: The organising rules were rejected (the reply must be {\"branches\": [intent, intent]}), so nothing was planned and nothing was changed."
+   ],
+   "summaries": [],
+   "raw_head": "",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 4,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    31,
+    28
+   ],
+   "differences": 6,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Organize by file type into subfolders",
+    "Keep only important docs, recycle temp and txt, organize images and spreadsheets"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 5,
+   "valid": 0,
+   "verdict": "none",
+   "intents_differ": null,
+   "expanded": [],
+   "steps": [],
+   "differences": 0,
+   "card": null,
+   "llm_calls": 1,
+   "failures": [
+    "the reply must be {\"branches\": [intent, intent]}",
+    "status failed: The organising rules were rejected (the reply must be {\"branches\": [intent, intent]}), so nothing was planned and nothing was changed."
+   ],
+   "summaries": [],
+   "raw_head": "",
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 1,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    63,
+    61
+   ],
+   "differences": 4,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type and recycle unwanted files",
+    "Standardize invoice names, separate recent vs. old, and recycle duplicates/temp "
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 2,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    67,
+    68
+   ],
+   "differences": 7,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type, recycle exact duplicates",
+    "Organize by purpose and age, recycle old temp files and duplicates"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 3,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    67,
+    68
+   ],
+   "differences": 7,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type",
+    "Organize by purpose/project"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 4,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    67,
+    68
+   ],
+   "differences": 6,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type and recycle duplicates",
+    "Organize by content categories and clean old temp files"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 5,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    66,
+    67
+   ],
+   "differences": 6,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type, recycle duplicates and temporary files",
+    "Group by purpose and age, keep duplicates with renamed copies"
+   ],
+   "folder_unchanged": true
+  }
+ ]
+}

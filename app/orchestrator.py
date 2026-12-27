@@ -147,12 +147,20 @@ Respond with ONLY valid JSON, no other text, in exactly this format:
 
 
 def route_and_execute(user_input: str, uploaded_file_path: str = None, on_progress=None,
-                       conversation_history: list = None) -> dict:
+                       conversation_history: list = None, on_token=None) -> dict:
     """
     Classifies user_input (+ uploaded_file_path + recent conversation
     history) and dispatches to the matching existing capability,
     forwarding on_progress to whichever underlying function supports it
     (document_qa, data_task).
+
+    on_token (optional): forwarded to whichever category has a single,
+    final, user-facing text-generation call worth streaming --
+    general_chat, web_search, and document_qa's first generation attempt
+    (see app.chat.chat / app.web_mode.ask_web / app.doc_mode.ask_document
+    for the exact streaming scope and why). Silently unused for every
+    other category (image/code/data/audio) -- none of those produce one
+    streamable final-answer completion the same way.
 
     conversation_history is a list of {"role", "content", "category"}
     dicts (oldest first); only the last HISTORY_MESSAGE_CAP entries are
@@ -186,11 +194,11 @@ def route_and_execute(user_input: str, uploaded_file_path: str = None, on_progre
                 _notify(on_progress, "Done", category)
                 return {"category": category, "routing_reason": reason, "result": result}
         question = _augment_with_history(user_input, history_block)
-        result = ask_document(question, on_progress=on_progress)
+        result = ask_document(question, on_progress=on_progress, on_token=on_token)
 
     elif category == "web_search":
         _notify(on_progress, "Searching Web", "")
-        result = ask_web(user_input)
+        result = ask_web(user_input, on_token=on_token)
 
     elif category == "image_analysis":
         if not uploaded_file_path:
@@ -232,7 +240,7 @@ def route_and_execute(user_input: str, uploaded_file_path: str = None, on_progre
     else:  # general_chat
         _notify(on_progress, "Thinking", "")
         message = _augment_with_history(user_input, history_block)
-        result = chat(message)
+        result = chat(message, on_token=on_token)
 
     _notify(on_progress, "Done", category)
 

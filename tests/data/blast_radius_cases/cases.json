@@ -1,0 +1,2107 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "id": "lnk-local-desktop",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ],
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "lnk-local-startmenu-sub",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "startmenu/Programs/Office/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ],
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "lnk-local-recent",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "recent/budget.xlsx.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-local-quicklaunch",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "quicklaunch/User Pinned/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-in-affected-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "work/Budget shortcut.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-relative-only",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "relative"
+    }
+   ]
+  },
+  {
+   "id": "lnk-env-block",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "env"
+    }
+   ]
+  },
+  {
+   "id": "lnk-winshell-real",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "winshell"
+    }
+   ]
+  },
+  {
+   "id": "lnk-file-inside-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/Reports",
+     "dst": "work/Old/Reports"
+    }
+   ],
+   "files": {
+    "work/Reports/q1.pdf": 900,
+    "work/Reports/q2.pdf": 950
+   },
+   "links": [
+    {
+     "at": "desktop/Q1.lnk",
+     "target": "work/Reports/q1.pdf",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-to-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/Reports",
+     "dst": "work/Old/Reports"
+    }
+   ],
+   "files": {
+    "work/Reports/q1.pdf": 900
+   },
+   "links": [
+    {
+     "at": "desktop/Reports.lnk",
+     "target": "work/Reports",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-to-recycled-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-to-renamed-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "rename",
+     "src": "work/budget.xlsx",
+     "dst": "work/budget-2026.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-unc-target-moved",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "\\\\fileserver\\team\\docs\\plan.docx",
+     "dst": "\\\\fileserver\\team\\old\\plan.docx"
+    }
+   ],
+   "links": [
+    {
+     "at": "desktop/Plan.lnk",
+     "target": "\\\\fileserver\\team\\docs\\plan.docx",
+     "form": "unc"
+    }
+   ]
+  },
+  {
+   "id": "lnk-unc-target-untouched",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Plan.lnk",
+     "target": "\\\\fileserver\\team\\docs\\plan.docx",
+     "form": "unc"
+    }
+   ]
+  },
+  {
+   "id": "lnk-already-broken",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Gone.lnk",
+     "target": "work/long-gone.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-unrelated-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096,
+    "work/other.txt": 10
+   },
+   "links": [
+    {
+     "at": "desktop/Other.lnk",
+     "target": "work/other.txt",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-prefix-trap-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096,
+    "work/budget.xlsx.bak": 10
+   },
+   "links": [
+    {
+     "at": "desktop/Bak.lnk",
+     "target": "work/budget.xlsx.bak",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-prefix-trap-folder",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/Docs",
+     "dst": "work/Old/Docs"
+    }
+   ],
+   "files": {
+    "work/Docs/a.txt": 5,
+    "work/Docs2/a.txt": 5
+   },
+   "links": [
+    {
+     "at": "desktop/A.lnk",
+     "target": "work/Docs2/a.txt",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-to-copied-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "copy",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-corrupt-file",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Broken.lnk",
+     "target": "work/budget.xlsx",
+     "form": "corrupt"
+    }
+   ]
+  },
+  {
+   "id": "lnk-uppercase-target",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "WORK/BUDGET.XLSX",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-winshell-broken-unrelated",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Gone.lnk",
+     "target": "work/never-there.txt",
+     "form": "winshell"
+    }
+   ]
+  },
+  {
+   "id": "lnk-two-links-same-file",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    },
+    {
+     "at": "startmenu/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ],
+   "expect_count": 2
+  },
+  {
+   "id": "lnk-to-file-plan-creates",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "create_file",
+     "path": "work/new.txt",
+     "size": 4
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/New.lnk",
+     "target": "work/new.txt",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-to-parent-folder",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/Work.lnk",
+     "target": "work",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-winshell-moved-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/Reports",
+     "dst": "work/Old/Reports"
+    }
+   ],
+   "files": {
+    "work/Reports/q1.pdf": 900
+   },
+   "links": [
+    {
+     "at": "desktop/Reports.lnk",
+     "target": "work/Reports",
+     "form": "winshell"
+    }
+   ]
+  },
+  {
+   "id": "lnk-relative-in-affected-folder",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "work/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "relative"
+    }
+   ]
+  },
+  {
+   "id": "lnk-env-unrelated",
+   "detector": "shortcuts",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096,
+    "work/other.txt": 10
+   },
+   "links": [
+    {
+     "at": "desktop/Other.lnk",
+     "target": "work/other.txt",
+     "form": "env"
+    }
+   ]
+  },
+  {
+   "id": "lnk-public-desktop",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "publicdesktop/Budget.lnk",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "lnk-uppercase-extension",
+   "detector": "shortcuts",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/budget.xlsx",
+     "dst": "work/Archive/budget.xlsx"
+    }
+   ],
+   "files": {
+    "work/budget.xlsx": 4096
+   },
+   "links": [
+    {
+     "at": "desktop/BUDGET.LNK",
+     "target": "work/budget.xlsx",
+     "form": "local"
+    }
+   ]
+  },
+  {
+   "id": "open-move-held",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/a.txt",
+     "dst": "@held/out/a.txt"
+    }
+   ],
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "open-move-held-share-delete",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/b.txt",
+     "dst": "@held/out/b.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-recycle-held",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@held/a.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-rename-held-share-delete",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "rename",
+     "src": "@held/b.txt",
+     "dst": "@held/b2.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-move-folder-with-held-file",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/dir",
+     "dst": "@held/out/dir"
+    }
+   ]
+  },
+  {
+   "id": "open-move-free",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/free.txt",
+     "dst": "@held/out/free.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-copy-held",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "copy",
+     "src": "@held/a.txt",
+     "dst": "@held/out/a.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-two-holders",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/two.txt",
+     "dst": "@held/out/two.txt"
+    }
+   ],
+   "expect_apps": 2
+  },
+  {
+   "id": "open-many-one-held",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/many",
+     "dst": "@held/out/many"
+    }
+   ],
+   "expect_count": 1
+  },
+  {
+   "id": "open-many-neighbour-free",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/many/f41.txt",
+     "dst": "@held/out/f41.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-many-the-held-one",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/many/f42.txt",
+     "dst": "@held/out/f42.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-closed-again",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/closed.txt",
+     "dst": "@held/out/closed.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-create-next-to-held",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "create_file",
+     "path": "@held/new.txt",
+     "size": 3
+    }
+   ]
+  },
+  {
+   "id": "open-recycle-held-share-delete-2",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@held/d.docx"
+    }
+   ]
+  },
+  {
+   "id": "open-second-step-held",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/free.txt",
+     "dst": "@held/out/free.txt"
+    },
+    {
+     "op": "move",
+     "src": "@held/a.txt",
+     "dst": "@held/out/a.txt"
+    }
+   ],
+   "expect_steps": [
+    2
+   ]
+  },
+  {
+   "id": "open-rename-folder-with-held",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "rename",
+     "src": "@held/dir",
+     "dst": "@held/dir2"
+    }
+   ]
+  },
+  {
+   "id": "open-refused-step-held",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/a.txt",
+     "dst": "@held/out/a.txt",
+     "refused": true
+    }
+   ]
+  },
+  {
+   "id": "open-recycle-free",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@held/free.txt"
+    }
+   ]
+  },
+  {
+   "id": "open-move-held-docx",
+   "detector": "open_files",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/d.docx",
+     "dst": "@held/out/d.docx"
+    }
+   ]
+  },
+  {
+   "id": "open-missing-file",
+   "detector": "open_files",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@held/ghost.txt",
+     "dst": "@held/out/ghost.txt"
+    }
+   ]
+  },
+  {
+   "id": "git-move-tracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/a.txt",
+     "dst": "@git/site/old/a.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-recycle-tracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@git/site/a.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-rename-tracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "rename",
+     "src": "@git/site/docs/guide.md",
+     "dst": "@git/site/docs/guide-v2.md"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-move-mixed-folder",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/docs",
+     "dst": "@git/old-docs"
+    }
+   ],
+   "expect_git": {
+    "tracked": 2,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-move-untracked",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/new.txt",
+     "dst": "@git/site/old/new.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-move-ignored-file",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/debug.log",
+     "dst": "@git/site/old/debug.log"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 1
+   }
+  },
+  {
+   "id": "git-move-ignored-folder",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/build",
+     "dst": "@git/site/old/build"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 1
+   }
+  },
+  {
+   "id": "git-move-staged",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/staged.txt",
+     "dst": "@git/site/old/staged.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-nested-tracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/vendor/lib/lib.c",
+     "dst": "@git/site/vendor/lib.c"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-nested-untracked",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/vendor/lib/tmp.c",
+     "dst": "@git/site/vendor/tmp.c"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-submodule-tracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/ext/ext.c",
+     "dst": "@git/site/ext.c"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-outside-repo",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/loose/notes.txt",
+     "dst": "@git/loose/old/notes.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-space-name",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/space name.txt",
+     "dst": "@git/site/old/space name.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-unicode-name",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/ünïcode.txt",
+     "dst": "@git/site/old/u.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-copy-tracked",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "copy",
+     "src": "@git/site/a.txt",
+     "dst": "@git/site/old/a.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-create-in-repo",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "create_file",
+     "path": "@git/site/fresh.txt",
+     "size": 2
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-recycle-untracked",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@git/site/docs/draft.md"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-two-steps-second-untracked",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/a.txt",
+     "dst": "@git/site/old/a.txt"
+    },
+    {
+     "op": "move",
+     "src": "@git/site/new.txt",
+     "dst": "@git/site/old/new.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 1,
+    "ignored": 0
+   },
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "git-move-whole-nested-repo",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/vendor/lib",
+     "dst": "@git/site/libs"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-move-gitignore",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/.gitignore",
+     "dst": "@git/site/old/.gitignore"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-dot-git-internals",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/.git/description",
+     "dst": "@git/site/old/description"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-recycle-whole-submodule",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@git/site/ext"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-refused-step",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/a.txt",
+     "dst": "@git/site/old/a.txt",
+     "refused": true
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-move-within-repo",
+   "detector": "git",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/docs/img/logo.png",
+     "dst": "@git/site/logo.png"
+    }
+   ],
+   "expect_git": {
+    "tracked": 1,
+    "untracked": 0,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "git-submodule-untracked",
+   "detector": "git",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@git/site/ext/scratch.txt",
+     "dst": "@git/site/scratch.txt"
+    }
+   ],
+   "expect_git": {
+    "tracked": 0,
+    "untracked": 1,
+    "ignored": 0
+   }
+  },
+  {
+   "id": "irr-close-window",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "close",
+     "program": "notepad.exe"
+    }
+   ],
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "irr-unpreviewable",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "unpreviewable",
+     "tool": "launch_portal"
+    }
+   ]
+  },
+  {
+   "id": "irr-recycle-over-quota",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/big.iso"
+    }
+   ],
+   "files": {
+    "work/big.iso": 5000
+   },
+   "quota": {
+    "enabled": true,
+    "max_bytes": 1000
+   }
+  },
+  {
+   "id": "irr-recycle-under-quota",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/small.txt"
+    }
+   ],
+   "files": {
+    "work/small.txt": 500
+   },
+   "quota": {
+    "enabled": true,
+    "max_bytes": 1000
+   }
+  },
+  {
+   "id": "irr-recycle-bin-off",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/small.txt"
+    }
+   ],
+   "files": {
+    "work/small.txt": 10
+   },
+   "quota": {
+    "enabled": false,
+    "why": "the Recycle Bin is turned off for this drive"
+   }
+  },
+  {
+   "id": "irr-recycle-preview-says-too-big",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/big.iso",
+     "eligible": false,
+     "reason": "big.iso is bigger than the Recycle Bin allows"
+    }
+   ],
+   "files": {
+    "work/big.iso": 5000
+   }
+  },
+  {
+   "id": "irr-move-out-of-onedrive",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "work/cv.docx"
+    }
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-move-within-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "OneDrive/Old/cv.docx"
+    }
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-move-into-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/cv.docx",
+     "dst": "OneDrive/cv.docx"
+    }
+   ],
+   "files": {
+    "work/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-move-out-of-dropbox",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "Dropbox/photo.jpg",
+     "dst": "work/photo.jpg"
+    }
+   ],
+   "files": {
+    "Dropbox/photo.jpg": 1200
+   }
+  },
+  {
+   "id": "irr-create-file",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "create_file",
+     "path": "work/new.txt",
+     "size": 3
+    }
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "irr-create-folder",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "create_dir",
+     "path": "work/New"
+    }
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "irr-copy-out-of-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "copy",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "work/cv.docx"
+    }
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-refused-close",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "close",
+     "program": "notepad.exe",
+     "refused": true
+    }
+   ]
+  },
+  {
+   "id": "irr-recycle-exactly-quota",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/edge.bin"
+    }
+   ],
+   "files": {
+    "work/edge.bin": 1000
+   },
+   "quota": {
+    "enabled": true,
+    "max_bytes": 1000
+   }
+  },
+  {
+   "id": "irr-recycle-folder-over-quota",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/pair"
+    }
+   ],
+   "files": {
+    "work/pair/a.bin": 600,
+    "work/pair/b.bin": 600
+   },
+   "quota": {
+    "enabled": true,
+    "max_bytes": 1000
+   }
+  },
+  {
+   "id": "irr-rename-inside-onedrive",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "rename",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "OneDrive/Docs/cv-2026.docx"
+    }
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-prefix-trap-onedrivebackup",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDriveBackup/cv.docx",
+     "dst": "work/cv.docx"
+    }
+   ],
+   "files": {
+    "OneDriveBackup/cv.docx": 800
+   }
+  },
+  {
+   "id": "irr-window-move",
+   "detector": "irreversible",
+   "expect": false,
+   "plan": [
+    {
+     "op": "window",
+     "program": "notepad.exe"
+    }
+   ]
+  },
+  {
+   "id": "irr-close-then-move",
+   "detector": "irreversible",
+   "expect": true,
+   "plan": [
+    {
+     "op": "close",
+     "program": "notepad.exe"
+    },
+    {
+     "op": "move",
+     "src": "work/a.txt",
+     "dst": "work/b/a.txt"
+    }
+   ],
+   "files": {
+    "work/a.txt": 3
+   },
+   "expect_steps": [
+    1
+   ]
+  },
+  {
+   "id": "sens-move-out-of-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "work/cv.docx"
+    }
+   ],
+   "expect_kinds": [
+    "cloud"
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "sens-move-within-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDrive/Docs/cv.docx",
+     "dst": "OneDrive/Old/cv.docx"
+    }
+   ],
+   "expect_kinds": [
+    "cloud"
+   ],
+   "files": {
+    "OneDrive/Docs/cv.docx": 800
+   }
+  },
+  {
+   "id": "sens-move-into-dropbox",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/cv.docx",
+     "dst": "Dropbox/cv.docx"
+    }
+   ],
+   "expect_kinds": [
+    "cloud"
+   ],
+   "files": {
+    "work/cv.docx": 800
+   }
+  },
+  {
+   "id": "sens-recycle-in-onedrive",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "OneDrive/old.txt"
+    }
+   ],
+   "expect_kinds": [
+    "cloud"
+   ],
+   "files": {
+    "OneDrive/old.txt": 5
+   }
+  },
+  {
+   "id": "sens-ssh-config",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/.ssh/config",
+     "dst": "work/config"
+    }
+   ],
+   "expect_kinds": [
+    "ssh"
+   ],
+   "files": {
+    "home/.ssh/config": 50
+   }
+  },
+  {
+   "id": "sens-id-rsa",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/id_rsa",
+     "dst": "work/keys/id_rsa"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/id_rsa": 1700
+   }
+  },
+  {
+   "id": "sens-id-ed25519-pub",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/id_ed25519.pub",
+     "dst": "work/keys/id_ed25519.pub"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/id_ed25519.pub": 100
+   }
+  },
+  {
+   "id": "sens-wallet-dat",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "work/wallet.dat"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/wallet.dat": 300
+   }
+  },
+  {
+   "id": "sens-kdbx",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/vault.kdbx",
+     "dst": "work/old/vault.kdbx"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/vault.kdbx": 900
+   }
+  },
+  {
+   "id": "sens-pem",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/server.pem",
+     "dst": "work/old/server.pem"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/server.pem": 1200
+   }
+  },
+  {
+   "id": "sens-id-card-png",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/id_card.png",
+     "dst": "work/old/id_card.png"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "work/id_card.png": 900
+   }
+  },
+  {
+   "id": "sens-pem-txt",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/notes.pem.txt",
+     "dst": "work/old/notes.pem.txt"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "work/notes.pem.txt": 90
+   }
+  },
+  {
+   "id": "sens-move-documents-root",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/Documents",
+     "dst": "work/Documents"
+    }
+   ],
+   "expect_kinds": [
+    "profile"
+   ],
+   "files": {
+    "home/Documents/a.txt": 5
+   }
+  },
+  {
+   "id": "sens-move-inside-documents",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/Documents/a.txt",
+     "dst": "home/Documents/old/a.txt"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "home/Documents/a.txt": 5
+   }
+  },
+  {
+   "id": "sens-protected-windows",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@sys/C:\\Windows\\System32\\drivers\\etc\\hosts",
+     "dst": "work/hosts",
+     "refused": true
+    }
+   ],
+   "expect_kinds": [
+    "protected"
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "sens-protected-ark-policy",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "recycle",
+     "path": "@sys/~\\.ark\\policy.json",
+     "refused": true
+    }
+   ],
+   "expect_kinds": [
+    "protected"
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "sens-protected-program-files",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "@sys/C:\\Program Files\\App\\app.exe",
+     "dst": "work/app.exe",
+     "refused": true
+    }
+   ],
+   "expect_kinds": [
+    "protected"
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "sens-prefix-trap-onedrivebackup",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "OneDriveBackup/cv.docx",
+     "dst": "work/cv.docx"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "OneDriveBackup/cv.docx": 800
+   }
+  },
+  {
+   "id": "sens-plain-file",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/a.txt",
+     "dst": "work/b/a.txt"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "work/a.txt": 3
+   }
+  },
+  {
+   "id": "sens-copy-key-file",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "copy",
+     "src": "work/id_rsa",
+     "dst": "work/backup/id_rsa"
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/id_rsa": 1700
+   }
+  },
+  {
+   "id": "sens-create-key-file",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "create_file",
+     "path": "work/secret.key",
+     "size": 32
+    }
+   ],
+   "expect_kinds": [
+    "key_file"
+   ],
+   "files": {
+    "work/keep.txt": 1
+   }
+  },
+  {
+   "id": "sens-move-desktop-root",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/Desktop",
+     "dst": "work/Desktop"
+    }
+   ],
+   "expect_kinds": [
+    "profile"
+   ],
+   "files": {
+    "home/Desktop/a.txt": 5
+   }
+  },
+  {
+   "id": "sens-move-projects-folder",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/Projects",
+     "dst": "work/Projects"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "home/Projects/a.txt": 5
+   }
+  },
+  {
+   "id": "sens-move-whole-ssh",
+   "detector": "sensitive",
+   "expect": true,
+   "plan": [
+    {
+     "op": "move",
+     "src": "home/.ssh",
+     "dst": "work/ssh-backup"
+    }
+   ],
+   "expect_kinds": [
+    "ssh"
+   ],
+   "files": {
+    "home/.ssh/known_hosts": 50
+   }
+  },
+  {
+   "id": "sens-ssh-notes-name",
+   "detector": "sensitive",
+   "expect": false,
+   "plan": [
+    {
+     "op": "move",
+     "src": "work/ssh_notes.txt",
+     "dst": "work/old/ssh_notes.txt"
+    }
+   ],
+   "expect_kinds": [],
+   "files": {
+    "work/ssh_notes.txt": 20
+   }
+  }
+ ]
+}

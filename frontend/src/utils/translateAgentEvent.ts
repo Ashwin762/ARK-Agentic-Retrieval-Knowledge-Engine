@@ -24,6 +24,36 @@ function humanizeToolCall(toolName: string | undefined, args: Record<string, any
       return 'Reading the loaded document...';
     case 'discover_and_answer':
       return 'Searching the watched documents...';
+    case 'create_note':
+      return 'Adding a note...';
+    case 'list_notes':
+      return 'Checking your notes...';
+    case 'complete_note':
+      return 'Marking that note done...';
+    case 'delete_note':
+      return 'Deleting that note...';
+    case 'create_reminder':
+      return 'Setting a reminder...';
+    case 'list_reminders':
+      return 'Checking your reminders...';
+    case 'cancel_reminder':
+      return 'Cancelling that reminder...';
+    case 'search_file_names':
+    case 'search_file_contents':
+      return 'Searching your files...';
+    case 'open_url':
+      return 'Opening that link...';
+    case 'set_system_volume':
+    case 'set_volume_mute':
+      return 'Adjusting the volume...';
+    case 'set_screen_brightness':
+      return 'Adjusting the brightness...';
+    case 'read_clipboard':
+      return 'Reading the clipboard...';
+    case 'write_clipboard':
+      return 'Updating the clipboard...';
+    case 'ask_about_screen':
+      return 'Looking at your screen...';
     default:
       return toolName ? `Using ${toolName}...` : 'Working on it...';
   }

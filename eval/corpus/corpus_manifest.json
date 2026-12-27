@@ -1,0 +1,51 @@
+{
+  "description": "Fixed corpus for ARK retrieval benchmark (Table 4). Do not modify these files after question writing starts -- re-downloading or editing any file here invalidates every gold label computed against it.",
+  "downloaded_date": "2026-11-23",
+  "license_note": "All four are arXiv preprints distributed under the arXiv.org perpetual, non-exclusive license -- freely downloadable and redistributable for research use.",
+  "documents": [
+    {
+      "doc_id": "rag_lewis_2020",
+      "filename": "rag_lewis_2020.pdf",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "authors": "Lewis et al.",
+      "arxiv_id": "2005.11401",
+      "source_url": "https://arxiv.org/pdf/2005.11401",
+      "venue": "NeurIPS 2020",
+      "sha256": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "bytes": 885323
+    },
+    {
+      "doc_id": "rag_survey_gao_2023",
+      "filename": "rag_survey_gao_2023.pdf",
+      "title": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "authors": "Gao et al.",
+      "arxiv_id": "2312.10997",
+      "source_url": "https://arxiv.org/pdf/2312.10997",
+      "venue": "arXiv preprint",
+      "sha256": "396a0fadeb4cd40f5c8ccc36b73a0815f6cb4d7f6bfa53b6c48c1f9aba7c7e02",
+      "bytes": 1662567
+    },
+    {
+      "doc_id": "self_rag_asai_2023",
+      "filename": "self_rag_asai_2023.pdf",
+      "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+      "authors": "Asai et al.",
+      "arxiv_id": "2310.11511",
+      "source_url": "https://arxiv.org/pdf/2310.11511",
+      "venue": "ICLR 2024",
+      "sha256": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "bytes": 1405127
+    },
+    {
+      "doc_id": "fid_izacard_grave_2020",
+      "filename": "fid_izacard_grave_2020.pdf",
+      "title": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering",
+      "authors": "Izacard and Grave",
+      "arxiv_id": "2007.01282",
+      "source_url": "https://arxiv.org/pdf/2007.01282",
+      "venue": "EACL 2021",
+      "sha256": "f1ee7e927c3fb31beb2146f8c205692a91b40dadd65d80e025c6686e4d430953",
+      "bytes": 326612
+    }
+  ]
+}

@@ -23,12 +23,23 @@ Architectural Invariants:
 from enum import Enum
 import hashlib
 import json
+import logging
+import os
 import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from app import policy_floor
 from app.tool_registry import RiskLevel
+
+# How an approval was given (floor rule F4). "click" is a verified on-screen
+# click (click proof checked, or the Settings window's own channel);
+# "voice" a spoken yes; "click_unverified" a click on a backend that has no
+# click-proof key (started without the launcher); "unspecified" an internal
+# caller that didn't say.
+APPROVAL_CHANNELS = ("click", "voice", "click_unverified", "unspecified")
+_log = logging.getLogger("ark.approval_manager")
 
 
 # =============================================================================
@@ -63,6 +74,46 @@ class ApprovalStateError(ApprovalError):
 class ActionBindingError(ApprovalError):
     """Raised when action identity verification or hash calculation fails."""
     pass
+
+
+class ApprovalChannelError(ApprovalError):
+    """Raised when an approval arrives through a channel that may not approve
+    it: a spoken yes for a HIGH/CRITICAL or floor (F1) action (floor rule F4),
+    or anything but a verified click for a floor (F1) action."""
+    pass
+
+
+DEV_UNVERIFIED_CLICK_ENV = "ARK_DEV_ALLOW_UNVERIFIED_CLICK"
+
+
+def dev_unverified_click_allowed() -> bool:
+    """ARK_DEV_ALLOW_UNVERIFIED_CLICK=1: a backend without the launcher's
+    click key may accept unverified clicks for HIGH/CRITICAL. Development
+    only; off by default; every use is logged as a warning."""
+    return os.getenv(DEV_UNVERIFIED_CLICK_ENV, "").strip() == "1"
+
+
+def channel_may_approve(channel: str, risk_level: Any, capability: str) -> Tuple[bool, str]:
+    """Floor rule F4, in one place for approve() and validate_approval()."""
+    if channel == "voice" and not policy_floor.voice_may_approve(risk_level, capability):
+        return False, ("A spoken yes can't approve this action (high risk, critical, or always-click); "
+                       "confirm it on screen.")
+    if policy_floor.requires_click(capability) and channel != "click":
+        return False, "This action can only be approved with a click on ARK's own approval card."
+    if channel == "click_unverified" and not policy_floor.voice_may_approve(risk_level, capability):
+        if dev_unverified_click_allowed():
+            _log.warning("ARK_DEV_ALLOW_UNVERIFIED_CLICK=1: accepting an UNVERIFIED click for a %s action "
+                         "(development only; never set this in a real install)", risk_level)
+            return True, ""
+        return False, ("High-risk and critical actions need a verified click on ARK's own approval card "
+                       "(this backend wasn't started by ARK's launcher).")
+    return True, ""
+
+
+def _channel_risk(approval: Any) -> Any:
+    """A click-only request (R3.5: a plan step whose target came from
+    untrusted content) is treated like a HIGH one for who may approve it."""
+    return "high" if getattr(approval, "click_only", False) else approval.risk_level
 
 
 # =============================================================================
@@ -151,6 +202,14 @@ class ApprovalRequest:
         self.resolved_at = resolved_at
         self.consumed_at = consumed_at
         self.resolution_reason = resolution_reason
+        self.channel: Optional[str] = None  # set by approve()
+        # "click" when only an on-screen click may approve this request
+        # (floor rules F1/F4: always-click capabilities, HIGH and CRITICAL).
+        # Cards and spoken prompts use it so they never invite a spoken yes.
+        self.required_channel: Optional[str] = (
+            None if policy_floor.voice_may_approve(self.risk_level, self.capability) else "click"
+        )
+        self.click_only = False   # set by create_request(click_only=True)
 
     @property
     def is_pending(self) -> bool:
@@ -176,6 +235,9 @@ class ApprovalRequest:
             "resolved_at": self.resolved_at,
             "consumed_at": self.consumed_at,
             "resolution_reason": self.resolution_reason,
+            "channel": self.channel,
+            "required_channel": self.required_channel,
+            "click_only": self.click_only,
         }
 
 
@@ -210,6 +272,7 @@ class ApprovalManager:
         arguments: Optional[Dict[str, Any]],
         reason: str,
         ttl_seconds: float = 300.0,
+        click_only: bool = False,
     ) -> ApprovalRequest:
         """
         Creates a new PENDING approval request with an exact action hash.
@@ -239,6 +302,9 @@ class ApprovalManager:
             reason=reason,
             ttl_seconds=ttl_seconds,
         )
+        if click_only:
+            request.click_only = True
+            request.required_channel = "click"
 
         with self._lock:
             # Enforce bounded history
@@ -286,10 +352,15 @@ class ApprovalManager:
                 return results[-limit:]
             return results
 
-    def approve(self, approval_id: str, reason: str = "") -> ApprovalRequest:
+    def approve(self, approval_id: str, reason: str = "", channel: Optional[str] = None) -> ApprovalRequest:
         """
-        User grants consent for the pending action.
+        User grants consent for the pending action. `channel` records how
+        (APPROVAL_CHANNELS); a channel that may not approve this action
+        raises ApprovalChannelError and leaves the request PENDING.
         """
+        channel = channel or "unspecified"
+        if channel not in APPROVAL_CHANNELS:
+            raise ApprovalChannelError(f"Unknown approval channel '{channel}'.")
         with self._lock:
             if approval_id not in self._approvals:
                 raise ApprovalNotFoundError(f"Approval request '{approval_id}' was not found.")
@@ -301,9 +372,14 @@ class ApprovalManager:
                     f"Cannot approve request '{approval_id}' in state '{approval.status.value}'."
                 )
 
+            ok, why = channel_may_approve(channel, _channel_risk(approval), approval.capability)
+            if not ok:
+                raise ApprovalChannelError(why)
+
             approval.status = ApprovalStatus.APPROVED
             approval.resolved_at = time.time()
             approval.resolution_reason = reason or "Approved by user."
+            approval.channel = channel
             return approval
 
     def deny(self, approval_id: str, reason: str = "") -> ApprovalRequest:
@@ -390,6 +466,11 @@ class ApprovalManager:
             if approval.status != ApprovalStatus.APPROVED:
                 return False, f"Approval request '{approval_id}' is not in approved state (current: {approval.status.value})."
 
+            # Floor rule F4, checked again at use time (defence in depth).
+            ok, why = channel_may_approve(approval.channel or "unspecified", _channel_risk(approval), approval.capability)
+            if not ok:
+                return False, why
+
             # Verify exact action identity
             expected_hash = calculate_action_hash(
                 task_id=task_id,
@@ -439,6 +520,10 @@ class ApprovalManager:
             )
             if approval.action_hash != expected_hash:
                 return False, "Action binding mismatch during consumption."
+
+            ok, why = channel_may_approve(approval.channel or "unspecified", _channel_risk(approval), approval.capability)
+            if not ok:
+                return False, why
 
             # Atomic consumption
             approval.status = ApprovalStatus.CONSUMED

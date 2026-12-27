@@ -35,8 +35,9 @@ def test_run_voice_client_never_calls_route_intent_for_unusable_transcript(monke
     calls = {"route_intent": 0}
     monkeypatch.setattr(vc, "route_intent", lambda *a, **k: calls.__setitem__("route_intent", calls["route_intent"] + 1))
     monkeypatch.setattr(vc, "_ensure_wake_model_loaded", lambda: object())
-    monkeypatch.setattr(vc, "_wait_for_trigger", lambda model: None)
+    monkeypatch.setattr(vc, "_wait_for_trigger", lambda model, **kwargs: None)
     monkeypatch.setattr(vc.voice_tts, "play_acknowledgment_chime", lambda: None)
+    monkeypatch.setattr(vc.voice_tts, "play_stop_listening_chime", lambda: None)
     monkeypatch.setattr(vc.voice_tts, "speak", lambda *a, **k: None)
     monkeypatch.setattr(vc.voice_capture, "record_bounded_command", lambda *a, **k: np.zeros(100, dtype="int16"))
     monkeypatch.setattr(vc, "_save_temp_wav", lambda audio: "fake.wav")
@@ -49,7 +50,7 @@ def test_run_voice_client_never_calls_route_intent_for_unusable_transcript(monke
     # trigger raise KeyboardInterrupt to stop the `while True`.
     call_count = {"n": 0}
 
-    def trigger_once_then_stop(model):
+    def trigger_once_then_stop(model, **kwargs):
         call_count["n"] += 1
         if call_count["n"] > 1:
             raise KeyboardInterrupt()
@@ -71,6 +72,7 @@ def test_run_voice_client_calls_route_intent_for_a_real_transcript(monkeypatch):
     monkeypatch.setattr(vc, "chat", lambda base_url, msg: {"message": "answer"})
     monkeypatch.setattr(vc, "_ensure_wake_model_loaded", lambda: object())
     monkeypatch.setattr(vc.voice_tts, "play_acknowledgment_chime", lambda: None)
+    monkeypatch.setattr(vc.voice_tts, "play_stop_listening_chime", lambda: None)
     monkeypatch.setattr(vc.voice_tts, "speak", lambda *a, **k: None)
     monkeypatch.setattr(vc.voice_capture, "record_bounded_command", lambda *a, **k: np.zeros(100, dtype="int16"))
     monkeypatch.setattr(vc, "_save_temp_wav", lambda audio: "fake.wav")
@@ -81,7 +83,7 @@ def test_run_voice_client_calls_route_intent_for_a_real_transcript(monkeypatch):
 
     call_count = {"n": 0}
 
-    def trigger_once_then_stop(model):
+    def trigger_once_then_stop(model, **kwargs):
         call_count["n"] += 1
         if call_count["n"] > 1:
             raise KeyboardInterrupt()

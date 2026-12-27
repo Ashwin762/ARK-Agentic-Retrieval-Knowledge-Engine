@@ -15,7 +15,7 @@ Proves:
   4. The intent router routes "Press 7 plus 7 in Calculator" to the agent
      flow (tools visible in the live registry when the flag is set).
 
-Marked @pytest.mark.integration and Windows-only. Sets ARK_ALLOW_DESKTOP_INPUT
+Marked groq_live (S3: scripted LLM by default, real Groq with --real-groq; tests that drive real apps also need --run-desktop) and Windows-only. Sets ARK_ALLOW_DESKTOP_INPUT
 for the process and monkeypatches a test-local input-target allowlist
 (calculator -> CalculatorApp.exe, notepad -> Notepad.exe); never touches
 the real empty config/input_target_apps.json. Launches and cleans up real
@@ -37,7 +37,8 @@ if hasattr(sys.stdout, "reconfigure"):
 from starlette.testclient import TestClient
 
 pytestmark = [
-    pytest.mark.integration,
+    pytest.mark.groq_live,
+    pytest.mark.usefixtures("scripted_llm"),  # S3: offline by default; --real-groq for the real model
     pytest.mark.skipif(sys.platform != "win32", reason="desktop input is Windows-only (pywin32/comtypes/UIA)"),
 ]
 
@@ -65,7 +66,9 @@ def _submit_task_with_retry(client, payload, max_attempts=5):
 def _approve_and_resume(client, task):
     approval_id = task["pending_approval_id"]
     task_id = task["task_id"]
-    r = client.post(f"/api/v1/agent/approvals/{approval_id}/approve", json={"reason": "integration test"})
+    from app import click_proof  # the test's click_proof_key fixture configured the key
+    r = client.post(f"/api/v1/agent/approvals/{approval_id}/approve",
+                    json={"reason": "integration test", "channel": "click", "click_proof": click_proof.proof_for(approval_id)})
     assert r.status_code == 200, r.text
     r = client.post(f"/api/v1/agent/tasks/{task_id}/resume", json={"approval_id": approval_id})
     assert r.status_code == 200, r.text
@@ -155,7 +158,8 @@ def input_stack(monkeypatch):
             subprocess.run(["taskkill", "/F", "/IM", img], capture_output=True, timeout=10)
 
 
-def test_seven_plus_seven_equals_in_calculator(input_stack):
+@pytest.mark.real_desktop
+def test_seven_plus_seven_equals_in_calculator(input_stack, click_proof_key):
     client = input_stack["client"]
     input_stack["launch"]("calculator")
     time.sleep(2.5)
@@ -181,7 +185,8 @@ def test_seven_plus_seven_equals_in_calculator(input_stack):
     assert "14" in display, f"expected 14 in display, got {display!r}"
 
 
-def test_set_value_in_freshly_launched_notepad(input_stack):
+@pytest.mark.real_desktop
+def test_set_value_in_freshly_launched_notepad(input_stack, click_proof_key):
     client = input_stack["client"]
     # Consolidation-pass fix: Win11 Notepad's session-restore can bring back
     # multiple tabs even on what looks like a fresh launch (confirmed live:
@@ -231,7 +236,8 @@ def test_set_value_in_freshly_launched_notepad(input_stack):
     assert note is not None, "expected a Notepad window whose title reflects the SetValue content"
 
 
-def test_closing_window_before_approval_yields_target_window_changed(input_stack):
+@pytest.mark.real_desktop
+def test_closing_window_before_approval_yields_target_window_changed(input_stack, click_proof_key):
     client = input_stack["client"]
     input_stack["launch"]("calculator")
     time.sleep(2.5)

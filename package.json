@@ -1,0 +1,17 @@
+{
+  "name": "ark-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ARK desktop shell (Electron) -- Phase 1 of the Siri-for-Windows roadmap. Wraps the existing React console and supervises the existing Python backend; adds no new agent tools or capabilities.",
+  "main": "electron/main.js",
+  "scripts": {
+    "electron": "node electron/run.js",
+    "electron:icon": "node electron/assets/generate-icon.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}

@@ -4,7 +4,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.retriever import build_vector_store, retrieve, rerank
 from app.evaluator import evaluate_answer
 from app.knowledge_graph import build_graph, expand_query_with_graph, build_citation_graph, merge_citation_graph
-from app.model_gateway import get_llm
+from app.model_gateway import get_llm, invoke_llm
 from app.graph_store import save_graph
 from app.embedder_config import LOW_MEMORY_MODE, LOW_MEMORY_MAX_CHUNKS, SKIP_KNOWLEDGE_GRAPH
 from dotenv import load_dotenv
@@ -12,6 +12,30 @@ import os
 import json
 
 REFLECTION_CONFIDENCE_THRESHOLD = 0.5
+
+# Bounded retry for _generate_answer(): Groq's gpt-oss models (the
+# "answer_generation" STRONG tier) occasionally return an empty content
+# string -- confirmed real, reproduced live via the Agent API on
+# 2026-11-24 (see RUN_LOG / demo report) -- most likely the model's
+# reasoning channel consuming the available output before any visible
+# answer text is emitted. Previously this empty string propagated all the
+# way to evaluate_answer()/the final response with no error at all (silent
+# bad answer) OR, intermittently, triggered a bare, unmessaged
+# AssertionError somewhere downstream in the call chain that surfaced to
+# the user as the literal text "AssertionError" with no explanation.
+# Neither is acceptable. Retrying with an explicit, generous max_tokens
+# fixes the common case (truncation before the visible answer); if it's
+# still empty after retrying, ask_document() must raise a clear,
+# human-readable error instead of returning/propagating something opaque.
+ANSWER_GENERATION_MAX_RETRIES = 2
+ANSWER_GENERATION_MAX_TOKENS = 2048
+
+
+class EmptyLLMResponseError(RuntimeError):
+    """Raised when the answer-generation model returns empty content after
+    every retry. Always has a clear, non-empty, human-readable message --
+    this is the one and only thing allowed to replace the previous silent/
+    cryptic failure modes."""
 
 # Adaptive retrieval routing: how much breadth each query type gets instead
 # of one fixed top_k for everything. candidate_pool = raw retrieve() top_k
@@ -263,8 +287,26 @@ def _retrieve_context(queries: list, candidate_pool: int = 15, final_k: int = 8,
     return results, context
 
 
-def _generate_answer(question: str, context: str):
-    """Single LLM call that answers the question from the given context."""
+def _generate_answer(question: str, context: str, on_token=None):
+    """
+    Single LLM call that answers the question from the given context.
+
+    Bounded retry (ANSWER_GENERATION_MAX_RETRIES attempts total) if the
+    model returns empty/whitespace-only content -- a confirmed real Groq
+    gpt-oss quirk, not a code bug (see ANSWER_GENERATION_MAX_RETRIES'
+    module-level docstring). Each retry passes an explicit, generous
+    max_tokens so a tight default budget being exhausted by reasoning
+    before any visible answer text is emitted is the first thing ruled
+    out. Raises EmptyLLMResponseError, never returns an empty response
+    silently, if every attempt comes back empty.
+
+    `on_token` (optional, see app.model_gateway.invoke_llm) streams every
+    attempt's deltas AS THEY'RE GENERATED -- including an eventually-
+    discarded empty/whitespace-only attempt. In practice this is harmless:
+    an attempt heading for empty-content produces no (or only whitespace)
+    deltas to stream in the first place, so there is nothing visible to
+    "un-render" when it's retried.
+    """
     system_prompt = """You are ARK — a precise document analysis assistant.
 Answer the question ONLY based on the provided document context.
 If the context doesn't contain enough information to answer,
@@ -282,8 +324,28 @@ Answer based strictly on the document context above:"""
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt)
     ]
-    llm = get_llm("answer_generation", text_length=len(context) + len(question), temperature=0.3)
-    return llm.invoke(messages)
+
+    last_response = None
+    for attempt in range(ANSWER_GENERATION_MAX_RETRIES):
+        llm = get_llm(
+            "answer_generation",
+            text_length=len(context) + len(question),
+            temperature=0.3,
+            max_tokens=ANSWER_GENERATION_MAX_TOKENS,
+        )
+        last_response = invoke_llm(llm, messages, on_token=on_token)
+        content = last_response.content if isinstance(last_response.content, str) else ""
+        if content.strip():
+            return last_response
+        print(f"[answer_generation] Attempt {attempt + 1}/{ANSWER_GENERATION_MAX_RETRIES} "
+              f"returned empty content, {'retrying' if attempt + 1 < ANSWER_GENERATION_MAX_RETRIES else 'giving up'}.")
+
+    raise EmptyLLMResponseError(
+        "ARK's answer-generation model returned an empty response "
+        f"after {ANSWER_GENERATION_MAX_RETRIES} attempts. This can happen when the "
+        "model's reasoning uses up the available output before writing a visible "
+        "answer. Please try asking again."
+    )
 
 
 def _score_confidence(eval_result: dict) -> float:
@@ -314,7 +376,7 @@ Respond with ONLY the rewritten query, no explanation or quotes."""
         return question
 
 
-def ask_document(question: str, on_progress=None) -> dict:
+def ask_document(question: str, on_progress=None, on_token=None) -> dict:
     """
     Answer a question using the uploaded document.
 
@@ -329,6 +391,13 @@ def ask_document(question: str, on_progress=None) -> dict:
     detail: str) at each real stage transition, reporting on data that's
     already being computed — no extra LLM calls are added for this.
     Passing None (the default) behaves exactly as before.
+
+    If `on_token` is given, it streams ONLY the first generation
+    attempt's text deltas (see app.model_gateway.invoke_llm) -- the
+    reflection retry (triggered on low confidence, at most once) is
+    deliberately never streamed, so a corrected retry answer always
+    replaces the UI's content in one shot rather than streaming a second
+    time over whatever the first attempt already showed.
     """
     routing = _classify_query_type(question)
     query_type     = routing["type"]
@@ -370,7 +439,7 @@ def ask_document(question: str, on_progress=None) -> dict:
         }
 
     _notify(on_progress, "Generating Answer", "")
-    response = _generate_answer(question, context)
+    response = _generate_answer(question, context, on_token=on_token)
 
     eval_result = evaluate_answer(question, response.content, context)
     confidence  = _score_confidence(eval_result)

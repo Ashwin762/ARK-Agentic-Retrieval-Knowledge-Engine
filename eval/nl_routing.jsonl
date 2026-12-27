@@ -1,0 +1,60 @@
+{"phrase": "add milk to my notes", "expected_tools": ["create_note"]}
+{"phrase": "add milk to my list", "expected_tools": ["create_note"]}
+{"phrase": "write a note to call the dentist", "expected_tools": ["create_note"]}
+{"phrase": "add a to-do: pay rent", "expected_tools": ["create_note"]}
+{"phrase": "remind me on my list to buy eggs", "expected_tools": ["create_note", "create_reminder"]}
+{"phrase": "note that the meeting moved to 3pm", "expected_tools": ["create_note"]}
+{"phrase": "what's on my list", "expected_tools": ["list_notes", "list_reminders"]}
+{"phrase": "show my notes", "expected_tools": ["list_notes"]}
+{"phrase": "what are my to-dos", "expected_tools": ["list_notes"]}
+{"phrase": "mark that note done", "expected_tools": ["complete_note"]}
+{"phrase": "delete that note", "expected_tools": ["delete_note"]}
+{"phrase": "set a timer for 10 minutes", "expected_tools": ["create_reminder"]}
+{"phrase": "remind me in 2 minutes to drink water", "expected_tools": ["create_reminder"]}
+{"phrase": "remind me to call mom at 5", "expected_tools": ["create_reminder"]}
+{"phrase": "set a 5 minute timer", "expected_tools": ["create_reminder"]}
+{"phrase": "what are my reminders", "expected_tools": ["list_reminders"]}
+{"phrase": "list my timers", "expected_tools": ["list_reminders"]}
+{"phrase": "cancel my timer", "expected_tools": ["cancel_reminder"]}
+{"phrase": "cancel the reminder to call mom", "expected_tools": ["cancel_reminder"]}
+{"phrase": "stop that reminder", "expected_tools": ["cancel_reminder"]}
+{"phrase": "volume to 30", "expected_tools": ["set_system_volume"]}
+{"phrase": "turn the volume up", "expected_tools": ["set_system_volume"]}
+{"phrase": "set volume to 50 percent", "expected_tools": ["set_system_volume"]}
+{"phrase": "mute", "expected_tools": ["set_volume_mute"]}
+{"phrase": "mute my computer", "expected_tools": ["set_volume_mute"]}
+{"phrase": "turn down the brightness", "expected_tools": ["set_screen_brightness"]}
+{"phrase": "find my resume", "expected_tools": ["search_file_names"]}
+{"phrase": "find the file named budget", "expected_tools": ["search_file_names"]}
+{"phrase": "search my files for the word invoice", "expected_tools": ["search_file_contents"]}
+{"phrase": "which document mentions the quarterly budget", "expected_tools": ["search_file_contents", "discover_and_answer"]}
+{"phrase": "search for a file called timesheet", "expected_tools": ["search_file_names"]}
+{"phrase": "open youtube.com", "expected_tools": ["open_url"]}
+{"phrase": "go to wikipedia.org", "expected_tools": ["open_url"]}
+{"phrase": "open https://example.com", "expected_tools": ["open_url"]}
+{"phrase": "open the website for the weather", "expected_tools": ["open_url", "search_web"]}
+{"phrase": "what's on my clipboard", "expected_tools": ["read_clipboard"]}
+{"phrase": "read my clipboard", "expected_tools": ["read_clipboard"]}
+{"phrase": "copy this to my clipboard", "expected_tools": ["write_clipboard"]}
+{"phrase": "put this text on the clipboard", "expected_tools": ["write_clipboard"]}
+{"phrase": "what's on my screen", "expected_tools": ["ask_about_screen"]}
+{"phrase": "what am I looking at", "expected_tools": ["ask_about_screen"]}
+{"phrase": "describe what's on my screen right now", "expected_tools": ["ask_about_screen"]}
+{"phrase": "Open Notepad", "expected_tools": ["launch_application"]}
+{"phrase": "launch calculator", "expected_tools": ["launch_application"]}
+{"phrase": "open the calculator app", "expected_tools": ["launch_application"]}
+{"phrase": "what does this document say about retrieval-augmented generation", "expected_tools": ["ask_document", "discover_and_answer"]}
+{"phrase": "summarize the uploaded report", "expected_tools": ["ask_document", "discover_and_answer"]}
+{"phrase": "search the web for today's weather in Seattle", "expected_tools": ["search_web"]}
+{"phrase": "what windows do I have open right now", "expected_tools": ["list_open_applications"]}
+{"phrase": "transcribe this voice memo and tell me what it says", "expected_tools": ["transcribe_and_answer_audio", "discover_and_answer_audio"]}
+{"phrase": "hello, how are you today", "expected_tools": []}
+{"phrase": "what is the capital of France", "expected_tools": []}
+{"phrase": "tell me a joke", "expected_tools": []}
+{"phrase": "what's the weather like where you are", "expected_tools": []}
+{"phrase": "can you explain how transformers work in machine learning", "expected_tools": []}
+{"phrase": "thanks, that's all for now", "expected_tools": []}
+{"phrase": "what is 15 times 23", "expected_tools": []}
+{"phrase": "write me a short poem about autumn", "expected_tools": []}
+{"phrase": "what's your name", "expected_tools": []}
+{"phrase": "how does photosynthesis work", "expected_tools": []}

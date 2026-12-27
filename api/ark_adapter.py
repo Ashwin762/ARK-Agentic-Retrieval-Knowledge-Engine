@@ -316,6 +316,15 @@ class ARKEngineAdapter:
             trace_events.append(event)
             event_queue.put(("progress", event))
 
+        def _on_token(delta: str):
+            # Real token-by-token text as the generation call produces
+            # it (see app.model_gateway.invoke_llm) -- a NEW SSE event
+            # type, additive: the existing "complete" event still carries
+            # the full, authoritative final text exactly as before, so a
+            # client that ignores "token" events entirely still works
+            # unchanged.
+            event_queue.put(("token", {"delta": delta}))
+
         full_routing_history = self._prepare_routing_history(conversation_history)
 
         def _worker():
@@ -325,6 +334,7 @@ class ARKEngineAdapter:
                     uploaded_file_path=uploaded_file_path,
                     on_progress=_on_progress,
                     conversation_history=full_routing_history,
+                    on_token=_on_token,
                 )
                 final_response = self._format_and_persist_result(
                     routed=routed,

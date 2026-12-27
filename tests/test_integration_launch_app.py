@@ -52,7 +52,7 @@ duration of each test, restored in `finally`. This test never depends on
 or mutates the real production config/launchable_apps.json, which stays
 empty until a human deliberately curates it.
 
-Marked @pytest.mark.integration and Windows-only (launch_application is
+Marked groq_live (S3: scripted LLM by default, real Groq with --real-groq; tests that drive real apps also need --run-desktop) and Windows-only (launch_application is
 platform-gated, same as list_open_applications): costs one real planning
 LLM call (plus verification) -- the tool itself makes no LLM call, but
 task planning always does. Also launches (and cleans up) a real, visible
@@ -84,7 +84,8 @@ from app import launch_app
 from app import launchable_apps_config
 
 pytestmark = [
-    pytest.mark.integration,
+    pytest.mark.groq_live,
+    pytest.mark.usefixtures("scripted_llm"),  # S3: offline by default; --real-groq for the real model
     pytest.mark.skipif(sys.platform != "win32", reason="launch_application is Windows-only (pywin32)"),
 ]
 
@@ -175,7 +176,8 @@ def launch_app_stack():
                 print(f"  (cleanup warning: could not terminate PID {pid}: {e})")
 
 
-def test_launch_application_allow_path_launches_real_process_after_approval(launch_app_stack):
+@pytest.mark.real_desktop
+def test_launch_application_allow_path_launches_real_process_after_approval(launch_app_stack, click_proof_key):
     client = launch_app_stack["client"]
     calls = launch_app_stack["calls"]
     launched_pids = launch_app_stack["launched_pids"]
@@ -204,7 +206,7 @@ def test_launch_application_allow_path_launches_real_process_after_approval(laun
 
     # ── 3. Approve ───────────────────────────────────────────────
     approve_resp = client.post(
-        f"/api/v1/agent/approvals/{approval_id}/approve", json={"reason": "integration test approval"}
+        f"/api/v1/agent/approvals/{approval_id}/approve", json=click_proof_key(approval_id, "integration test approval")
     )
     assert approve_resp.status_code == 200, approve_resp.text
 

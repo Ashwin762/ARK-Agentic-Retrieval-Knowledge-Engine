@@ -1,0 +1,6625 @@
+{
+  "directed": false,
+  "multigraph": false,
+  "graph": {},
+  "nodes": [
+    {
+      "chunk_indices": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "id": "Retrieval-Augmented Generation (RAG)"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Parametric memory (pre-trained seq2seq model)"
+    },
+    {
+      "chunk_indices": [
+        0,
+        1
+      ],
+      "id": "Non-parametric memory (dense vector index of Wikipedia)"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Neural retriever"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Knowledge-intensive NLP tasks"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Open domain QA tasks"
+    },
+    {
+      "chunk_indices": [
+        0,
+        6
+      ],
+      "id": "REALM"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "ORQA"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Masked language models"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Differentiable retriever"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Dense Passage Retriever (DPR) \u2013 pre-trained retriever"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "BART \u2013 pre-trained seq2seq model"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Parametric memory (seq2seq transformer)"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Knowledge-intensive tasks"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Open-domain extractive question answering"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Top\u2011K marginalization over latent documents"
+    },
+    {
+      "chunk_indices": [
+        1,
+        2,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        12,
+        13
+      ],
+      "id": "RAG"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "DPR \u2013 pre-trained retriever"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "State\u2011of\u2011the\u2011art results on Natural Questions, WebQuestions, CuratedTrec, TriviaQA, MS\u2011MARCO, Jeopardy generation, FEVER"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "RAG models"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "BART baseline"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "FEVER dataset"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Retriever (DPR)"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Generator"
+    },
+    {
+      "chunk_indices": [
+        2,
+        12
+      ],
+      "id": "Non\u2011parametric memory"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "RAG-Sequence model"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3
+      ],
+      "id": "RAG-Token model"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "bi-encoder architecture"
+    },
+    {
+      "chunk_indices": [
+        3,
+        7,
+        9,
+        10
+      ],
+      "id": "RAG-Token"
+    },
+    {
+      "chunk_indices": [
+        3,
+        7,
+        9,
+        10
+      ],
+      "id": "RAG-Sequence"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "DPR Retriever"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "BART Generator"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Document Encoder (BERTd)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Query Encoder (BERTq)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Document Index (Non-parametric memory)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Training"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Thorough Decoding"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Fast Decoding"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Wikipedia dump"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "FAISS (MIPS index)"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Open-domain Question Answering"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Natural Questions (NQ)"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "MSMARCO NLG task"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Closed-Book QA"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "extractive QA paradigm"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Hierarchical Navigable Small World"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "MSMARCO"
+    },
+    {
+      "chunk_indices": [
+        5,
+        7,
+        12
+      ],
+      "id": "Wikipedia"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Jeopardy"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "SearchQA"
+    },
+    {
+      "chunk_indices": [
+        1,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "id": "BART"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Q-BLEU-1"
+    },
+    {
+      "chunk_indices": [
+        2,
+        5,
+        6,
+        7,
+        8
+      ],
+      "id": "FEVER"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Human Evaluation"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "T5-11B+SSM"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3,
+        4,
+        6
+      ],
+      "id": "DPR"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Open-domain QA"
+    },
+    {
+      "chunk_indices": [
+        6,
+        8,
+        10
+      ],
+      "id": "MS-MARCO"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Open MS-MARCO NLG"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Jeopardy question generation"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "state-of-the-art models"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "gold passages"
+    },
+    {
+      "chunk_indices": [
+        7,
+        12
+      ],
+      "id": "parametric memory"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "reference answer"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Ernest Hemingway"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "A Farewell to Arms"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "The Sun Also Rises"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "The Divine Comedy"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "BM25 retriever"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Dense retriever"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "FEVER task"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "World leaders index (2016/2018)"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "2016 index"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "2018 index"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "retrieved documents"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "NQ (Natural Questions)"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "retrieval module"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "2016 world leaders"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "2018 world leaders"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "RAG's world knowledge"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Retrieval component"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Retrieval index"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Model"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "GPT\u20112"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Generator component"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Semantic Parsing on Freebase from Question-Answer Pairs"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "ELI5: Long form question answering"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "SearchQA: A New Q&A Dataset Augmented with Context from a Search Engine"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Palm: Pre-training an autoencoding&autoregressive language model for context-conditioned generation"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Association for Computational Linguistics"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "EMNLP 2013"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "arXiv"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "A knowledge-grounded neural conversation model"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "When will AI exceed human performance? evidence from AI experts"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Search engine guided neural machine translation"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "REALM: Retrieval-augmented language model pre-training"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Dense passage retrieval for open-domain question answering"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Adam: A method for stochastic optimization"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "TriviaQA: A Large Scale Distantly Supervised Challenge Dataset for Reading Comprehension"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Billion-scale similarity search with GPUs"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Marjan Ghazvininejad"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Katja Grace"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Jiatao Gu"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Kelvin Guu"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Vladimir Karpukhin"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Diederik P. Kingma"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Mandar Joshi"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Jeff Johnson"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "AAAI 2018"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "ICLR 2015"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Patrick Lewis"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Ethan Perez"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "masked language models"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "pre-trained seq2seq model"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "dense vector index of Wikipedia"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "RAG (Retrieval-Augmented Generation)"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Dense Passage Retriever (DPR)"
+    },
+    {
+      "chunk_indices": [
+        1,
+        3,
+        4,
+        9,
+        10
+      ],
+      "id": "T5"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Memory Networks"
+    },
+    {
+      "chunk_indices": [
+        0,
+        1,
+        3
+      ],
+      "id": "Natural Questions"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "WebQuestions"
+    },
+    {
+      "chunk_indices": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "id": "TriviaQA"
+    },
+    {
+      "chunk_indices": [
+        2,
+        9,
+        12
+      ],
+      "id": "RAG paper"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "HuggingFace Transformers Library"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3
+      ],
+      "id": "BERTBASE"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "BART-large"
+    },
+    {
+      "chunk_indices": [
+        3,
+        6
+      ],
+      "id": "Adam optimizer"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "seq2seq transformer"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Lee et al."
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Paper 31"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Karpukhin et al."
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Paper 26"
+    },
+    {
+      "chunk_indices": [
+        3,
+        4
+      ],
+      "id": "FAISS"
+    },
+    {
+      "chunk_indices": [
+        5,
+        12
+      ],
+      "id": "BART model"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Q-BLEU-1 metric"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "BLEU"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [67]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [33]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [34]"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "T5-11B"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Thorne and Vlachos"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "2-way task study"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "FEVER-2"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "FEVER-3"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Work 33"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Work 59"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Work 39"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "BM25 retriever (Work 53)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "DrQA (Work 5)"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "GPT-2"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Paper 5"
+    },
+    {
+      "chunk_indices": [
+        7,
+        10
+      ],
+      "id": "Paper 29"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Paper 56"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Our work"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Paper [44]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Paper [26]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Paper [46]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Paper [6]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Memory networks [64]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Concurrent work [14]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "retrieve-and-edit approaches"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "GPT-2 paper"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "MS MARCO paper"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Payal Bajaj"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "EP"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "PL"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Advanced language models"
+    },
+    {
+      "chunk_indices": [
+        13,
+        14
+      ],
+      "id": "Current Paper"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Roy Frostig"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Jacob Devlin"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Angela Fan"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Paper abs/2004.07202 (2020)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "A knowledge-grounded neural conversation model (2018)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "When will AI exceed human performance? evidence from AI experts (2017)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "REALM: Retrieval-augmented language model pre-training (2020)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "TriviaQA dataset (2017)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Luke Zettlemoyer"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Large Language Models (LLMs)"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "External Knowledge Base"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        10,
+        11
+      ],
+      "id": "Naive RAG"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "id": "Advanced RAG"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "id": "Modular RAG"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2,
+        9,
+        11,
+        12
+      ],
+      "id": "ChatGPT"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Transformer architecture"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "retrieval component"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "generation component"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "augmentation techniques"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Large Language Model (LLM)"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "In-Context Learning (ICL)"
+    },
+    {
+      "chunk_indices": [
+        1,
+        5,
+        8
+      ],
+      "id": "Fine-tuning"
+    },
+    {
+      "chunk_indices": [
+        1,
+        2,
+        5
+      ],
+      "id": "Retrieval"
+    },
+    {
+      "chunk_indices": [
+        1,
+        2
+      ],
+      "id": "Generation"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Augmentation"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Evaluation"
+    },
+    {
+      "chunk_indices": [
+        2,
+        4,
+        11,
+        12,
+        13
+      ],
+      "id": "LLM"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3
+      ],
+      "id": "Vector Database"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3
+      ],
+      "id": "Embedding Model"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Retrieval phase"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Large language model"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Pre-retrieval strategy"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Post-retrieval strategy"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Chunk vectors"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Top K chunks"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Prompt"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Retrieval challenges"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Pre-retrieval process"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Post-retrieval process"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Search module"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "RAG-Fusion"
+    },
+    {
+      "chunk_indices": [
+        4,
+        5
+      ],
+      "id": "Memory module"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Predict module"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Task Adapter module"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Rewrite-Retrieve-Read model"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Generate-Read model"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Hybrid retrieval strategies"
+    },
+    {
+      "chunk_indices": [
+        6,
+        9,
+        10
+      ],
+      "id": "LLMs"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Fine-tuning (FT)"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Retrieval Augmented Generation (RAG)"
+    },
+    {
+      "chunk_indices": [
+        6,
+        8
+      ],
+      "id": "Prompt engineering"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "External knowledge"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Model adaptation"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Dynamic environment"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Computational resources"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "CoG"
+    },
+    {
+      "chunk_indices": [
+        7,
+        9
+      ],
+      "id": "DenseX"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Self-RAG"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Iterative"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Pre-training"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Inference"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Adaptive"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Unstructured Data"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Semi-structured Data"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Structured Data"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "KnowledGPT"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "G-Retriever"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "SKR"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "GenRead"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Selfmem"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Retrieval granularity"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Propositions"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Small2Big"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Metadata Attachments"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Reverse HyDE"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Hierarchical index structure"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Knowledge Graph index"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "KGP"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "User Query"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Query Expansion"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Sub-Query"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Chain-of-Verification"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Query Transformation"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Query Routing"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Metadata Router"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Semantic Router"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Hybrid Routing"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Sparse Encoder (BM25)"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Dense Retriever (BERT)"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Embedding Models (AngIE, Voyage, BGE)"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Fine-tuning (LSR)"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "PROMPTAGATOR"
+    },
+    {
+      "chunk_indices": [
+        12,
+        13
+      ],
+      "id": "REPLUG"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Retriever"
+    },
+    {
+      "chunk_indices": [
+        3,
+        8,
+        13
+      ],
+      "id": "RLHF"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Adapter Fine-tuning"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "UP\u2011RISE"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "AAR"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "BGM"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "KL divergence"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "External adapter"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Prompt pool"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Universal adapter"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Bridge Seq2Seq model"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Retrieval-Augmented Generation for Large Language Models: A Survey"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Yunfan Gao"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Haofen Wang"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Paper [1]"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Paper [2]"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Survey on Retrieval Augmented Generation (RAG)"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "arXiv:2312.10997v5 [cs.CL] 27 Mar 2024"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Over 100 RAG studies"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "RAG Survey Paper"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Retrieve-Read framework (ref 7)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Paper [8]"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "LlamaIndex"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "LangChain"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "HayStack"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Reference [7]"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "References [9-11]"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Reference [12]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [7]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [13]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [22]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [14]"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Paper [24]"
+    },
+    {
+      "chunk_indices": [
+        6,
+        9,
+        10,
+        11,
+        13
+      ],
+      "id": "Current paper"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Paper [28]"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Paper [29] CoG"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Paper [30] DenseX"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "RAG-LongContext"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "RETRO++"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Paper 30"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Paper 60"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Paper 44"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Work [89]"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Small2Big (paper) [90]"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "KGP (paper) [91]"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "least-to-most prompting method"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Chain-of-Verification (CoVe)"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "RRR (Rewrite-retrieve-read)"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "BEQUE"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "HyDE"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Step-back Prompting method"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "LLM-Embedder"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "UP-RISE"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "PKG"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "SpanBERT"
+    },
+    {
+      "chunk_indices": [
+        3,
+        6,
+        13
+      ],
+      "id": "BERT"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "GPT-2 Small"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "LLaMA-7B"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "LLMLingua"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "RECOMP"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Filter-Reranker"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Ma et al."
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "SANTA framework"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "contrastive learning"
+    },
+    {
+      "chunk_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        13,
+        14
+      ],
+      "id": "SELF-RAG"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "id": "reflection tokens"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "retrieval tokens"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "critique tokens"
+    },
+    {
+      "chunk_indices": [
+        0,
+        2
+      ],
+      "id": "Llama2-chat"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "need for retrieval"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "generation quality"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "factual errors"
+    },
+    {
+      "chunk_indices": [
+        1,
+        5
+      ],
+      "id": "retrieval token"
+    },
+    {
+      "chunk_indices": [
+        1,
+        5
+      ],
+      "id": "critique token"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "retriever model"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "generator LM"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "input prompt"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "retrieved passages"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "conventional RAG"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Language Model (LM)"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Critic Model"
+    },
+    {
+      "chunk_indices": [
+        2,
+        5,
+        6
+      ],
+      "id": "GPT-4"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Retrieval-augmented ChatGPT"
+    },
+    {
+      "chunk_indices": [
+        2,
+        9,
+        10
+      ],
+      "id": "Alpaca"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "customizable decoding algorithm"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "segment-level beam search scores"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Lin et al. (2023) method"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Yoran et al. (2023) method"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "LATS (Zhou et al., 2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Reinforcement Learning from Human Feedback (RLHF)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Wu et al. (2023) fine-grained RLHF"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "retrieval on-demand"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "self-reflection"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "retriever and LM"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "natural language inference model"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "LMs"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "multiple reward models"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "controllable generation"
+    },
+    {
+      "chunk_indices": [
+        4,
+        5
+      ],
+      "id": "Retriever R"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Generator LM M"
+    },
+    {
+      "chunk_indices": [
+        4,
+        8
+      ],
+      "id": "ISREL"
+    },
+    {
+      "chunk_indices": [
+        4,
+        8,
+        13
+      ],
+      "id": "ISSUP"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "ISUSE"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "input x"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "output y"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Retrieval decision"
+    },
+    {
+      "chunk_indices": [
+        5,
+        7,
+        12,
+        13,
+        14
+      ],
+      "id": "SELF\u2011RAG"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Generator Model M"
+    },
+    {
+      "chunk_indices": [
+        5,
+        6
+      ],
+      "id": "Critic Model C"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "ISREL/ISSUP/ISUSE"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "utility of retrieval"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "expanded model vocabulary"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Louisiana"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Louis XIV"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Georgia"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "King George II"
+    },
+    {
+      "chunk_indices": [
+        6,
+        7
+      ],
+      "id": "Llama 2-7B"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Critic (C)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Generator model (M)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Retrieval model (R)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "RLHF (PPO)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "retrieved text chunks"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "GPT\u20114"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Retrieve token"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Threshold"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Tree-decoding"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Critique token groups"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Weights wG"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "multiple preferences"
+    },
+    {
+      "chunk_indices": [
+        8,
+        9
+      ],
+      "id": "LM"
+    },
+    {
+      "chunk_indices": [
+        9,
+        10
+      ],
+      "id": "Llama2"
+    },
+    {
+      "chunk_indices": [
+        9,
+        14
+      ],
+      "id": "PubHealth dataset"
+    },
+    {
+      "chunk_indices": [
+        9,
+        14
+      ],
+      "id": "PopQA dataset"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "FactScore"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Ret-ChatGPT"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Ret-Llama2-chat"
+    },
+    {
+      "chunk_indices": [
+        10,
+        12
+      ],
+      "id": "SAIL"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Toolformer"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Contriever-MS MARCO"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Open-Instruct"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "SELF-RAG 7B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "SELF-RAG 13B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Llama2-c13B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Alpaca7B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "CoVE65B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Retrieval baseline"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Non-retrieval baseline"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Citation accuracy"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Tasks requiring copying"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Gao et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Llama2\u2011FT 7B"
+    },
+    {
+      "chunk_indices": [
+        12,
+        13
+      ],
+      "id": "No Retriever"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "No Critic"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Retrieve top1"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "ISSUP score"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "standard RAG approaches"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Hard constraints"
+    },
+    {
+      "chunk_indices": [
+        12,
+        13
+      ],
+      "id": "critique\u2011guided beam search"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Remove ISSUP"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Retrieve top\u202f1"
+    },
+    {
+      "chunk_indices": [
+        13,
+        14
+      ],
+      "id": "PopQA"
+    },
+    {
+      "chunk_indices": [
+        13,
+        14
+      ],
+      "id": "PubHealth"
+    },
+    {
+      "chunk_indices": [
+        13,
+        14
+      ],
+      "id": "ASQA"
+    },
+    {
+      "chunk_indices": [
+        13,
+        14
+      ],
+      "id": "training data size"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "Critic baselines"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "ISSUP weight"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "citation precision"
+    },
+    {
+      "chunk_indices": [
+        13
+      ],
+      "id": "MAUVE scores"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "practitioners"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "threshold \u03b4"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "reflection tokens (ISREL, ISSUP)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "human evaluations"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Akari Asai"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Zeqiu Wu"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Yizhong Wang"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Avirup Sil"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Hannaneh Hajishirzi"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Lewis et al. 2020"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Asai et al. 2023a"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Retrieval-Augmented Generation"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Ziegler et al., 2019"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Ouyang et al., 2022"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Guu et al., 2020"
+    },
+    {
+      "chunk_indices": [
+        2,
+        5
+      ],
+      "id": "OpenAI"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Schick et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Lin et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Zhou et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Ouyang et al. (2022)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Wu et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Xie et al. (2023)"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Schulman et al. (2017)"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Dhuliawala et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Madaan et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Paul et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        5,
+        13,
+        14
+      ],
+      "id": "Liu et al. (2023a)"
+    },
+    {
+      "chunk_indices": [
+        5,
+        8
+      ],
+      "id": "Wu et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Critic model C"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Generator model M"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Algorithm 1"
+    },
+    {
+      "chunk_indices": [
+        6,
+        12
+      ],
+      "id": "SELF-RAG paper"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Liu et al., 2023b"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Chen et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        6,
+        8
+      ],
+      "id": "Touvron et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Liu"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Chen"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "C (critic model)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Touvron et al. 2023"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Ouyang et al. 2022"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "RLHF (paper)"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Keskar et al. 2019"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Lu et al. 2022"
+    },
+    {
+      "chunk_indices": [
+        7
+      ],
+      "id": "Min et al. 2023"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Min et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Min"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Touvron"
+    },
+    {
+      "chunk_indices": [
+        8
+      ],
+      "id": "Wu"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Wei et al., 2022"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Sanh et al., 2022"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "PubHealth dataset (Zhang et al., 2023)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "ARC-6 dataset (Clark et al., 2018)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "PopQA (Mallen et al., 2023)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "TriviaQA (Joshi et al., 2017)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Llama2 (Touvron et al., 2023)"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Wei"
+    },
+    {
+      "chunk_indices": [
+        9
+      ],
+      "id": "Sanh"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Llama2-FT"
+    },
+    {
+      "chunk_indices": [
+        10,
+        12
+      ],
+      "id": "Luo et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Schick et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        10
+      ],
+      "id": "Izacard et al., 2022a"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "CoVE"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Dhuliawala et al."
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Llama265B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Our SELF -RAG 7B"
+    },
+    {
+      "chunk_indices": [
+        11
+      ],
+      "id": "Our SELF -RAG 13 B"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Alpaca dataset"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Dubois et al., 2023"
+    },
+    {
+      "chunk_indices": [
+        12
+      ],
+      "id": "Llama2-FT 7B"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Menick et al. (2022)"
+    },
+    {
+      "chunk_indices": [
+        14
+      ],
+      "id": "Llama2\u2011FT7B"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Gautier Izacard"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Edouard Grave"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Facebook AI Research"
+    },
+    {
+      "chunk_indices": [
+        0,
+        4,
+        5
+      ],
+      "id": "Generative Models"
+    },
+    {
+      "chunk_indices": [
+        0
+      ],
+      "id": "Passage Retrieval"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Fusion-in-Decoder method"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Generative modeling"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Retrieval (sparse or dense)"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Sequence-to-sequence model"
+    },
+    {
+      "chunk_indices": [
+        1,
+        5
+      ],
+      "id": "Extractive models"
+    },
+    {
+      "chunk_indices": [
+        1,
+        2
+      ],
+      "id": "Open domain question answering"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "TriviaQA benchmark"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "Natural Questions benchmark"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "multiple passages"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "answer generation"
+    },
+    {
+      "chunk_indices": [
+        1
+      ],
+      "id": "retrieving supporting passages"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Retrieval step"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Generative model"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Dense representation"
+    },
+    {
+      "chunk_indices": [
+        2
+      ],
+      "id": "Weak supervision"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3,
+        4
+      ],
+      "id": "BM25"
+    },
+    {
+      "chunk_indices": [
+        2,
+        3,
+        4
+      ],
+      "id": "Fusion-in-Decoder"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Apache Lucene"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "SpaCy"
+    },
+    {
+      "chunk_indices": [
+        3,
+        4,
+        5
+      ],
+      "id": "NaturalQuestions"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Encoder"
+    },
+    {
+      "chunk_indices": [
+        3
+      ],
+      "id": "Decoder"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "T5 model"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "SQuAD"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Exact Match metric"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "Extractive approaches"
+    },
+    {
+      "chunk_indices": [
+        4
+      ],
+      "id": "large number of passages"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Our method"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Closed book T5 model"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Wikipedia with BM25 retrieval"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Passages"
+    },
+    {
+      "chunk_indices": [
+        5
+      ],
+      "id": "Fewer Passages"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Retrieval-augmented language model"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Dense passage retrieval"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Question answering"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Retrieval-augmented generation"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Weakly supervised question answering"
+    },
+    {
+      "chunk_indices": [
+        6
+      ],
+      "id": "Latent retrieval"
+    }
+  ],
+  "edges": [
+    {
+      "type": "uses",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Parametric memory (pre-trained seq2seq model)"
+    },
+    {
+      "type": "uses",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Non-parametric memory (dense vector index of Wikipedia)"
+    },
+    {
+      "type": "fine-tuned for",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Knowledge-intensive NLP tasks"
+    },
+    {
+      "type": "achieves state-of-the-art on",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Open domain QA tasks"
+    },
+    {
+      "type": "extends beyond",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "REALM"
+    },
+    {
+      "type": "enhances",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Large Language Models (LLMs)"
+    },
+    {
+      "type": "retrieves from",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "External Knowledge Base"
+    },
+    {
+      "type": "includes",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "retrieval component"
+    },
+    {
+      "type": "includes",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "generation component"
+    },
+    {
+      "type": "includes",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "augmentation techniques"
+    },
+    {
+      "type": "is a paradigm of",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Naive RAG"
+    },
+    {
+      "type": "is a paradigm of",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Advanced RAG"
+    },
+    {
+      "type": "is a paradigm of",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Modular RAG"
+    },
+    {
+      "type": "accelerated research on",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "ChatGPT"
+    },
+    {
+      "type": "derived-from",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Transformer architecture",
+      "category": "citation"
+    },
+    {
+      "type": "integrates with",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Large Language Model (LLM)"
+    },
+    {
+      "type": "comprises",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Retrieval"
+    },
+    {
+      "type": "comprises",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Generation"
+    },
+    {
+      "type": "comprises",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Augmentation"
+    },
+    {
+      "type": "enhances",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Fine-tuning"
+    },
+    {
+      "type": "assesses",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "Evaluation"
+    },
+    {
+      "type": "derived-from",
+      "source": "Retrieval-Augmented Generation (RAG)",
+      "target": "SELF-RAG",
+      "category": "citation"
+    },
+    {
+      "type": "accessed by",
+      "source": "Non-parametric memory (dense vector index of Wikipedia)",
+      "target": "Neural retriever"
+    },
+    {
+      "type": "accesses",
+      "source": "Non-parametric memory (dense vector index of Wikipedia)",
+      "target": "DPR \u2013 pre-trained retriever"
+    },
+    {
+      "type": "uses",
+      "source": "Non-parametric memory (dense vector index of Wikipedia)",
+      "target": "RAG"
+    },
+    {
+      "type": "combines with",
+      "source": "REALM",
+      "target": "Masked language models"
+    },
+    {
+      "type": "uses",
+      "source": "REALM",
+      "target": "Differentiable retriever"
+    },
+    {
+      "type": "cites",
+      "source": "REALM",
+      "target": "RAG",
+      "category": "citation"
+    },
+    {
+      "source": "REALM",
+      "target": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "combines with",
+      "source": "ORQA",
+      "target": "Masked language models"
+    },
+    {
+      "type": "uses",
+      "source": "ORQA",
+      "target": "Differentiable retriever"
+    },
+    {
+      "source": "ORQA",
+      "target": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "combines",
+      "source": "BART \u2013 pre-trained seq2seq model",
+      "target": "RAG"
+    },
+    {
+      "type": "embodies",
+      "source": "BART \u2013 pre-trained seq2seq model",
+      "target": "Parametric memory (seq2seq transformer)"
+    },
+    {
+      "type": "uses",
+      "source": "Parametric memory (seq2seq transformer)",
+      "target": "RAG"
+    },
+    {
+      "type": "applies to",
+      "source": "Knowledge-intensive tasks",
+      "target": "RAG"
+    },
+    {
+      "type": "improves performance on",
+      "source": "Open-domain extractive question answering",
+      "target": "RAG"
+    },
+    {
+      "type": "employed by",
+      "source": "Top\u2011K marginalization over latent documents",
+      "target": "RAG"
+    },
+    {
+      "type": "combines",
+      "source": "RAG",
+      "target": "DPR \u2013 pre-trained retriever"
+    },
+    {
+      "type": "achieves",
+      "source": "RAG",
+      "target": "State\u2011of\u2011the\u2011art results on Natural Questions, WebQuestions, CuratedTrec, TriviaQA, MS\u2011MARCO, Jeopardy generation, FEVER"
+    },
+    {
+      "type": "decoding procedure used by",
+      "source": "RAG",
+      "target": "Thorough Decoding"
+    },
+    {
+      "type": "decoding procedure used by",
+      "source": "RAG",
+      "target": "Fast Decoding"
+    },
+    {
+      "type": "non\u2011parametric knowledge source for",
+      "source": "RAG",
+      "target": "Wikipedia dump"
+    },
+    {
+      "type": "experimented on",
+      "source": "RAG",
+      "target": "Open-domain Question Answering"
+    },
+    {
+      "type": "evaluated for NLG capability",
+      "source": "RAG",
+      "target": "MSMARCO NLG task"
+    },
+    {
+      "type": "compared with",
+      "source": "RAG",
+      "target": "Closed-Book QA"
+    },
+    {
+      "type": "compared with",
+      "source": "RAG",
+      "target": "extractive QA paradigm"
+    },
+    {
+      "type": "used_for",
+      "source": "RAG",
+      "target": "MSMARCO"
+    },
+    {
+      "type": "uses as factual knowledge source",
+      "source": "RAG",
+      "target": "Wikipedia"
+    },
+    {
+      "type": "evaluated_in",
+      "source": "RAG",
+      "target": "Jeopardy"
+    },
+    {
+      "type": "cites",
+      "source": "RAG",
+      "target": "FEVER",
+      "category": "citation"
+    },
+    {
+      "type": "sets_state_of_the_art_on",
+      "source": "RAG",
+      "target": "Open-domain QA"
+    },
+    {
+      "type": "derived-from",
+      "source": "RAG",
+      "target": "DPR",
+      "category": "citation"
+    },
+    {
+      "type": "uses retrieval supervision not required by",
+      "source": "RAG",
+      "target": "BART"
+    },
+    {
+      "type": "does_not_require_salient_span_masking",
+      "source": "RAG",
+      "target": "T5-11B+SSM"
+    },
+    {
+      "type": "evaluated on",
+      "source": "RAG",
+      "target": "MS-MARCO"
+    },
+    {
+      "type": "uses non\u2011parametric memory to guide",
+      "source": "RAG",
+      "target": "parametric memory"
+    },
+    {
+      "type": "scores within 4.3% on FEVER",
+      "source": "RAG",
+      "target": "state-of-the-art models"
+    },
+    {
+      "type": "retrieves document 1 for generation of",
+      "source": "RAG",
+      "target": "A Farewell to Arms"
+    },
+    {
+      "type": "retrieves document 2 for generation of",
+      "source": "RAG",
+      "target": "The Sun Also Rises"
+    },
+    {
+      "type": "low accuracy when mismatched",
+      "source": "RAG",
+      "target": "World leaders index (2016/2018)"
+    },
+    {
+      "type": "has similar misuse concerns as",
+      "source": "RAG",
+      "target": "GPT\u20112"
+    },
+    {
+      "source": "RAG",
+      "target": "T5",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper 31",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper 26",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "FAISS",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "SearchQA",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper [67]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Q-BLEU-1 metric",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper [33]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper [34]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "T5-11B",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Thorne and Vlachos",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "is a paradigm of",
+      "source": "RAG",
+      "target": "Naive RAG"
+    },
+    {
+      "type": "further_training",
+      "source": "RAG",
+      "target": "Fine-tuning"
+    },
+    {
+      "type": "includes",
+      "source": "RAG",
+      "target": "Retrieval"
+    },
+    {
+      "type": "includes",
+      "source": "RAG",
+      "target": "Generation"
+    },
+    {
+      "type": "can complement",
+      "source": "RAG",
+      "target": "Fine-tuning (FT)"
+    },
+    {
+      "type": "low_modification",
+      "source": "RAG",
+      "target": "Prompt engineering"
+    },
+    {
+      "type": "requires",
+      "source": "RAG",
+      "target": "External knowledge"
+    },
+    {
+      "type": "excels in",
+      "source": "RAG",
+      "target": "Dynamic environment"
+    },
+    {
+      "type": "provides internal knowledge for",
+      "source": "RAG",
+      "target": "LLMs"
+    },
+    {
+      "type": "retrieval_source",
+      "source": "RAG",
+      "target": "Unstructured Data"
+    },
+    {
+      "type": "poses_challenges",
+      "source": "RAG",
+      "target": "Semi-structured Data"
+    },
+    {
+      "type": "provides_precise_info",
+      "source": "RAG",
+      "target": "Structured Data"
+    },
+    {
+      "type": "enhances",
+      "source": "RAG",
+      "target": "KnowledGPT"
+    },
+    {
+      "type": "integrates",
+      "source": "RAG",
+      "target": "G-Retriever"
+    },
+    {
+      "type": "enhances",
+      "source": "RAG",
+      "target": "SKR"
+    },
+    {
+      "type": "affects",
+      "source": "RAG",
+      "target": "Retrieval granularity"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper [29] CoG",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "Paper [30] DenseX",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG",
+      "target": "SELF-RAG",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "improves over",
+      "source": "RAG models",
+      "target": "BART baseline"
+    },
+    {
+      "type": "near state-of-the-art performance",
+      "source": "RAG models",
+      "target": "FEVER dataset"
+    },
+    {
+      "type": "uses component",
+      "source": "RAG models",
+      "target": "Retriever (DPR)"
+    },
+    {
+      "type": "uses component",
+      "source": "RAG models",
+      "target": "Generator"
+    },
+    {
+      "type": "can be replaced in",
+      "source": "RAG models",
+      "target": "Non\u2011parametric memory"
+    },
+    {
+      "type": "is variant of",
+      "source": "RAG models",
+      "target": "RAG-Sequence model"
+    },
+    {
+      "type": "is variant of",
+      "source": "RAG models",
+      "target": "RAG-Token model"
+    },
+    {
+      "type": "based on",
+      "source": "Retriever (DPR)",
+      "target": "bi-encoder architecture"
+    },
+    {
+      "type": "marginalizes over",
+      "source": "Retriever (DPR)",
+      "target": "Generator"
+    },
+    {
+      "type": "uses same document",
+      "source": "Retriever (DPR)",
+      "target": "RAG-Sequence model"
+    },
+    {
+      "type": "uses different document per token",
+      "source": "Retriever (DPR)",
+      "target": "RAG-Token model"
+    },
+    {
+      "type": "interacts with",
+      "source": "Non\u2011parametric memory",
+      "target": "parametric memory"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "Natural Questions",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "TriviaQA",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "DPR",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "BERTBASE",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "BART-large",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "Adam optimizer",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token model",
+      "target": "seq2seq transformer",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "uses",
+      "source": "RAG-Token",
+      "target": "DPR Retriever"
+    },
+    {
+      "type": "uses",
+      "source": "RAG-Token",
+      "target": "BART Generator"
+    },
+    {
+      "type": "more diverse than",
+      "source": "RAG-Token",
+      "target": "RAG-Sequence"
+    },
+    {
+      "type": "more diverse than",
+      "source": "RAG-Token",
+      "target": "BART"
+    },
+    {
+      "type": "Bleu-1 score decreases with more documents",
+      "source": "RAG-Token",
+      "target": "retrieved documents"
+    },
+    {
+      "source": "RAG-Token",
+      "target": "Paper 5",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token",
+      "target": "Paper 29",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Token",
+      "target": "Paper 56",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "uses",
+      "source": "RAG-Sequence",
+      "target": "DPR Retriever"
+    },
+    {
+      "type": "uses",
+      "source": "RAG-Sequence",
+      "target": "BART Generator"
+    },
+    {
+      "type": "more diverse than",
+      "source": "RAG-Sequence",
+      "target": "BART"
+    },
+    {
+      "type": "performance improves as number increases",
+      "source": "RAG-Sequence",
+      "target": "retrieved documents"
+    },
+    {
+      "source": "RAG-Sequence",
+      "target": "Paper 5",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Sequence",
+      "target": "Paper 29",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-Sequence",
+      "target": "Paper 56",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "employs",
+      "source": "DPR Retriever",
+      "target": "Document Encoder (BERTd)"
+    },
+    {
+      "type": "employs",
+      "source": "DPR Retriever",
+      "target": "Query Encoder (BERTq)"
+    },
+    {
+      "type": "creates",
+      "source": "DPR Retriever",
+      "target": "Document Index (Non-parametric memory)"
+    },
+    {
+      "type": "jointly trains",
+      "source": "DPR Retriever",
+      "target": "Training"
+    },
+    {
+      "type": "jointly trains",
+      "source": "BART Generator",
+      "target": "Training"
+    },
+    {
+      "type": "fine-tunes",
+      "source": "Query Encoder (BERTq)",
+      "target": "Training"
+    },
+    {
+      "type": "indexes documents from",
+      "source": "Wikipedia dump",
+      "target": "FAISS (MIPS index)"
+    },
+    {
+      "type": "uses approximation method",
+      "source": "FAISS (MIPS index)",
+      "target": "Hierarchical Navigable Small World"
+    },
+    {
+      "type": "dataset used in",
+      "source": "Open-domain Question Answering",
+      "target": "Natural Questions (NQ)"
+    },
+    {
+      "type": "cannot_answer_using",
+      "source": "MSMARCO",
+      "target": "Wikipedia"
+    },
+    {
+      "type": "requires_evidence_from",
+      "source": "Wikipedia",
+      "target": "FEVER"
+    },
+    {
+      "type": "uses source",
+      "source": "Wikipedia",
+      "target": "CoG"
+    },
+    {
+      "type": "uses source",
+      "source": "Wikipedia",
+      "target": "DenseX"
+    },
+    {
+      "type": "uses source",
+      "source": "Wikipedia",
+      "target": "Self-RAG"
+    },
+    {
+      "type": "provides_splits_for",
+      "source": "Jeopardy",
+      "target": "SearchQA"
+    },
+    {
+      "type": "compared_with",
+      "source": "Jeopardy",
+      "target": "BART"
+    },
+    {
+      "type": "evaluated_by",
+      "source": "Jeopardy",
+      "target": "Q-BLEU-1"
+    },
+    {
+      "type": "assesses_factuality_and_specificity",
+      "source": "Jeopardy",
+      "target": "Human Evaluation"
+    },
+    {
+      "type": "generated partially correct response about",
+      "source": "BART",
+      "target": "The Divine Comedy"
+    },
+    {
+      "source": "FEVER",
+      "target": "RAG paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "DPR",
+      "target": "RAG paper",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "passages retrieved with",
+      "source": "DPR",
+      "target": "TriviaQA"
+    },
+    {
+      "type": "uses",
+      "source": "DPR",
+      "target": "Retrieval step"
+    },
+    {
+      "type": "retrieves_with",
+      "source": "DPR",
+      "target": "FAISS"
+    },
+    {
+      "type": "represents_using",
+      "source": "DPR",
+      "target": "BERT"
+    },
+    {
+      "type": "passages retrieved with",
+      "source": "DPR",
+      "target": "NaturalQuestions"
+    },
+    {
+      "type": "provide specific information for",
+      "source": "gold passages",
+      "target": "reference answer"
+    },
+    {
+      "type": "author of",
+      "source": "Ernest Hemingway",
+      "target": "A Farewell to Arms"
+    },
+    {
+      "type": "author of",
+      "source": "Ernest Hemingway",
+      "target": "The Sun Also Rises"
+    },
+    {
+      "type": "outperforms",
+      "source": "BM25 retriever",
+      "target": "Dense retriever"
+    },
+    {
+      "type": "best on",
+      "source": "BM25 retriever",
+      "target": "FEVER task"
+    },
+    {
+      "type": "accuracy 70% when matched",
+      "source": "2016 index",
+      "target": "2016 world leaders"
+    },
+    {
+      "type": "accuracy 4% when mismatched",
+      "source": "2016 index",
+      "target": "2018 world leaders"
+    },
+    {
+      "type": "accuracy 68% when matched",
+      "source": "2018 index",
+      "target": "2018 world leaders"
+    },
+    {
+      "type": "accuracy 12% when mismatched",
+      "source": "2018 index",
+      "target": "2016 world leaders"
+    },
+    {
+      "type": "higher recall improves exact match",
+      "source": "retrieved documents",
+      "target": "NQ (Natural Questions)"
+    },
+    {
+      "type": "updates by replacing non\u2011parametric memory",
+      "source": "retrieval module",
+      "target": "RAG's world knowledge"
+    },
+    {
+      "type": "validates effectiveness of",
+      "source": "Retrieval component",
+      "target": "Model"
+    },
+    {
+      "type": "can be jointly pre\u2011trained with",
+      "source": "Retrieval component",
+      "target": "Generator component"
+    },
+    {
+      "type": "hot\u2011swapped to update",
+      "source": "Retrieval index",
+      "target": "Model"
+    },
+    {
+      "type": "published_by",
+      "source": "Semantic Parsing on Freebase from Question-Answer Pairs",
+      "target": "Association for Computational Linguistics"
+    },
+    {
+      "type": "presented_at",
+      "source": "Semantic Parsing on Freebase from Question-Answer Pairs",
+      "target": "EMNLP 2013"
+    },
+    {
+      "source": "Semantic Parsing on Freebase from Question-Answer Pairs",
+      "target": "Current Paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Semantic Parsing on Freebase from Question-Answer Pairs",
+      "target": "Roy Frostig",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "published_by",
+      "source": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "target": "Association for Computational Linguistics"
+    },
+    {
+      "source": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "target": "Current Paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "target": "Jacob Devlin",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "published_by",
+      "source": "ELI5: Long form question answering",
+      "target": "Association for Computational Linguistics"
+    },
+    {
+      "source": "ELI5: Long form question answering",
+      "target": "Current Paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "ELI5: Long form question answering",
+      "target": "Angela Fan",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "available_on",
+      "source": "SearchQA: A New Q&A Dataset Augmented with Context from a Search Engine",
+      "target": "arXiv"
+    },
+    {
+      "type": "available_on",
+      "source": "Palm: Pre-training an autoencoding&autoregressive language model for context-conditioned generation",
+      "target": "arXiv"
+    },
+    {
+      "type": "written_by",
+      "source": "A knowledge-grounded neural conversation model",
+      "target": "Marjan Ghazvininejad"
+    },
+    {
+      "type": "presented_at",
+      "source": "A knowledge-grounded neural conversation model",
+      "target": "AAAI 2018"
+    },
+    {
+      "type": "written_by",
+      "source": "When will AI exceed human performance? evidence from AI experts",
+      "target": "Katja Grace"
+    },
+    {
+      "type": "written_by",
+      "source": "Search engine guided neural machine translation",
+      "target": "Jiatao Gu"
+    },
+    {
+      "type": "written_by",
+      "source": "REALM: Retrieval-augmented language model pre-training",
+      "target": "Kelvin Guu"
+    },
+    {
+      "type": "written_by",
+      "source": "Dense passage retrieval for open-domain question answering",
+      "target": "Vladimir Karpukhin"
+    },
+    {
+      "type": "written_by",
+      "source": "Adam: A method for stochastic optimization",
+      "target": "Diederik P. Kingma"
+    },
+    {
+      "type": "presented_at",
+      "source": "Adam: A method for stochastic optimization",
+      "target": "ICLR 2015"
+    },
+    {
+      "type": "written_by",
+      "source": "TriviaQA: A Large Scale Distantly Supervised Challenge Dataset for Reading Comprehension",
+      "target": "Mandar Joshi"
+    },
+    {
+      "type": "written_by",
+      "source": "Billion-scale similarity search with GPUs",
+      "target": "Jeff Johnson"
+    },
+    {
+      "source": "Marjan Ghazvininejad",
+      "target": "A knowledge-grounded neural conversation model (2018)",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Kelvin Guu",
+      "target": "REALM: Retrieval-augmented language model pre-training (2020)",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "target": "Patrick Lewis",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "target": "Ethan Perez",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "target": "masked language models",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "target": "pre-trained seq2seq model",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "target": "dense vector index of Wikipedia",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG (Retrieval-Augmented Generation)",
+      "target": "Dense Passage Retriever (DPR)",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "based_on",
+      "source": "T5",
+      "target": "Fusion-in-Decoder"
+    },
+    {
+      "type": "achieves_state_of_the_art_on",
+      "source": "Natural Questions",
+      "target": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)"
+    },
+    {
+      "type": "achieves_state_of_the_art_on",
+      "source": "TriviaQA",
+      "target": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)"
+    },
+    {
+      "type": "fine-tuned on",
+      "source": "TriviaQA",
+      "target": "Fusion-in-Decoder"
+    },
+    {
+      "source": "RAG paper",
+      "target": "HuggingFace Transformers Library",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "BERTBASE",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "Work 33",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "Work 59",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "Work 39",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "BM25 retriever (Work 53)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "DrQA (Work 5)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "GPT-2 paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "BART model",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "MS MARCO paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "EP",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "RAG paper",
+      "target": "PL",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "trained with",
+      "source": "Adam optimizer",
+      "target": "BERT"
+    },
+    {
+      "source": "Lee et al.",
+      "target": "Paper 31",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Karpukhin et al.",
+      "target": "Paper 26",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Q-BLEU-1 metric",
+      "target": "BLEU",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "Thorne and Vlachos",
+      "target": "2-way task study",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Paper 29",
+      "target": "CoG",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Paper [44]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Paper [26]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Paper [46]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Paper [6]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Memory networks [64]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "Concurrent work [14]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Our work",
+      "target": "retrieve-and-edit approaches",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "MS MARCO paper",
+      "target": "Payal Bajaj",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Current Paper",
+      "target": "SELF\u2011RAG",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Current Paper",
+      "target": "Liu et al. (2023a)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current Paper",
+      "target": "Menick et al. (2022)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Paper abs/2004.07202 (2020)",
+      "target": "A knowledge-grounded neural conversation model (2018)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Paper abs/2004.07202 (2020)",
+      "target": "When will AI exceed human performance? evidence from AI experts (2017)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Paper abs/2004.07202 (2020)",
+      "target": "REALM: Retrieval-augmented language model pre-training (2020)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Paper abs/2004.07202 (2020)",
+      "target": "TriviaQA dataset (2017)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "TriviaQA dataset (2017)",
+      "target": "Luke Zettlemoyer",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "enhances",
+      "source": "Large Language Models (LLMs)",
+      "target": "SELF-RAG"
+    },
+    {
+      "type": "suffer from",
+      "source": "Large Language Models (LLMs)",
+      "target": "factual errors"
+    },
+    {
+      "type": "derived-from",
+      "source": "Naive RAG",
+      "target": "Advanced RAG",
+      "category": "citation"
+    },
+    {
+      "type": "has issue",
+      "source": "Naive RAG",
+      "target": "Retrieval challenges"
+    },
+    {
+      "type": "derived-from",
+      "source": "Naive RAG",
+      "target": "Modular RAG",
+      "category": "citation"
+    },
+    {
+      "type": "relies on original query for retrieval by",
+      "source": "Naive RAG",
+      "target": "LLMs"
+    },
+    {
+      "type": "relies on",
+      "source": "Naive RAG",
+      "target": "User Query"
+    },
+    {
+      "source": "Naive RAG",
+      "target": "Retrieve-Read framework (ref 7)",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "employs",
+      "source": "Advanced RAG",
+      "target": "Pre-retrieval strategy"
+    },
+    {
+      "type": "employs",
+      "source": "Advanced RAG",
+      "target": "Post-retrieval strategy"
+    },
+    {
+      "type": "optimizes",
+      "source": "Advanced RAG",
+      "target": "Pre-retrieval process"
+    },
+    {
+      "type": "optimizes",
+      "source": "Advanced RAG",
+      "target": "Post-retrieval process"
+    },
+    {
+      "type": "derived-from",
+      "source": "Advanced RAG",
+      "target": "Modular RAG",
+      "category": "citation"
+    },
+    {
+      "source": "Advanced RAG",
+      "target": "Paper [8]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "introduces",
+      "source": "Modular RAG",
+      "target": "Search module"
+    },
+    {
+      "type": "introduces",
+      "source": "Modular RAG",
+      "target": "RAG-Fusion"
+    },
+    {
+      "type": "part_of",
+      "source": "Modular RAG",
+      "target": "Memory module"
+    },
+    {
+      "type": "part_of",
+      "source": "Modular RAG",
+      "target": "Predict module"
+    },
+    {
+      "type": "part_of",
+      "source": "Modular RAG",
+      "target": "Task Adapter module"
+    },
+    {
+      "type": "used_by",
+      "source": "Modular RAG",
+      "target": "Hybrid retrieval strategies"
+    },
+    {
+      "type": "variant_of",
+      "source": "Modular RAG",
+      "target": "Rewrite-Retrieve-Read model"
+    },
+    {
+      "type": "variant_of",
+      "source": "Modular RAG",
+      "target": "Generate-Read model"
+    },
+    {
+      "type": "compared_with",
+      "source": "Modular RAG",
+      "target": "Fine-tuning"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "LlamaIndex",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "LangChain",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "HayStack",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Reference [7]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "References [9-11]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Reference [12]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Paper [7]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Paper [13]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Paper [22]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Paper [14]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Modular RAG",
+      "target": "Paper [24]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "ChatGPT",
+      "target": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "baseline_for",
+      "source": "ChatGPT",
+      "target": "SELF-RAG"
+    },
+    {
+      "type": "outperforms",
+      "source": "ChatGPT",
+      "target": "SELF-RAG 7B"
+    },
+    {
+      "type": "outperforms",
+      "source": "ChatGPT",
+      "target": "SELF-RAG 13B"
+    },
+    {
+      "type": "outperforms in citation precision",
+      "source": "ChatGPT",
+      "target": "SELF\u2011RAG"
+    },
+    {
+      "type": "cites",
+      "source": "ChatGPT",
+      "target": "Gao et al. (2023)",
+      "category": "citation"
+    },
+    {
+      "type": "demonstrates",
+      "source": "Large Language Model (LLM)",
+      "target": "In-Context Learning (ICL)"
+    },
+    {
+      "type": "compared_with",
+      "source": "Fine-tuning",
+      "target": "Prompt engineering"
+    },
+    {
+      "type": "uses",
+      "source": "Retrieval",
+      "target": "Embedding Model"
+    },
+    {
+      "type": "accesses",
+      "source": "Retrieval",
+      "target": "Vector Database"
+    },
+    {
+      "type": "improves performance of",
+      "source": "Retrieval",
+      "target": "Generative Models"
+    },
+    {
+      "type": "uses",
+      "source": "Generation",
+      "target": "LLM"
+    },
+    {
+      "type": "performs",
+      "source": "LLM",
+      "target": "Query Expansion"
+    },
+    {
+      "type": "performs",
+      "source": "LLM",
+      "target": "Query Transformation"
+    },
+    {
+      "type": "derived-from",
+      "source": "LLM",
+      "target": "REPLUG",
+      "category": "citation"
+    },
+    {
+      "source": "LLM",
+      "target": "PROMPTAGATOR",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "LLM",
+      "target": "LLM-Embedder",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "enhances_quality_of",
+      "source": "LLM",
+      "target": "SELF-RAG"
+    },
+    {
+      "type": "stores vectors in",
+      "source": "Vector Database",
+      "target": "Embedding Model"
+    },
+    {
+      "type": "uses",
+      "source": "Embedding Model",
+      "target": "Retrieval phase"
+    },
+    {
+      "type": "computes similarity with",
+      "source": "Retrieval phase",
+      "target": "Chunk vectors"
+    },
+    {
+      "type": "retrieves",
+      "source": "Retrieval phase",
+      "target": "Top K chunks"
+    },
+    {
+      "type": "processed by",
+      "source": "Large language model",
+      "target": "Prompt"
+    },
+    {
+      "type": "used in",
+      "source": "Top K chunks",
+      "target": "Prompt"
+    },
+    {
+      "type": "uses",
+      "source": "LLMs",
+      "target": "GenRead"
+    },
+    {
+      "type": "uses",
+      "source": "LLMs",
+      "target": "Selfmem"
+    },
+    {
+      "type": "uses sentences as retrieval unit for",
+      "source": "LLMs",
+      "target": "Small2Big"
+    },
+    {
+      "type": "generates hypothetical questions with",
+      "source": "LLMs",
+      "target": "Reverse HyDE"
+    },
+    {
+      "type": "provides enriched metadata for",
+      "source": "LLMs",
+      "target": "Metadata Attachments"
+    },
+    {
+      "type": "requires",
+      "source": "Fine-tuning (FT)",
+      "target": "Model adaptation"
+    },
+    {
+      "type": "requires significant",
+      "source": "Fine-tuning (FT)",
+      "target": "Computational resources"
+    },
+    {
+      "type": "requires minimal",
+      "source": "Prompt engineering",
+      "target": "External knowledge"
+    },
+    {
+      "type": "requires minimal",
+      "source": "Prompt engineering",
+      "target": "Model adaptation"
+    },
+    {
+      "type": "uses retrieval process",
+      "source": "CoG",
+      "target": "Iterative"
+    },
+    {
+      "type": "has augmentation stage",
+      "source": "CoG",
+      "target": "Pre-training"
+    },
+    {
+      "type": "uses retrieval process",
+      "source": "DenseX",
+      "target": "Iterative"
+    },
+    {
+      "type": "has augmentation stage",
+      "source": "DenseX",
+      "target": "Pre-training"
+    },
+    {
+      "type": "uses",
+      "source": "DenseX",
+      "target": "Propositions"
+    },
+    {
+      "type": "influences",
+      "source": "DenseX",
+      "target": "Retrieval granularity"
+    },
+    {
+      "source": "DenseX",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "DenseX",
+      "target": "Paper 30",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "uses retrieval process",
+      "source": "Self-RAG",
+      "target": "Adaptive"
+    },
+    {
+      "type": "has augmentation stage",
+      "source": "Self-RAG",
+      "target": "Inference"
+    },
+    {
+      "source": "SKR",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "GenRead",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Selfmem",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "constructs hierarchical structure using",
+      "source": "Hierarchical index structure",
+      "target": "Knowledge Graph index"
+    },
+    {
+      "type": "builds index with",
+      "source": "Knowledge Graph index",
+      "target": "KGP"
+    },
+    {
+      "type": "enriches",
+      "source": "User Query",
+      "target": "Query Expansion"
+    },
+    {
+      "type": "rewrites",
+      "source": "User Query",
+      "target": "Query Transformation"
+    },
+    {
+      "type": "directs",
+      "source": "User Query",
+      "target": "Query Routing"
+    },
+    {
+      "type": "is a type of",
+      "source": "Query Expansion",
+      "target": "Sub-Query"
+    },
+    {
+      "type": "validates",
+      "source": "Query Expansion",
+      "target": "Chain-of-Verification"
+    },
+    {
+      "type": "component of",
+      "source": "Metadata Router",
+      "target": "Hybrid Routing"
+    },
+    {
+      "type": "component of",
+      "source": "Semantic Router",
+      "target": "Hybrid Routing"
+    },
+    {
+      "type": "complements",
+      "source": "Sparse Encoder (BM25)",
+      "target": "Embedding Models (AngIE, Voyage, BGE)"
+    },
+    {
+      "type": "complements",
+      "source": "Dense Retriever (BERT)",
+      "target": "Embedding Models (AngIE, Voyage, BGE)"
+    },
+    {
+      "type": "aligns with",
+      "source": "Dense Retriever (BERT)",
+      "target": "Fine-tuning (LSR)"
+    },
+    {
+      "type": "utilizes",
+      "source": "Fine-tuning (LSR)",
+      "target": "PROMPTAGATOR"
+    },
+    {
+      "type": "utilizes",
+      "source": "REPLUG",
+      "target": "Retriever"
+    },
+    {
+      "type": "computes during training",
+      "source": "REPLUG",
+      "target": "KL divergence"
+    },
+    {
+      "source": "REPLUG",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "informs reinforcement learning feedback",
+      "source": "Retriever",
+      "target": "RLHF"
+    },
+    {
+      "type": "trains lightweight prompt retriever",
+      "source": "Retriever",
+      "target": "UP\u2011RISE"
+    },
+    {
+      "type": "has lower training cost than",
+      "source": "RLHF",
+      "target": "SELF-RAG"
+    },
+    {
+      "type": "studies balancing",
+      "source": "RLHF",
+      "target": "multiple preferences"
+    },
+    {
+      "type": "may incorporate",
+      "source": "Adapter Fine-tuning",
+      "target": "External adapter"
+    },
+    {
+      "type": "retrieves prompts from",
+      "source": "UP\u2011RISE",
+      "target": "Prompt pool"
+    },
+    {
+      "type": "introduces",
+      "source": "AAR",
+      "target": "Universal adapter"
+    },
+    {
+      "source": "AAR",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "trains between retriever and LLM",
+      "source": "BGM",
+      "target": "Bridge Seq2Seq model"
+    },
+    {
+      "source": "BGM",
+      "target": "Current paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "target": "Yunfan Gao",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "target": "Haofen Wang",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "target": "Paper [1]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+      "target": "Paper [2]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Survey on Retrieval Augmented Generation (RAG)",
+      "target": "arXiv:2312.10997v5 [cs.CL] 27 Mar 2024",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Survey on Retrieval Augmented Generation (RAG)",
+      "target": "Over 100 RAG studies",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "RAG Survey Paper",
+      "target": "Retrieve-Read framework (ref 7)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Paper [28]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Paper [29] CoG",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Paper [30] DenseX",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Work [89]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Small2Big (paper) [90]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "KGP (paper) [91]",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "least-to-most prompting method",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Chain-of-Verification (CoVe)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "RRR (Rewrite-retrieve-read)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "BEQUE",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "HyDE",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "Step-back Prompting method",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "UP-RISE",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "PKG",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Current paper",
+      "target": "SpanBERT",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RAG-LongContext",
+      "target": "Paper 60",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RETRO++",
+      "target": "Paper 44",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SpanBERT",
+      "target": "BERT",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "used for",
+      "source": "BERT",
+      "target": "Question answering"
+    },
+    {
+      "source": "GPT-2 Small",
+      "target": "LLMLingua",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "LLaMA-7B",
+      "target": "LLMLingua",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "RECOMP",
+      "target": "contrastive learning",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "Filter-Reranker",
+      "target": "Ma et al.",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SANTA framework",
+      "target": "contrastive learning",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "employs_for_self_reflection",
+      "source": "SELF-RAG",
+      "target": "reflection tokens"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG",
+      "target": "Llama2-chat"
+    },
+    {
+      "type": "determines need for retrieval based on",
+      "source": "SELF-RAG",
+      "target": "input prompt"
+    },
+    {
+      "type": "outputs",
+      "source": "SELF-RAG",
+      "target": "retrieval token"
+    },
+    {
+      "type": "evaluates relevance of",
+      "source": "SELF-RAG",
+      "target": "retrieved passages"
+    },
+    {
+      "type": "uses to generate task outputs",
+      "source": "SELF-RAG",
+      "target": "generator LM"
+    },
+    {
+      "type": "critiques its output",
+      "source": "SELF-RAG",
+      "target": "critique token"
+    },
+    {
+      "type": "differs from",
+      "source": "SELF-RAG",
+      "target": "conventional RAG"
+    },
+    {
+      "type": "trains",
+      "source": "SELF-RAG",
+      "target": "Language Model (LM)"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG",
+      "target": "Retrieval-augmented ChatGPT"
+    },
+    {
+      "type": "baseline_for",
+      "source": "SELF-RAG",
+      "target": "Alpaca"
+    },
+    {
+      "type": "enables",
+      "source": "SELF-RAG",
+      "target": "customizable decoding algorithm"
+    },
+    {
+      "type": "enables",
+      "source": "SELF-RAG",
+      "target": "retrieval on-demand"
+    },
+    {
+      "type": "filters irrelevant passages via",
+      "source": "SELF-RAG",
+      "target": "self-reflection"
+    },
+    {
+      "type": "utilizes_for_retrieval",
+      "source": "SELF-RAG",
+      "target": "Retriever R"
+    },
+    {
+      "type": "decides when to retrieve based on",
+      "source": "SELF-RAG",
+      "target": "Retrieve token"
+    },
+    {
+      "type": "uses to trigger retrieval",
+      "source": "SELF-RAG",
+      "target": "Threshold"
+    },
+    {
+      "type": "tailors",
+      "source": "SELF-RAG",
+      "target": "LM"
+    },
+    {
+      "type": "evaluated_on",
+      "source": "SELF-RAG",
+      "target": "PubHealth dataset"
+    },
+    {
+      "type": "evaluated_on",
+      "source": "SELF-RAG",
+      "target": "PopQA dataset"
+    },
+    {
+      "type": "baseline_for",
+      "source": "SELF-RAG",
+      "target": "Llama2"
+    },
+    {
+      "type": "uses_metric",
+      "source": "SELF-RAG",
+      "target": "FactScore"
+    },
+    {
+      "type": "adjusts model behavior",
+      "source": "SELF-RAG",
+      "target": "practitioners"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Akari Asai",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Zeqiu Wu",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Yizhong Wang",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Avirup Sil",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Hannaneh Hajishirzi",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Lewis et al. 2020",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Asai et al. 2023a",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Ziegler et al., 2019",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Ouyang et al., 2022",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Guu et al., 2020",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Retrieval-Augmented Generation",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Schick et al. (2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Lin et al. (2023)",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Zhou et al. (2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Ouyang et al. (2022)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Wu et al. (2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Xie et al. (2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Schulman et al. (2017)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Dhuliawala et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Madaan et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Paul et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Liu et al. (2023a)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Wu et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "GPT-4",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Touvron et al. 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Ouyang et al. 2022",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Keskar et al. 2019",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Lu et al. 2022",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Min et al. 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Llama 2-7B",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Min et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Touvron et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Wei et al., 2022",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "Sanh et al., 2022",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "PubHealth dataset (Zhang et al., 2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "ARC-6 dataset (Clark et al., 2018)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "PopQA (Mallen et al., 2023)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG",
+      "target": "TriviaQA (Joshi et al., 2017)",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "includes",
+      "source": "reflection tokens",
+      "target": "retrieval tokens"
+    },
+    {
+      "type": "includes",
+      "source": "reflection tokens",
+      "target": "critique tokens"
+    },
+    {
+      "type": "inserted_by",
+      "source": "reflection tokens",
+      "target": "Critic Model"
+    },
+    {
+      "type": "serve_as_score",
+      "source": "reflection tokens",
+      "target": "segment-level beam search scores"
+    },
+    {
+      "type": "enable",
+      "source": "reflection tokens",
+      "target": "controllable generation"
+    },
+    {
+      "type": "generates",
+      "source": "reflection tokens",
+      "target": "Generator LM M"
+    },
+    {
+      "type": "signals_need_for",
+      "source": "reflection tokens",
+      "target": "Retrieval decision"
+    },
+    {
+      "type": "are part of",
+      "source": "reflection tokens",
+      "target": "expanded model vocabulary"
+    },
+    {
+      "type": "used as training data for",
+      "source": "reflection tokens",
+      "target": "Critic Model C"
+    },
+    {
+      "type": "generates at inference without critic",
+      "source": "reflection tokens",
+      "target": "Generator Model M"
+    },
+    {
+      "type": "generated by",
+      "source": "reflection tokens",
+      "target": "GPT-4"
+    },
+    {
+      "type": "predicts",
+      "source": "reflection tokens",
+      "target": "Critic (C)"
+    },
+    {
+      "type": "expands vocabulary with",
+      "source": "reflection tokens",
+      "target": "Generator model (M)"
+    },
+    {
+      "type": "indicates",
+      "source": "retrieval tokens",
+      "target": "need for retrieval"
+    },
+    {
+      "type": "indicates",
+      "source": "critique tokens",
+      "target": "generation quality"
+    },
+    {
+      "type": "calls",
+      "source": "retrieval token",
+      "target": "retriever model"
+    },
+    {
+      "type": "evaluates",
+      "source": "retrieval token",
+      "target": "utility of retrieval"
+    },
+    {
+      "type": "evaluates relevance and support",
+      "source": "critique token",
+      "target": "ISREL/ISSUP/ISUSE"
+    },
+    {
+      "type": "supervised_on_dataset_from",
+      "source": "Critic Model",
+      "target": "GPT-4"
+    },
+    {
+      "type": "trained using predictions from",
+      "source": "GPT-4",
+      "target": "Critic Model C"
+    },
+    {
+      "source": "GPT-4",
+      "target": "OpenAI",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "uses retriever",
+      "source": "Alpaca",
+      "target": "Contriever-MS MARCO"
+    },
+    {
+      "type": "uses instruction data",
+      "source": "Alpaca",
+      "target": "SAIL"
+    },
+    {
+      "type": "provides training data",
+      "source": "Alpaca",
+      "target": "Open-Instruct"
+    },
+    {
+      "type": "fine-tunes",
+      "source": "Lin et al. (2023) method",
+      "target": "retriever and LM"
+    },
+    {
+      "type": "uses to filter passages",
+      "source": "Yoran et al. (2023) method",
+      "target": "natural language inference model"
+    },
+    {
+      "type": "prompts to search and generate with tree search",
+      "source": "LATS (Zhou et al., 2023)",
+      "target": "LMs"
+    },
+    {
+      "type": "introduces",
+      "source": "Wu et al. (2023) fine-grained RLHF",
+      "target": "multiple reward models"
+    },
+    {
+      "type": "provides_passages_to",
+      "source": "Retriever R",
+      "target": "Generator LM M"
+    },
+    {
+      "type": "uses",
+      "source": "Retriever R",
+      "target": "SELF\u2011RAG"
+    },
+    {
+      "type": "evaluates_relevance_of_passage_to",
+      "source": "ISREL",
+      "target": "input x"
+    },
+    {
+      "type": "includes",
+      "source": "ISREL",
+      "target": "Critique token groups"
+    },
+    {
+      "type": "evaluates_support_of_passage_for",
+      "source": "ISSUP",
+      "target": "output y"
+    },
+    {
+      "type": "includes",
+      "source": "ISSUP",
+      "target": "Critique token groups"
+    },
+    {
+      "type": "adjust importance of",
+      "source": "ISSUP",
+      "target": "Weights wG"
+    },
+    {
+      "type": "leverages during inference",
+      "source": "ISSUP",
+      "target": "SELF\u2011RAG"
+    },
+    {
+      "type": "removal hurts performance on",
+      "source": "ISSUP",
+      "target": "ASQA"
+    },
+    {
+      "type": "evaluates_usefulness_of",
+      "source": "ISUSE",
+      "target": "output y"
+    },
+    {
+      "type": "uses",
+      "source": "SELF\u2011RAG",
+      "target": "Generator Model M"
+    },
+    {
+      "type": "uses",
+      "source": "SELF\u2011RAG",
+      "target": "Critic Model C"
+    },
+    {
+      "type": "integrates",
+      "source": "SELF\u2011RAG",
+      "target": "Generator model (M)"
+    },
+    {
+      "type": "integrates",
+      "source": "SELF\u2011RAG",
+      "target": "Critic (C)"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF\u2011RAG",
+      "target": "Llama2\u2011FT 7B"
+    },
+    {
+      "type": "bridges performance gap identified by",
+      "source": "SELF\u2011RAG",
+      "target": "Gao et al. (2023)"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF\u2011RAG",
+      "target": "No Retriever"
+    },
+    {
+      "type": "baseline with lower performance than",
+      "source": "SELF\u2011RAG",
+      "target": "No Critic"
+    },
+    {
+      "type": "avoids using",
+      "source": "SELF\u2011RAG",
+      "target": "Retrieve top\u202f1"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF\u2011RAG",
+      "target": "Critic baselines"
+    },
+    {
+      "type": "ranks based on",
+      "source": "Generator Model M",
+      "target": "ISREL/ISSUP/ISUSE"
+    },
+    {
+      "type": "initialized with",
+      "source": "Critic Model C",
+      "target": "Llama 2-7B"
+    },
+    {
+      "type": "named after",
+      "source": "Louisiana",
+      "target": "Louis XIV"
+    },
+    {
+      "type": "named after",
+      "source": "Georgia",
+      "target": "King George II"
+    },
+    {
+      "type": "initialized with",
+      "source": "Llama 2-7B",
+      "target": "Critic (C)"
+    },
+    {
+      "source": "Llama 2-7B",
+      "target": "C (critic model)",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "Llama 2-7B",
+      "target": "Touvron et al. 2023",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "retrieves passages when Retrieve=Yes",
+      "source": "Critic (C)",
+      "target": "Retrieval model (R)"
+    },
+    {
+      "type": "differs from (uses separate reward models)",
+      "source": "Critic (C)",
+      "target": "RLHF (PPO)"
+    },
+    {
+      "type": "agrees with >90% predictions",
+      "source": "Critic (C)",
+      "target": "GPT\u20114"
+    },
+    {
+      "type": "masks during loss calculation",
+      "source": "Generator model (M)",
+      "target": "retrieved text chunks"
+    },
+    {
+      "type": "incorporates during segment scoring",
+      "source": "Tree-decoding",
+      "target": "Critique token groups"
+    },
+    {
+      "type": "uses retriever",
+      "source": "Llama2",
+      "target": "Contriever-MS MARCO"
+    },
+    {
+      "type": "instruction-tunes",
+      "source": "Llama2",
+      "target": "SAIL"
+    },
+    {
+      "type": "pre-trains",
+      "source": "Llama2",
+      "target": "Toolformer"
+    },
+    {
+      "type": "provides training data",
+      "source": "Llama2",
+      "target": "Open-Instruct"
+    },
+    {
+      "source": "Llama2",
+      "target": "Llama2-FT",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "type": "affects retrieval frequency",
+      "source": "PubHealth dataset",
+      "target": "threshold \u03b4"
+    },
+    {
+      "type": "improves performance",
+      "source": "PubHealth dataset",
+      "target": "training data size"
+    },
+    {
+      "type": "affects retrieval frequency",
+      "source": "PopQA dataset",
+      "target": "threshold \u03b4"
+    },
+    {
+      "type": "improves performance",
+      "source": "PopQA dataset",
+      "target": "training data size"
+    },
+    {
+      "type": "uses retriever",
+      "source": "Ret-ChatGPT",
+      "target": "Contriever-MS MARCO"
+    },
+    {
+      "type": "uses retriever",
+      "source": "Ret-Llama2-chat",
+      "target": "Contriever-MS MARCO"
+    },
+    {
+      "source": "SAIL",
+      "target": "SELF-RAG paper",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SAIL",
+      "target": "Luo et al., 2023",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Toolformer",
+      "target": "Schick et al., 2023",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Contriever-MS MARCO",
+      "target": "Izacard et al., 2022a",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 7B",
+      "target": "Non-retrieval baseline"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 7B",
+      "target": "Retrieval baseline"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 7B",
+      "target": "CoVE65B"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 13B",
+      "target": "Non-retrieval baseline"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 13B",
+      "target": "Retrieval baseline"
+    },
+    {
+      "type": "outperforms",
+      "source": "SELF-RAG 13B",
+      "target": "CoVE65B"
+    },
+    {
+      "type": "struggles with",
+      "source": "Retrieval baseline",
+      "target": "Citation accuracy"
+    },
+    {
+      "type": "limited solutions for",
+      "source": "Non-retrieval baseline",
+      "target": "Tasks requiring copying"
+    },
+    {
+      "source": "Gao et al. (2023)",
+      "target": "SELF-RAG paper",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "type": "behaves similarly to",
+      "source": "Retrieve top1",
+      "target": "standard RAG approaches"
+    },
+    {
+      "type": "alternative retrieval setting",
+      "source": "Retrieve top1",
+      "target": "Hard constraints"
+    },
+    {
+      "type": "used in",
+      "source": "ISSUP score",
+      "target": "critique\u2011guided beam search"
+    },
+    {
+      "type": "removes during inference",
+      "source": "ISSUP score",
+      "target": "Remove ISSUP"
+    },
+    {
+      "type": "causes performance drop on",
+      "source": "Retrieve top\u202f1",
+      "target": "PopQA"
+    },
+    {
+      "type": "causes performance drop on",
+      "source": "Retrieve top\u202f1",
+      "target": "ASQA"
+    },
+    {
+      "type": "affects performance on",
+      "source": "PopQA",
+      "target": "training data size"
+    },
+    {
+      "type": "increases",
+      "source": "ISSUP weight",
+      "target": "citation precision"
+    },
+    {
+      "type": "decreases",
+      "source": "ISSUP weight",
+      "target": "MAUVE scores"
+    },
+    {
+      "type": "adjusts",
+      "source": "practitioners",
+      "target": "threshold \u03b4"
+    },
+    {
+      "source": "Wu et al., 2023",
+      "target": "Wu",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Critic model C",
+      "target": "Generator model M",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Liu et al., 2023b",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Chen et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Touvron et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Luo et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Dubois et al., 2023",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "SELF-RAG paper",
+      "target": "Llama2-FT 7B",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "Liu et al., 2023b",
+      "target": "Liu",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Chen et al., 2023",
+      "target": "Chen",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Touvron et al., 2023",
+      "target": "Touvron",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Ouyang et al. 2022",
+      "target": "RLHF (paper)",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Min et al., 2023",
+      "target": "Min",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Wei et al., 2022",
+      "target": "Wei",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "Sanh et al., 2022",
+      "target": "Sanh",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "CoVE",
+      "target": "Dhuliawala et al.",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "source": "CoVE",
+      "target": "Llama265B",
+      "type": "derived-from",
+      "category": "citation"
+    },
+    {
+      "source": "CoVE",
+      "target": "Our SELF -RAG 7B",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "CoVE",
+      "target": "Our SELF -RAG 13 B",
+      "type": "cites",
+      "category": "citation"
+    },
+    {
+      "source": "Alpaca dataset",
+      "target": "Dubois et al., 2023",
+      "type": "authored-by",
+      "category": "citation"
+    },
+    {
+      "type": "authored_by",
+      "source": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)",
+      "target": "Gautier Izacard"
+    },
+    {
+      "type": "authored_by",
+      "source": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)",
+      "target": "Edouard Grave"
+    },
+    {
+      "type": "uses",
+      "source": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)",
+      "target": "Generative Models"
+    },
+    {
+      "type": "investigates",
+      "source": "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering (paper)",
+      "target": "Passage Retrieval"
+    },
+    {
+      "type": "affiliated_with",
+      "source": "Gautier Izacard",
+      "target": "Facebook AI Research"
+    },
+    {
+      "type": "affiliated_with",
+      "source": "Edouard Grave",
+      "target": "Facebook AI Research"
+    },
+    {
+      "type": "outperform on NQ and TriviaQA",
+      "source": "Generative Models",
+      "target": "Extractive approaches"
+    },
+    {
+      "type": "outperforms",
+      "source": "Generative Models",
+      "target": "Our method"
+    },
+    {
+      "type": "uses",
+      "source": "Fusion-in-Decoder method",
+      "target": "Retrieval (sparse or dense)"
+    },
+    {
+      "type": "uses",
+      "source": "Fusion-in-Decoder method",
+      "target": "Sequence-to-sequence model"
+    },
+    {
+      "type": "achieves state-of-the-art on",
+      "source": "Fusion-in-Decoder method",
+      "target": "TriviaQA benchmark"
+    },
+    {
+      "type": "achieves state-of-the-art on",
+      "source": "Fusion-in-Decoder method",
+      "target": "Natural Questions benchmark"
+    },
+    {
+      "type": "applied to",
+      "source": "Generative modeling",
+      "target": "Open domain question answering"
+    },
+    {
+      "type": "supports",
+      "source": "Retrieval (sparse or dense)",
+      "target": "Open domain question answering"
+    },
+    {
+      "type": "generates",
+      "source": "Sequence-to-sequence model",
+      "target": "answer generation"
+    },
+    {
+      "type": "struggle to aggregate evidence from",
+      "source": "Extractive models",
+      "target": "multiple passages"
+    },
+    {
+      "type": "optimal count 10-20",
+      "source": "Extractive models",
+      "target": "Passages"
+    },
+    {
+      "type": "requires",
+      "source": "Open domain question answering",
+      "target": "retrieving supporting passages"
+    },
+    {
+      "type": "improves",
+      "source": "Open domain question answering",
+      "target": "Retrieval step"
+    },
+    {
+      "type": "improves",
+      "source": "Open domain question answering",
+      "target": "Generative model"
+    },
+    {
+      "type": "uses",
+      "source": "Retrieval step",
+      "target": "BM25"
+    },
+    {
+      "type": "processes",
+      "source": "Retrieval step",
+      "target": "Generative model"
+    },
+    {
+      "type": "enables competitive retrieval",
+      "source": "Retrieval step",
+      "target": "Dense representation"
+    },
+    {
+      "type": "integrates",
+      "source": "Retrieval step",
+      "target": "Fusion-in-Decoder"
+    },
+    {
+      "type": "integrates",
+      "source": "Generative model",
+      "target": "Fusion-in-Decoder"
+    },
+    {
+      "type": "trains",
+      "source": "Dense representation",
+      "target": "Weak supervision"
+    },
+    {
+      "type": "uses",
+      "source": "BM25",
+      "target": "Apache Lucene"
+    },
+    {
+      "type": "tokenizes_with",
+      "source": "BM25",
+      "target": "SpaCy"
+    },
+    {
+      "type": "passages retrieved with",
+      "source": "BM25",
+      "target": "SQuAD"
+    },
+    {
+      "type": "processes_independently_in",
+      "source": "Fusion-in-Decoder",
+      "target": "Encoder"
+    },
+    {
+      "type": "aggregates_evidence_in",
+      "source": "Fusion-in-Decoder",
+      "target": "Decoder"
+    },
+    {
+      "type": "fine-tuned on",
+      "source": "Fusion-in-Decoder",
+      "target": "NaturalQuestions"
+    },
+    {
+      "type": "uses pretrained",
+      "source": "Fusion-in-Decoder",
+      "target": "T5 model"
+    },
+    {
+      "type": "fine-tuned on",
+      "source": "Fusion-in-Decoder",
+      "target": "SQuAD"
+    },
+    {
+      "type": "evaluated with",
+      "source": "Fusion-in-Decoder",
+      "target": "Exact Match metric"
+    },
+    {
+      "type": "improves accuracy when scaling to",
+      "source": "Fusion-in-Decoder",
+      "target": "large number of passages"
+    },
+    {
+      "type": "achieves 44.1% accuracy on",
+      "source": "NaturalQuestions",
+      "target": "Our method"
+    },
+    {
+      "type": "achieves 36.6% accuracy on",
+      "source": "NaturalQuestions",
+      "target": "Closed book T5 model"
+    },
+    {
+      "type": "uses",
+      "source": "Our method",
+      "target": "Wikipedia with BM25 retrieval"
+    },
+    {
+      "type": "more passages improve accuracy",
+      "source": "Our method",
+      "target": "Passages"
+    },
+    {
+      "type": "reduces accuracy when used for training",
+      "source": "Our method",
+      "target": "Fewer Passages"
+    },
+    {
+      "type": "integrates",
+      "source": "Retrieval-augmented language model",
+      "target": "Dense passage retrieval"
+    },
+    {
+      "type": "targets",
+      "source": "Retrieval-augmented language model",
+      "target": "Question answering"
+    },
+    {
+      "type": "related to",
+      "source": "Retrieval-augmented language model",
+      "target": "Retrieval-augmented generation"
+    },
+    {
+      "type": "supports",
+      "source": "Dense passage retrieval",
+      "target": "Question answering"
+    },
+    {
+      "type": "applies to",
+      "source": "Question answering",
+      "target": "Retrieval-augmented generation"
+    },
+    {
+      "type": "includes",
+      "source": "Question answering",
+      "target": "Weakly supervised question answering"
+    },
+    {
+      "type": "enables",
+      "source": "Weakly supervised question answering",
+      "target": "Latent retrieval"
+    }
+  ]
+}

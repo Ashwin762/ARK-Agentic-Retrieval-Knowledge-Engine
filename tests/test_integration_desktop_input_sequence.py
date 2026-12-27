@@ -16,7 +16,7 @@ Flow exercised ("Open Calculator and work out 7 plus 7."):
 Reports the number of approvals and each approval's capability + the
 server-rendered sequence_preview (which is built from the SIGNED references).
 
-Marked @pytest.mark.integration, Windows-only. Sets ARK_ALLOW_DESKTOP_INPUT and
+Marked groq_live (S3: scripted LLM by default, real Groq with --real-groq; tests that drive real apps also need --run-desktop), Windows-only. Sets ARK_ALLOW_DESKTOP_INPUT and
 monkeypatches a test-local input-target allowlist (calculator ->
 CalculatorApp.exe); never touches the real empty config/input_target_apps.json.
 
@@ -35,7 +35,8 @@ if hasattr(sys.stdout, "reconfigure"):
 from starlette.testclient import TestClient
 
 pytestmark = [
-    pytest.mark.integration,
+    pytest.mark.groq_live,
+    pytest.mark.usefixtures("scripted_llm"),  # S3: offline by default; --real-groq for the real model
     pytest.mark.skipif(sys.platform != "win32", reason="desktop input is Windows-only (pywin32/comtypes/UIA)"),
 ]
 
@@ -95,7 +96,9 @@ def _drive_collecting_approvals(client, task, max_rounds=8):
         # The window-dependent steps must not run before Calculator is up.
         if appr["tool_name"] in ("list_window_controls", "run_ui_sequence"):
             _wait_for_window("Calculator")
-        r = client.post(f"/api/v1/agent/approvals/{approval_id}/approve", json={"reason": "integration test"})
+        from app import click_proof  # the test's click_proof_key fixture configured the key
+        r = client.post(f"/api/v1/agent/approvals/{approval_id}/approve",
+                        json={"reason": "integration test", "channel": "click", "click_proof": click_proof.proof_for(approval_id)})
         assert r.status_code == 200, r.text
         r = client.post(f"/api/v1/agent/tasks/{task_id}/resume", json={"approval_id": approval_id})
         assert r.status_code == 200, r.text
@@ -167,7 +170,8 @@ def sequence_stack(monkeypatch):
         subprocess.run(["taskkill", "/F", "/IM", "CalculatorApp.exe"], capture_output=True, timeout=10)
 
 
-def test_open_calculator_and_work_out_seven_plus_seven(sequence_stack):
+@pytest.mark.real_desktop
+def test_open_calculator_and_work_out_seven_plus_seven(sequence_stack, click_proof_key):
     client = sequence_stack["client"]
 
     task = _submit_task_with_retry(client, {"goal": "Open Calculator and work out 7 plus 7."})

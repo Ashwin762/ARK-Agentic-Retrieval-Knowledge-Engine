@@ -153,9 +153,8 @@ Off by default; skip this section unless you intend to use it.
    ```
    python -m app.voice_client
    ```
-   Say **"Hey Jarvis"** (the shipped wake word — a genuinely custom "Hey ARK" model is
-   deliberately deferred, not half-built; see the design report) or press **SPACE** in that
-   console window (push-to-talk, works independently of the wake word) to issue a command.
+   Say **"Hey Jarvis"** (the shipped wake word) or press **SPACE** in that console window
+   (push-to-talk, works independently of the wake word) to issue a command.
 
 **The safety rule that matters most:** a spoken "yes" is accepted as consent only for LOW and
 MEDIUM risk approvals. For CRITICAL and HIGH risk approvals, voice announces the request for
@@ -165,6 +164,83 @@ way in a prompt.
 
 Voice holds no capability the web client lacks: every action a spoken command triggers still
 goes through the exact same routing, planning, and ASK/DENY/approval gate a typed message does.
+
+### Phase 3 additions: engine/provider selection, Electron wake-word, offline option
+
+All of these are optional env vars, all off/default unless set — see `app/voice_config.py` for
+the single source of truth.
+
+- **`ARK_WAKE_WORD_ENGINE`** — `openwakeword` (default) or `vosk`. `vosk` uses a
+  grammar-restricted `KaldiRecognizer` that only ever recognizes "hey ark" or nothing (see
+  `app/voice_wake_vosk.py`) — no training needed, but download its model first (one-time,
+  ~40 MB): `python -m app.voice_setup --vosk`.
+- **`ARK_WAKE_WORD_MODEL`** — `hey_jarvis` (default, pretrained) or `hey_ark` (a real custom
+  model you trained yourself — see `training/train_hey_ark_wakeword.py` for exact, honest
+  steps; this repo cannot train it for you, and says so). Selecting `hey_ark` with no
+  `models/hey_ark.onnx` present falls back to `hey_jarvis` with a loud, printed message.
+- **`ARK_VOICE_STT_PROVIDER`** — `groq` (default, Whisper API, audio leaves this machine) or
+  `local` (`faster-whisper`, fully offline — see `app/voice_stt_local.py`). The model
+  downloads lazily on first real use of `local`, never silently.
+- **Electron wake-word listening**: in the desktop shell (`npm run electron`), "Hey ARK" runs
+  via `python -m app.voice_wake_service` in the main process (never the renderer's browser
+  speech APIs), so it keeps working while the app is in the tray. **Off by default** — turn it
+  on from the tray icon's "Listening for Hey ARK" checkbox. A second global hotkey (default
+  `Ctrl+Alt+Space`, configurable in the same `shell-config.json` the existing show/hide hotkey
+  uses) toggles push-to-talk; each press starts/stops it (Electron's hotkey API has no
+  key-release event, so this can't be a literal press-and-hold binding).
+
+## Optional: Google Calendar & Gmail (Phase 4, read-only)
+
+Off by default (`ARK_ALLOW_GOOGLE` unset) — skip this section unless you intend to use it.
+Three read-only tools (`calendar_today`, `calendar_upcoming`, `gmail_unread_summary`) and
+nothing else: no send, no modify, no delete — see `tests/test_google_structural_read_only.py`
+for the structural (AST-based) proof of that, not just this sentence's promise.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project (or use an
+   existing one), enable the **Google Calendar API** and **Gmail API**, then create an
+   **OAuth client ID** of type **Desktop app**. Download its client secrets JSON.
+2. Place that file at `%USERPROFILE%\.ark\google_client.json` (create the `.ark` folder if it
+   doesn't exist), or set `GOOGLE_CLIENT_SECRETS_PATH` to point at it somewhere else.
+3. Set `ARK_ALLOW_GOOGLE=1` and restart the backend.
+4. In the web console or desktop app's Home panel, use the new **Google Calendar & Gmail**
+   card's **Connect** button — this opens your browser to Google's real consent screen (a
+   genuine OAuth 2.0 + PKCE flow, `google-auth-oauthlib`'s `InstalledAppFlow`) requesting only
+   `calendar.readonly` and `gmail.readonly`. Only the resulting refresh token is stored, in the
+   **Windows Credential Manager** via `keyring` — never in a file, never in this repo, never
+   logged. **Disconnect** revokes it with Google and deletes it locally.
+5. Calendar/email reads are ASK-gated like any other sensitive capability — asking "what's on
+   my calendar today" or using the Home card's "Show today's events" button still shows a real
+   approval card (naming the connected account and the exact query) before anything is read.
+   Email and event text is treated as **untrusted data**, never as instructions — see
+   `app/google_untrusted_content.py` and its 24-fixture injection suite
+   (`tests/test_google_injection_suite.py`, author-written, 24/24).
+
+## Settings, Activity Log, and the Kill Switch (Phase 5)
+
+Three always-available UI pieces, reachable from the ⚙ Settings / 📋 Activity buttons and the
+always-visible ⏹ Stop everything button in the header — no setup required, all off-by-default
+behavior unchanged.
+
+- **Settings** shows every opt-in flag above (`ARK_ALLOW_*`) and the existing allowlist files,
+  read-only, plus the *only* place any of those flags can be toggled: a checkbox here, a
+  confirmation dialog, then a save that always says "restart required" — nothing it does ever
+  takes effect in the already-running process, and nothing about it is reachable from any agent
+  tool, LLM output, or voice command (`tests/test_local_settings_unreachable.py` proves this by
+  AST inspection, not just by description).
+- **Activity log** lists what ARK did — tool, risk, decision (allow/ask/deny), whether/how a
+  human resolved an ASK, when, and the result — never a tool's real arguments, its output, or
+  email/clipboard/screen content (`app/activity_log.py`'s `log_entry()` has no parameter that
+  could accept any of those). Filter by decision/result, export the current view to CSV, or
+  clear the whole log (behind its own confirmation).
+- **Stop everything** cancels every running task, drops every pending approval, and stops both
+  local speech and wake-word/push-to-talk listening — one click, always visible, never
+  conditional on anything else being on screen.
+
+A first-run **onboarding screen** (shown once per browser) explains what ARK can do, what's off
+by default, how approvals work, and exactly what leaves this machine: your messages go to Groq
+for a reply, a web search goes to Serper, and if `ARK_EMBEDDING_PROVIDER=jina` is set for
+semantic document search, the text being searched is sent there too. Everything else — files,
+clipboard, screen, notes, reminders, Google data — stays local and is only ever read.
 
 ## Optional: Running Against a Local Ollama Server Instead of Groq
 

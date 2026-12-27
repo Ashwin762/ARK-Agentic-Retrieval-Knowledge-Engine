@@ -1,0 +1,186 @@
+{
+ "_comment": "Models ARK downloads on first run (not bundled). Pinned revisions; every file is size- and SHA-256-checked. Embeddings and re-ranking use the official ONNX exports of the same pinned models (onnx/model.onnx), run with ONNX Runtime -- no torch.",
+ "version": 2,
+ "groups": {
+  "whisper-base.en": {
+   "label": "Speech recognition (Whisper base.en)",
+   "env": "ARK_STT_MODEL"
+  },
+  "all-MiniLM-L6-v2": {
+   "label": "Document search embeddings (MiniLM)",
+   "env": "ARK_EMBEDDING_MODEL"
+  },
+  "ms-marco-MiniLM-L-6-v2": {
+   "label": "Search re-ranking (MiniLM cross-encoder)",
+   "env": "ARK_CROSS_ENCODER_MODEL"
+  },
+  "openwakeword": {
+   "label": "Wake word (openWakeWord)",
+   "env": null,
+   "dest": "openwakeword_resources"
+  }
+ },
+ "files": [
+  {
+   "group": "whisper-base.en",
+   "path": "config.json",
+   "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c/config.json",
+   "size": 2227,
+   "sha256": "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb"
+  },
+  {
+   "group": "whisper-base.en",
+   "path": "model.bin",
+   "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c/model.bin",
+   "size": 145216508,
+   "sha256": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef"
+  },
+  {
+   "group": "whisper-base.en",
+   "path": "tokenizer.json",
+   "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c/tokenizer.json",
+   "size": 2128466,
+   "sha256": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df"
+  },
+  {
+   "group": "whisper-base.en",
+   "path": "vocabulary.txt",
+   "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c/vocabulary.txt",
+   "size": 422309,
+   "sha256": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "config.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/config.json",
+   "size": 612,
+   "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "config_sentence_transformers.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/config_sentence_transformers.json",
+   "size": 116,
+   "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "onnx/model.onnx",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx",
+   "size": 90405214,
+   "sha256": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "modules.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/modules.json",
+   "size": 349,
+   "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "sentence_bert_config.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/sentence_bert_config.json",
+   "size": 53,
+   "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "special_tokens_map.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/special_tokens_map.json",
+   "size": 112,
+   "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "tokenizer.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json",
+   "size": 466247,
+   "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "tokenizer_config.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer_config.json",
+   "size": 350,
+   "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "vocab.txt",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/vocab.txt",
+   "size": 231508,
+   "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+  },
+  {
+   "group": "all-MiniLM-L6-v2",
+   "path": "1_Pooling/config.json",
+   "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/1_Pooling/config.json",
+   "size": 190,
+   "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "config.json",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/config.json",
+   "size": 794,
+   "sha256": "380e02c93f431831be65d99a4e7e5f67c133985bf2e77d9d4eba46847190bacc"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "onnx/model.onnx",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/onnx/model.onnx",
+   "size": 91011230,
+   "sha256": "5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "special_tokens_map.json",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/special_tokens_map.json",
+   "size": 132,
+   "sha256": "3c3507f36dff57bce437223db3b3081d1e2b52ec3e56ee55438193ecb2c94dd6"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "tokenizer.json",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/tokenizer.json",
+   "size": 711396,
+   "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "tokenizer_config.json",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/tokenizer_config.json",
+   "size": 1330,
+   "sha256": "a5c2e5a7b1a29a0702cd28c08a399b5ecc110c263009d17f7e3b415f25905fd8"
+  },
+  {
+   "group": "ms-marco-MiniLM-L-6-v2",
+   "path": "vocab.txt",
+   "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/vocab.txt",
+   "size": 231508,
+   "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+  },
+  {
+   "group": "openwakeword",
+   "path": "hey_jarvis_v0.1.onnx",
+   "url": "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_jarvis_v0.1.onnx",
+   "size": 1271370,
+   "sha256": "94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb"
+  },
+  {
+   "group": "openwakeword",
+   "path": "melspectrogram.onnx",
+   "url": "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/melspectrogram.onnx",
+   "size": 1087958,
+   "sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f"
+  },
+  {
+   "group": "openwakeword",
+   "path": "embedding_model.onnx",
+   "url": "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/embedding_model.onnx",
+   "size": 1326578,
+   "sha256": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f"
+  }
+ ]
+}

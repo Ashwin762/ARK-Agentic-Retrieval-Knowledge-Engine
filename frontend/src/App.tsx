@@ -2,6 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChatMessage, HistoryTurn, TraceEvent, EvidenceItem } from './types/chat';
 import { ChatWindow } from './components/ChatWindow';
 import { ChatInput } from './components/ChatInput';
+import { JarvisBar } from './components/JarvisBar';
+import { StatusChips } from './components/StatusChips';
+import { PromptChips } from './components/PromptChips';
+import { HomePanel } from './components/HomePanel';
+import { VoiceOrb } from './components/VoiceOrb';
+import { ActivityEntry } from './components/RecentActivityCard';
+import { DueRemindersToast } from './components/DueRemindersToast';
+import { useJarvisVoice } from './hooks/useJarvisVoice';
+import { useTodaysPlan } from './hooks/useTodaysPlan';
 import {
   streamChatMessage,
   createAgentTask,
@@ -9,12 +18,26 @@ import {
   streamAgentEvents,
   getApproval,
   approveRequest,
+  approveSelection,
   denyRequest,
   resumeTask,
   cancelTask,
+  killSwitch,
+  stopSpeaking,
 } from './services/api';
 import { translateAgentEvent } from './utils/translateAgentEvent';
+import { PlanSelection } from './types/approval';
 import { mapAgentResultToEvidence } from './utils/mapAgentResultToEvidence';
+import { AppSettingsWindow } from './components/settings/AppSettingsWindow';
+import { FirstRunWizard } from './components/settings/FirstRunWizard';
+import { AppSettings, getAppSettings } from './services/settingsApi';
+import { ActivityLogPanel } from './components/ActivityLogPanel';
+import { KillSwitchButton } from './components/KillSwitchButton';
+import { OnboardingModal } from './components/OnboardingModal';
+import { PendingApprovalsPanel } from './components/PendingApprovalsPanel';
+import { friendlyErrorMessage, friendlyErrorMessageWithHint } from './utils/friendlyError';
+
+const ONBOARDING_SEEN_KEY = 'ark_onboarding_seen_v1';
 
 /**
  * Picks which observation to render: the LAST one that came from a
@@ -83,7 +106,7 @@ function settleAgentTask(
     return { content: formatAgentTaskOutput(output, task.result?.final_answer), isError: false, confidence, evidence };
   }
   return {
-    content: `Something went wrong: ${task.error || task.result?.failure_reason || 'The task did not complete.'}`,
+    content: friendlyErrorMessageWithHint(task.error || task.result?.failure_reason || ''),
     isError: true,
     confidence: null,
     evidence: [],
@@ -94,9 +117,164 @@ export const App: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [showHome, setShowHome] = useState(true);
+  const todaysPlan = useTodaysPlan();
+
+  // Present only inside the Electron desktop shell (undefined in the plain
+  // browser at :5173) -- see electron/preload.js. Purely a window resize;
+  // no agent/tool/approval behavior depends on this.
+  const electronBridge = typeof window !== 'undefined' ? (window as any).ark : undefined;
+  const [electronExpanded, setElectronExpanded] = useState(false);
 
   // messageId -> unsubscribe function for that message's live event stream.
   const activeStreamsRef = useRef<Record<string, () => void>>({});
+
+  // Phase 5 item 4 (kill switch): one AbortController per in-flight
+  // /api/v1/chat/stream call, keyed by its assistant message id, so the
+  // kill switch can actually interrupt the fetch stream client-side
+  // (not just stop listening to it).
+  const chatAbortControllersRef = useRef<Record<string, AbortController>>({});
+
+  // Phase 5 item 5 (error UX retry): the original request behind each
+  // assistant message id, so a "Retry" click can resend exactly what
+  // was asked the first time.
+  const originalRequestRef = useRef<Record<string, { text: string; file: File | null }>>({});
+
+  // P2: "#settings" opens the Settings window (tray -> Settings).
+  const [showSettings, setShowSettings] = useState(() => typeof window !== 'undefined' && window.location.hash === '#settings');
+  // P2 first-run wizard: shown until the user finishes it (or on "#setup").
+  const [wizard, setWizard] = useState<AppSettings | null>(null);
+  useEffect(() => {
+    getAppSettings()
+      .then((s) => {
+        if (!s.first_run_complete || window.location.hash === '#setup') setWizard(s);
+      })
+      .catch(() => {
+        /* settings API unavailable (older backend / not loopback): no wizard */
+      });
+  }, []);
+  const [showActivityLog, setShowActivityLog] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(() => {
+    try {
+      return window.localStorage.getItem(ONBOARDING_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissOnboarding = () => {
+    setShowOnboarding(false);
+    try {
+      window.localStorage.setItem(ONBOARDING_SEEN_KEY, '1');
+    } catch {
+      /* no-op: a private window or blocked storage just means this shows again next time */
+    }
+  };
+
+  const handleRetryMessage = (messageId: string) => {
+    const original = originalRequestRef.current[messageId];
+    if (!original) return;
+    handleSendMessage(original.text, original.file);
+  };
+
+  const handleKillSwitch = async () => {
+    // 1. Interrupt every in-flight chat stream fetch, and every agent
+    // task's SSE poll, client-side.
+    Object.values(chatAbortControllersRef.current).forEach((c) => c.abort());
+    chatAbortControllersRef.current = {};
+    Object.values(activeStreamsRef.current).forEach((unsubscribe) => unsubscribe());
+    activeStreamsRef.current = {};
+
+    // 2. Backend: cancel every active task, cancel every pending
+    // approval, stop local speech.
+    try {
+      await killSwitch();
+    } catch (e) {
+      console.warn('Kill switch backend call failed:', e);
+    }
+
+    // 3. Redundant client-side speech stop (in case the backend call
+    // above failed) and stop listening (wake word + any in-progress
+    // push-to-talk recording).
+    try {
+      await stopSpeaking();
+    } catch {
+      /* no-op */
+    }
+    jarvisVoice.setWakeWordEnabled(false);
+    jarvisVoice.stopPushToTalk();
+
+    // 4. Mark every still-in-flight message as terminal and stopped, so
+    // nothing shows a stale "thinking"/approval/streaming state.
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.role === 'assistant' && (m.isStreaming || (m.agentTask && !m.agentTask.isTerminal))
+          ? {
+              ...m,
+              content: m.content || 'Stopped.',
+              isStreaming: false,
+              agentTask: m.agentTask ? { ...m.agentTask, isTerminal: true, pendingApproval: null } : m.agentTask,
+            }
+          : m
+      )
+    );
+    setIsLoading(false);
+  };
+
+  // Jarvis mode: assistant message ids that originated from a voice
+  // command (mic button or wake word), so the reply can be spoken back
+  // and an approval prompt can be announced -- typed messages are never
+  // added here, so they never trigger speech. Separate "already spoken"
+  // sets stop a reply or approval notice from being spoken more than
+  // once as messages/polling re-render.
+  const voiceOriginMessageIdsRef = useRef<Set<string>>(new Set());
+  const spokenApprovalForMessageIdsRef = useRef<Set<string>>(new Set());
+  const spokenFinalForMessageIdsRef = useRef<Set<string>>(new Set());
+
+  const handleTranscript = (text: string) => {
+    const messageId = handleSendMessage(text, null, { isVoice: true });
+    return messageId;
+  };
+
+  const jarvisVoice = useJarvisVoice({ onTranscript: handleTranscript, muted: voiceMuted });
+
+  useEffect(() => {
+    jarvisVoice.setThinking(isLoading);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading]);
+
+  // Speaks "I need your approval on screen." once per voice-started task
+  // that reaches an approval card, and speaks the final reply once per
+  // voice-started task that settles. Approval itself is NEVER touched
+  // here -- this effect only reads message state and calls speak(); the
+  // click in ApprovalCard remains the only way anything gets approved
+  // (see handleInlineApprove/handleInlineDeny below, both unchanged).
+  useEffect(() => {
+    for (const m of messages) {
+      if (!voiceOriginMessageIdsRef.current.has(m.id)) continue;
+
+      if (
+        m.agentTask?.pendingApproval &&
+        !spokenApprovalForMessageIdsRef.current.has(m.id)
+      ) {
+        spokenApprovalForMessageIdsRef.current.add(m.id);
+        jarvisVoice.speak("I need your approval on screen.");
+        continue;
+      }
+
+      if (
+        !m.isStreaming &&
+        m.content &&
+        !m.agentTask?.pendingApproval &&
+        !spokenFinalForMessageIdsRef.current.has(m.id)
+      ) {
+        spokenFinalForMessageIdsRef.current.add(m.id);
+        jarvisVoice.speak(m.content);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages]);
 
   useEffect(() => {
     return () => {
@@ -135,7 +313,7 @@ export const App: React.FC = () => {
           );
         })
         .catch((err: any) => {
-          setGlobalError(`Could not load the approval details: ${err.message || String(err)}`);
+          setGlobalError(friendlyErrorMessage(err.message || err).message);
         });
       return;
     }
@@ -186,7 +364,27 @@ export const App: React.FC = () => {
     activeStreamsRef.current[messageId] = unsubscribe;
   };
 
-  const handleInlineApprove = async (messageId: string, approvalId: string, reason?: string) => {
+  const handleInlineApprove = async (
+    messageId: string,
+    approvalId: string,
+    reason?: string,
+    selection?: PlanSelection
+  ) => {
+    if (selection) {
+      // B1: some plan steps unticked; resume on the new card if it was approved,
+      // otherwise show the new card (a prediction changed) and wait.
+      const out = await approveSelection(approvalId, selection, reason);
+      if (out.approved) {
+        applyAgentOutcome(messageId, await resumeTask(out.task_id, out.approval_id));
+      } else {
+        applyAgentOutcome(messageId, {
+          status: 'waiting_for_approval',
+          task_id: out.task_id,
+          pending_approval_id: out.approval_id,
+        });
+      }
+      return;
+    }
     const approveResp = await approveRequest(approvalId, reason);
     const resumed = await resumeTask(approveResp.task_id, approvalId);
     applyAgentOutcome(messageId, resumed);
@@ -204,6 +402,8 @@ export const App: React.FC = () => {
     historyTurns: HistoryTurn[],
     file?: File | null
   ) => {
+    const abortController = new AbortController();
+    chatAbortControllersRef.current[assistantMsgId] = abortController;
     await streamChatMessage(
       text,
       historyTurns,
@@ -215,12 +415,29 @@ export const App: React.FC = () => {
         );
       },
       (response) => {
+        // Streamed sentence-by-sentence speech only ever covers text
+        // already seen via "token" events -- flush whatever's left
+        // (e.g. a final sentence with no closing punctuation, or the
+        // whole reply if a non-streaming category like image_analysis
+        // never emitted any token events at all) against the complete
+        // event's own authoritative text, then mark this message as
+        // already spoken so the separate "speak the final answer once
+        // done" effect below never speaks it a second time.
+        if (voiceOriginMessageIdsRef.current.has(assistantMsgId)) {
+          jarvisVoice.finishStreamingSpeech(assistantMsgId, response.message || '');
+          spokenFinalForMessageIdsRef.current.add(assistantMsgId);
+        }
+        // An empty reply from a theoretically "successful" call is still
+        // something the user should see as a problem, not silence --
+        // same friendly "didn't return a response" message as a real
+        // empty-LLM-response error (Phase 5 item 5).
+        const isEmptyReply = response.success && !(response.message || '').trim();
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
               ? {
                   ...m,
-                  content: response.message,
+                  content: isEmptyReply ? friendlyErrorMessage('').message : response.message,
                   category: response.category,
                   routingReason: response.routing_reason,
                   confidence: response.confidence,
@@ -231,7 +448,7 @@ export const App: React.FC = () => {
                   metadata: response.metadata || {},
                   trace: response.trace && response.trace.length > 0 ? response.trace : m.trace,
                   isStreaming: false,
-                  isError: !response.success,
+                  isError: !response.success || isEmptyReply,
                 }
               : m
           )
@@ -240,23 +457,37 @@ export const App: React.FC = () => {
       },
       (err) => {
         console.error('Streaming error:', err);
+        const friendlyMessage = friendlyErrorMessageWithHint(err.message || 'Failed to communicate with ARK backend.');
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
               ? {
                   ...m,
-                  content: `Error: ${err.message || 'Failed to communicate with ARK backend.'}`,
+                  content: friendlyMessage,
                   isStreaming: false,
                   isError: true,
                 }
               : m
           )
         );
-        setGlobalError(err.message || 'ARK server communication error.');
         setIsLoading(false);
       },
-      file
+      file,
+      (delta: string) => {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== assistantMsgId) return m;
+            const newContent = (m.content || '') + delta;
+            if (voiceOriginMessageIdsRef.current.has(assistantMsgId)) {
+              jarvisVoice.speakStreamingDelta(assistantMsgId, newContent);
+            }
+            return { ...m, content: newContent };
+          })
+        );
+      },
+      abortController.signal
     );
+    delete chatAbortControllersRef.current[assistantMsgId];
   };
 
   const handleAgentToolFlow = async (goal: string, messageId: string, historyTurns: HistoryTurn[]) => {
@@ -288,8 +519,9 @@ export const App: React.FC = () => {
     applyAgentOutcome(messageId, task);
   };
 
-  const handleSendMessage = async (text: string, file?: File | null) => {
+  const handleSendMessage = (text: string, file?: File | null, opts: { isVoice?: boolean } = {}): string => {
     setGlobalError(null);
+    setShowHome(false);
 
     const userMessageId = `user_${Date.now()}`;
     const userMsg: ChatMessage = {
@@ -309,14 +541,31 @@ export const App: React.FC = () => {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
+    if (opts.isVoice) {
+      voiceOriginMessageIdsRef.current.add(assistantMsgId);
+    }
+
+    originalRequestRef.current[assistantMsgId] = { text, file: file || null };
+
     const historyTurns: HistoryTurn[] = messages.map((m) => ({
       role: m.role,
       content: m.content,
       category: m.category || null,
     }));
 
-    setMessages([...messages, userMsg, initialAssistantMsg]);
+    setMessages((prev) => [...prev, userMsg, initialAssistantMsg]);
     setIsLoading(true);
+
+    runSendFlow(text, file, assistantMsgId, historyTurns);
+    return assistantMsgId;
+  };
+
+  const runSendFlow = async (
+    text: string,
+    file: File | null | undefined,
+    assistantMsgId: string,
+    historyTurns: HistoryTurn[]
+  ) => {
 
     // Backend, live-tool-registry-based decision -- see app.intent_router.
     // Preserves the old behavior for attachments exactly: has_attachment
@@ -349,23 +598,82 @@ export const App: React.FC = () => {
     setGlobalError(null);
   };
 
+  // Last 5 real agent-tool-shaped assistant messages this session, newest
+  // first -- no fetch, no fabrication, straight from existing message
+  // state. A pending approval is called out by name; otherwise the
+  // reply's own text (truncated) stands in for "what happened".
+  const recentActivity: ActivityEntry[] = messages
+    .filter((m) => m.role === 'assistant' && m.agentTask)
+    .slice(-5)
+    .reverse()
+    .map((m) => ({
+      id: m.id,
+      label: m.agentTask?.pendingApproval
+        ? `Approval requested: ${m.agentTask.pendingApproval.tool_name}`
+        : (m.content ? m.content.slice(0, 60) : m.agentTask?.statusLine || 'Task'),
+      timestamp: m.timestamp,
+    }));
+
   return (
     <div className="ark-app-layout">
       <header className="ark-header">
         <div className="header-content">
           <div className="brand-group">
-            <h1 className="brand-title">🧠 ARK</h1>
-            <p className="brand-subtitle">Agentic Retrieval &amp; Knowledge Engine</p>
+            {!showHome && <VoiceOrb state={jarvisVoice.voiceState} label="" />}
+            <div>
+              <h1 className="brand-title">🧠 ARK</h1>
+              <p className="brand-subtitle">Agentic Retrieval &amp; Knowledge Engine</p>
+            </div>
           </div>
           <div className="header-actions">
+            <StatusChips voiceOn={!voiceMuted} />
+            {electronBridge && (
+              <button
+                type="button"
+                className="home-btn"
+                onClick={() => {
+                  if (electronExpanded) {
+                    electronBridge.collapse();
+                  } else {
+                    electronBridge.expand();
+                  }
+                  setElectronExpanded(!electronExpanded);
+                }}
+              >
+                {electronExpanded ? '⤓ Compact' : '⤢ Expand'}
+              </button>
+            )}
+            {!showHome && (
+              <button type="button" className="home-btn" onClick={() => setShowHome(true)}>
+                🏠 Home
+              </button>
+            )}
             {messages.length > 0 && (
               <button type="button" className="clear-btn" onClick={handleClear}>
                 🗑️ Clear Chat
               </button>
             )}
+            <button type="button" className="home-btn" onClick={() => setShowActivityLog(true)}>
+              📋 Activity
+            </button>
+            <button type="button" className="home-btn" onClick={() => setShowSettings(true)}>
+              ⚙ Settings
+            </button>
+            <KillSwitchButton onActivate={handleKillSwitch} />
           </div>
         </div>
       </header>
+
+      {showSettings && <AppSettingsWindow onClose={() => setShowSettings(false)} />}
+      {wizard && <FirstRunWizard initial={wizard} onDone={() => setWizard(null)} />}
+      {showActivityLog && <ActivityLogPanel onClose={() => setShowActivityLog(false)} />}
+      {showOnboarding && !wizard && <OnboardingModal onDismiss={dismissOnboarding} />}
+
+      <PendingApprovalsPanel
+        excludeIds={messages
+          .map((m) => m.agentTask?.pendingApproval?.approval_id)
+          .filter((id): id is string => Boolean(id))}
+      />
 
       {globalError && (
         <div className="global-error-banner">
@@ -374,17 +682,56 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      <DueRemindersToast />
+
       <main className="chat-main-area">
-        <ChatWindow
-          messages={messages}
-          isLoading={isLoading}
-          onSuggestionClick={(s) => handleSendMessage(s)}
-          onApproveInline={handleInlineApprove}
-          onDenyInline={handleInlineDeny}
-        />
+        {showHome ? (
+          <HomePanel
+            key="home"
+            voiceState={jarvisVoice.voiceState}
+            voiceOn={!voiceMuted}
+            planItems={todaysPlan.items}
+            onAddPlanItem={todaysPlan.addItem}
+            onTogglePlanItem={todaysPlan.toggleItem}
+            onDeletePlanItem={todaysPlan.deleteItem}
+            onBriefMe={(message) => handleSendMessage(message, null, { isVoice: true })}
+            onPromptPick={(p) => handleSendMessage(p)}
+            onGoogleAsk={(message) => handleSendMessage(message)}
+            recentActivity={recentActivity}
+            disabled={isLoading}
+          />
+        ) : (
+          <ChatWindow
+            key="conversation"
+            messages={messages}
+            isLoading={isLoading}
+            onSuggestionClick={(s) => handleSendMessage(s)}
+            onApproveInline={handleInlineApprove}
+            onDenyInline={handleInlineDeny}
+            onRetry={handleRetryMessage}
+          />
+        )}
       </main>
 
       <footer className="chat-footer">
+        {/* Home screen already has its own "Quick actions" card with the
+            same chips -- skip the duplicate row there to save vertical
+            space (matters most at 1366x768); still shown once the
+            conversation view takes over. */}
+        {!showHome && <PromptChips onPick={(p) => handleSendMessage(p)} disabled={isLoading} />}
+        <JarvisBar
+          voiceState={jarvisVoice.voiceState}
+          isRecording={jarvisVoice.isRecording}
+          micError={jarvisVoice.micError}
+          wakeWordEnabled={jarvisVoice.wakeWordEnabled}
+          wakeWordSupported={jarvisVoice.wakeWordSupported}
+          isElectronVoice={jarvisVoice.isElectronVoice}
+          muted={voiceMuted}
+          onMicDown={jarvisVoice.startPushToTalk}
+          onMicUp={jarvisVoice.stopPushToTalk}
+          onWakeWordToggle={jarvisVoice.setWakeWordEnabled}
+          onMuteToggle={() => setVoiceMuted((prev) => !prev)}
+        />
         <ChatInput onSendMessage={handleSendMessage} isLoading={isLoading} />
       </footer>
     </div>

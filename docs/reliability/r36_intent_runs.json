@@ -1,0 +1,395 @@
+{
+ "llm_calls": 15,
+ "results": [
+  {
+   "files": 25,
+   "run": 1,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to {stem}-1{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to Documents (8 files)",
+    "4. .docx: move to Documents (1 file)",
+    "5. .xlsx: move to Spreadsheets (1 file)",
+    "6. .txt: move to Notes (2 files)",
+    "7. .tmp: move to Temp (5 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 2,
+   "intent_valid": true,
+   "rules": 6,
+   "expanded_steps": 29,
+   "card_shown": true,
+   "card_steps": 29,
+   "by_tool": {
+    "create_folder": 4,
+    "rename_file": 1,
+    "recycle_file": 5,
+    "move_file": 19
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1{ext} (1 file)",
+    "2. .tmp: move to the Recycle Bin (5 files)",
+    "3. .jpg: move to Images (7 files)",
+    "4. .pdf: move to PDFs (8 files)",
+    "5. .docx, .xlsx: move to Docs (2 files)",
+    "6. .txt: move to Texts (2 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 3,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .pdf: move to PDFs (8 files)",
+    "4. .docx: move to Docs (1 file)",
+    "5. .xlsx: move to Docs (1 file)",
+    "6. .tmp: move to Temp (5 files)",
+    "7. .txt: move to Texts (2 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 4,
+   "intent_valid": false,
+   "rules": 0,
+   "expanded_steps": 0,
+   "card_shown": false,
+   "card_steps": 0,
+   "by_tool": {},
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [
+    "intent: rule 1 target: a rename template must keep the extension ({ext})",
+    "status failed: The organising rules were rejected (rule 1 target: a rename template must keep the extension ({ext})), so nothing was planned."
+   ],
+   "rule_lines": [],
+   "raw_head": "{\"summary\":\"Organize files into subfolders by type and rename duplicate docx\",\"rules\":[{\"match\":{\"name_pattern\":\"report-final (1).docx\"},\"action\":\"rename\",\"target\":\"report-final-1.docx\"},{\"match\":{\"extension\":[\".jpg\"]},\"action\":\"move\",\"target\":\"Images\"},{\"match\":{\"extension\":[\".pdf\"]},\"action\":\"move",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 5,
+   "intent_valid": false,
+   "rules": 0,
+   "expanded_steps": 0,
+   "card_shown": false,
+   "card_steps": 0,
+   "by_tool": {},
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [
+    "intent: intent: must be a JSON object",
+    "status failed: The organising rules were rejected (intent: must be a JSON object), so nothing was planned."
+   ],
+   "rule_lines": [],
+   "raw_head": "",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 6,
+   "intent_valid": true,
+   "rules": 4,
+   "expanded_steps": 28,
+   "card_shown": true,
+   "card_steps": 28,
+   "by_tool": {
+    "create_folder": 3,
+    "rename_file": 1,
+    "move_file": 24
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to {stem}_copy{ext} (1 file)",
+    "2. .jpg: move to Images (7 files)",
+    "3. .docx, .pdf, .txt, .xlsx: move to Documents (12 files)",
+    "4. .tmp: move to Temp (5 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 7,
+   "intent_valid": false,
+   "rules": 0,
+   "expanded_steps": 0,
+   "card_shown": false,
+   "card_steps": 0,
+   "by_tool": {},
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [
+    "intent: intent: must be a JSON object",
+    "status failed: The organising rules were rejected (intent: must be a JSON object), so nothing was planned."
+   ],
+   "rule_lines": [],
+   "raw_head": "",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 8,
+   "intent_valid": false,
+   "rules": 0,
+   "expanded_steps": 0,
+   "card_shown": false,
+   "card_steps": 0,
+   "by_tool": {},
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [
+    "intent: intent: must be a JSON object",
+    "status failed: The organising rules were rejected (intent: must be a JSON object), so nothing was planned."
+   ],
+   "rule_lines": [],
+   "raw_head": "",
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 9,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 19,
+    "recycle_file": 5
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1{ext} (1 file)",
+    "2. .docx: move to Docs (1 file)",
+    "3. .xlsx: move to Spreadsheets (1 file)",
+    "4. .txt: move to Notes (2 files)",
+    "5. .pdf: move to PDFs (8 files)",
+    "6. .jpg: move to Images (7 files)",
+    "7. .tmp: move to the Recycle Bin (5 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 10,
+   "intent_valid": true,
+   "rules": 7,
+   "expanded_steps": 30,
+   "card_shown": true,
+   "card_steps": 30,
+   "by_tool": {
+    "create_folder": 5,
+    "rename_file": 1,
+    "move_file": 19,
+    "recycle_file": 5
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. named report-final (1).docx: rename to report-final-1{ext} (1 file)",
+    "2. .docx: move to Docs (1 file)",
+    "3. .jpg: move to Images (7 files)",
+    "4. .pdf: move to PDFs (8 files)",
+    "5. .xlsx: move to Spreadsheets (1 file)",
+    "6. .txt: move to Texts (2 files)",
+    "7. .tmp: move to the Recycle Bin (5 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 1,
+   "intent_valid": true,
+   "rules": 8,
+   "expanded_steps": 62,
+   "card_shown": true,
+   "card_steps": 62,
+   "by_tool": {
+    "create_folder": 6,
+    "recycle_file": 9,
+    "move_file": 47
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. exact duplicates (checked by content): move to the Recycle Bin (5 files)",
+    "2. .tmp and older than 30 days: move to the Recycle Bin (4 files)",
+    "3. .jpg, .png: move to Images (18 files)",
+    "4. .pdf: move to PDFs (12 files)",
+    "5. .docx: move to Docs (6 files)",
+    "6. .txt: move to Text (4 files)",
+    "7. .xlsx: move to Sheets (4 files)",
+    "8. .zip: move to Archives (3 files)"
+   ],
+   "untouched": 4,
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 2,
+   "intent_valid": true,
+   "rules": 8,
+   "expanded_steps": 62,
+   "card_shown": true,
+   "card_steps": 62,
+   "by_tool": {
+    "create_folder": 6,
+    "recycle_file": 9,
+    "move_file": 47
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. exact duplicates (checked by content): move to the Recycle Bin (5 files)",
+    "2. .tmp and older than 30 days: move to the Recycle Bin (4 files)",
+    "3. .jpg, .png: move to Images (18 files)",
+    "4. .pdf: move to Invoices (12 files)",
+    "5. .docx: move to Docs (6 files)",
+    "6. .xlsx: move to Sheets (4 files)",
+    "7. .txt: move to Notes (4 files)",
+    "8. .zip: move to Backups (3 files)"
+   ],
+   "untouched": 4,
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 3,
+   "intent_valid": true,
+   "rules": 8,
+   "expanded_steps": 62,
+   "card_shown": true,
+   "card_steps": 62,
+   "by_tool": {
+    "create_folder": 6,
+    "recycle_file": 9,
+    "move_file": 47
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. exact duplicates (checked by content): move to the Recycle Bin (5 files)",
+    "2. .tmp and older than 30 days: move to the Recycle Bin (4 files)",
+    "3. .jpg, .png: move to Images (18 files)",
+    "4. .pdf: move to Invoices (12 files)",
+    "5. .docx: move to Docs (6 files)",
+    "6. .xlsx: move to Sheets (4 files)",
+    "7. .zip: move to Backups (3 files)",
+    "8. .txt: move to Notes (4 files)"
+   ],
+   "untouched": 4,
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 4,
+   "intent_valid": true,
+   "rules": 9,
+   "expanded_steps": 67,
+   "card_shown": true,
+   "card_steps": 67,
+   "by_tool": {
+    "create_folder": 7,
+    "recycle_file": 9,
+    "move_file": 51
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. exact duplicates (checked by content): move to the Recycle Bin (5 files)",
+    "2. .tmp and older than 30 days: move to the Recycle Bin (4 files)",
+    "3. .jpg, .png: move to Images (18 files)",
+    "4. .pdf: move to PDFs (12 files)",
+    "5. .docx: move to Docs (6 files)",
+    "6. .xlsx: move to Sheets (4 files)",
+    "7. .zip: move to Archives (3 files)",
+    "8. .txt: move to Text (4 files)",
+    "9. .tmp: move to Temp (4 files)"
+   ],
+   "untouched": 0,
+   "folder_unchanged": true
+  },
+  {
+   "files": 60,
+   "run": 5,
+   "intent_valid": true,
+   "rules": 9,
+   "expanded_steps": 63,
+   "card_shown": true,
+   "card_steps": 63,
+   "by_tool": {
+    "create_folder": 7,
+    "recycle_file": 9,
+    "move_file": 47
+   },
+   "refused": 0,
+   "llm_calls": 1,
+   "failures": [],
+   "rule_lines": [
+    "1. exact duplicates (checked by content): move to the Recycle Bin (5 files)",
+    "2. .tmp and older than 30 days: move to the Recycle Bin (4 files)",
+    "3. .jpg: move to Images (12 files)",
+    "4. .png: move to Screenshots (6 files)",
+    "5. .pdf: move to PDFs (12 files)",
+    "6. .docx: move to Docs (6 files)",
+    "7. .xlsx: move to Sheets (4 files)",
+    "8. .zip: move to Backups (3 files)",
+    "9. .txt: move to Texts (4 files)"
+   ],
+   "untouched": 4,
+   "folder_unchanged": true
+  }
+ ]
+}

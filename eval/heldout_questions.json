@@ -1,0 +1,334 @@
+[
+  {
+    "id": "ho_factual_1",
+    "category": "factual",
+    "question": "What two components make up DPR's dual-encoder framework?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#2"
+    ],
+    "reference_answer": "A question encoder and a passage encoder (both BERT-based), which map the question and text passages to d-dimensional vectors.",
+    "notes": "Definitional, DPR paper.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_2",
+    "category": "factual",
+    "question": "By how much does DPR outperform BM25 in Top-5 accuracy on Natural Questions, per the DPR paper's introduction?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#1"
+    ],
+    "reference_answer": "65.2% (DPR) vs. 42.9% (BM25).",
+    "notes": "Exact numeric fact from the DPR paper.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_3",
+    "category": "factual",
+    "question": "What three types of negative passages does DPR consider when training its retriever?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#4"
+    ],
+    "reference_answer": "Random passages, BM25-retrieved passages that don't contain the answer, and gold passages paired with other questions in the training set.",
+    "notes": "DPR paper, training section.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_4",
+    "category": "factual",
+    "question": "How many Wikipedia passages does DPR's experiments index in total, and what is each passage's length?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#5"
+    ],
+    "reference_answer": "21,015,324 passages, each a disjoint text block of 100 words.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_5",
+    "category": "factual",
+    "question": "What FAISS index type does DPR use for its passage retrieval, per its run-time efficiency section?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#10"
+    ],
+    "reference_answer": "The HNSW index type, run on CPU.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_6",
+    "category": "factual",
+    "question": "What learning signal does REALM use to train its knowledge retriever, and what does it say is the first time this has been shown?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#0"
+    ],
+    "reference_answer": "Masked language modeling is used as the learning signal, backpropagating through a retrieval step over millions of documents -- REALM says it is the first to show how to pre-train such a knowledge retriever in an unsupervised manner this way.",
+    "notes": "REALM abstract.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_7",
+    "category": "factual",
+    "question": "What computational technique does REALM use to find the top k candidate documents efficiently?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#1"
+    ],
+    "reference_answer": "Maximum Inner Product Search (MIPS).",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_8",
+    "category": "factual",
+    "question": "What masking strategy does REALM use during pre-training to focus on examples that require world knowledge, and what two tools does it use to identify these spans?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#7"
+    ],
+    "reference_answer": "Salient span masking -- a BERT-based tagger trained on CoNLL-2003 data to identify named entities, and a regular expression to identify dates.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_9",
+    "category": "factual",
+    "question": "By how much does REALM outperform previous Open-QA systems on its three benchmarks, per its abstract?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#0"
+    ],
+    "reference_answer": "By a significant margin, 4-16% absolute accuracy.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_10",
+    "category": "factual",
+    "question": "In the multi-document QA task from \"Lost in the Middle,\" what two things do the model inputs consist of?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#3"
+    ],
+    "reference_answer": "A question to answer and k documents (e.g., passages from Wikipedia), exactly one of which contains the answer while the other k-1 are distractor documents.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_factual_11",
+    "category": "factual",
+    "question": "Which retrieval system does \"Lost in the Middle\" use to collect distractor documents for its multi-document QA task?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#3"
+    ],
+    "reference_answer": "Contriever, fine-tuned on MS-MARCO.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_1",
+    "category": "comparative",
+    "question": "How does DPR's paper say its own results compare to REALM's, on the Natural Questions and TriviaQA benchmarks?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#11"
+    ],
+    "reference_answer": "DPR's paper says it manages to outperform both ORQA and the concurrently developed REALM on both NQ and TriviaQA, simply by focusing on learning a strong passage retrieval model using pairs of questions and answers, without REALM's additional pretraining tasks or expensive end-to-end training regime.",
+    "notes": "Cross-document: DPR's own framing of itself vs. REALM, within the DPR paper.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_2",
+    "category": "comparative",
+    "question": "Compare REALM's own reported NQ accuracy (Wikipedia pretraining variant) in its Table 1 to the NQ accuracy DPR's paper reports for REALM in DPR's Table 4.",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#11",
+      "realm_guu_2020#10"
+    ],
+    "reference_answer": "Both papers report the same number for REALM (Wikipedia) on NQ: 39.2.",
+    "notes": "Cross-document consistency check, same number in two papers' tables.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_3",
+    "category": "comparative",
+    "question": "How does REALM's own paper describe the key architectural difference between REALM and ORQA?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#9"
+    ],
+    "reference_answer": "REALM adds a novel language model pre-training step and backpropagates into the MIPS index, whereas ORQA uses a fixed index.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_4",
+    "category": "comparative",
+    "question": "How does \"Lost in the Middle\"'s open-domain QA case study results compare retriever recall saturation to model performance saturation as more documents are retrieved?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#2",
+      "lost_in_middle_liu_2023#3"
+    ],
+    "reference_answer": "Model performance saturates long before retriever recall saturates -- using 50 retrieved documents instead of 20 only marginally improves performance (~1.5% for GPT-3.5-Turbo and ~1% for claude-1.3), even though recall keeps improving.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_5",
+    "category": "comparative",
+    "question": "How does \"Lost in the Middle\" say GPT-3.5-Turbo's performance with relevant information in the middle of its context compares to its closed-book (no documents) performance?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#1",
+      "lost_in_middle_liu_2023#2",
+      "lost_in_middle_liu_2023#21",
+      "lost_in_middle_liu_2023#6"
+    ],
+    "reference_answer": "When relevant information is in the middle of the context, GPT-3.5-Turbo's performance on multi-document QA is actually LOWER than its closed-book performance of 56.1%.",
+    "notes": "A within-paper comparison, striking enough to double as a comparative question.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_6",
+    "category": "comparative",
+    "question": "Both DPR and REALM report BM25 or sparse-retrieval baseline numbers on open-domain QA -- how does REALM's paper characterize approaches that use \"sparse retrieval\" compared to its own method?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#10",
+      "realm_guu_2020#9"
+    ],
+    "reference_answer": "REALM's Table 1 labels methods like the BERT-Baseline as using 'Sparse Retr.' (e.g., TF-IDF/BM25) plus a Transformer reader, and reports REALM's dense-retrieval approach as outperforming all of them, including sparse-retrieval baselines, by a significant margin.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_comparative_7",
+    "category": "comparative",
+    "question": "Compare how DPR and REALM each handle updating their retriever's document encoder during training.",
+    "gold_chunk_ids": [
+      "realm_guu_2020#6"
+    ],
+    "reference_answer": "DPR jointly fine-tunes both the question and passage (document) encoders on question-passage pairs during training. REALM, for fine-tuning, builds the MIPS index once using the pre-trained encoder and does NOT update the document embedding function (Embeddoc) further -- only the query-side encoder (Embedinput) is fine-tuned.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_1",
+    "category": "multi_hop",
+    "question": "DPR names ORQA as a prior method with two specific weaknesses -- what are those two weaknesses, and what pretraining task did ORQA use that DPR's paper says has one of them?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#1"
+    ],
+    "reference_answer": "ORQA's two weaknesses per DPR: (1) its ICT pretraining is computationally intensive and it's unclear regular sentences are good surrogates for questions, and (2) its context encoder is not fine-tuned using question-answer pairs, making its representations potentially suboptimal. The pretraining task is the Inverse Cloze Task (ICT), which DPR says has weakness (1).",
+    "notes": "Requires connecting named weaknesses to the specific pretraining task they apply to.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_2",
+    "category": "multi_hop",
+    "question": "What similarity function does DPR use between question and passage vectors, and what alternative does REALM's retriever use for its relevance score f(x,z)?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#3",
+      "realm_guu_2020#4",
+      "realm_guu_2020#5"
+    ],
+    "reference_answer": "Both use the same thing: the (dot/inner) product of the question and passage/document embedding vectors -- DPR defines sim(q,p) as the dot product, and REALM defines f(x,z) as the inner product of Embedinput(x) and Embeddoc(z).",
+    "notes": "Connects two papers' nearly-identical retrieval scoring functions.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_3",
+    "category": "multi_hop",
+    "question": "REALM's ablation table shows a \"30x stale MIPS\" condition -- what does REALM's paper say causes the MIPS index to go stale in the first place, and what is its fix?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#5",
+      "realm_guu_2020#6"
+    ],
+    "reference_answer": "The index goes stale because the document embedding function's parameters (theta) are updated by gradient descent after the index was built, making the precomputed Embeddoc(z) values inconsistent with the current model. The fix is to periodically 're-freshen' the index by asynchronously re-embedding and re-indexing all documents every several hundred training steps.",
+    "notes": "Connects the named ablation condition to its underlying mechanism.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_4",
+    "category": "multi_hop",
+    "question": "\"Lost in the Middle\" reports a U-shaped performance curve -- at which two positions in the input context is model performance highest, and what specific bias names does the paper give to each?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#0"
+    ],
+    "reference_answer": "Performance is highest when relevant information occurs at the very beginning of the context (primacy bias) or at the end of the context (recency bias).",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_5",
+    "category": "multi_hop",
+    "question": "What two model architecture types does \"Lost in the Middle\" compare for robustness to the position of relevant information, and which one is described as relatively robust, with what caveat?",
+    "gold_chunk_ids": [
+      "lost_in_middle_liu_2023#2"
+    ],
+    "reference_answer": "Decoder-only vs. encoder-decoder models. Encoder-decoder models are relatively robust to changes in position, but only when evaluated on sequences within their training-time sequence length -- on longer sequences they also show the U-shaped curve.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_6",
+    "category": "multi_hop",
+    "question": "DPR's paper reports a qualitative example about \"Thoros of Myr\" -- which retrieval method succeeds on this example, and what general strength of that method does the paper say explains it?",
+    "gold_chunk_ids": [
+      "dpr_karpukhin_2020#17",
+      "dpr_karpukhin_2020#18",
+      "dpr_karpukhin_2020#9"
+    ],
+    "reference_answer": "BM25 succeeds on this example (DPR fails); the paper explains that BM25-style term-matching methods are sensitive to highly selective keywords and phrases, like the salient phrase 'Thoros of Myr', which DPR's dense representations are unable to capture well.",
+    "notes": "Connects a specific named example to the paper's general qualitative-analysis claim.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_multi_hop_7",
+    "category": "multi_hop",
+    "question": "What warm-start technique does REALM use to initialize its retriever's embedding functions, and which prior paper does REALM defer to for the details of that technique?",
+    "gold_chunk_ids": [
+      "realm_guu_2020#7",
+      "realm_guu_2020#8"
+    ],
+    "reference_answer": "The Inverse Cloze Task (ICT), where the model is trained to retrieve the document a sentence came from; REALM defers to Lee et al. (2019) for details.",
+    "notes": "",
+    "human_verified": false
+  },
+  {
+    "id": "ho_unanswerable_1",
+    "category": "unanswerable",
+    "question": "What is the exact training cost in GPU-hours for REALM's pre-training run?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "REALM reports TPU counts and steps (64 TPUs, 200k steps) but never converts this to GPU-hours -- an in-corpus entity (the pretraining run) with an attribute not stated in the paper.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_unanswerable_2",
+    "category": "unanswerable",
+    "question": "What accuracy does DPR achieve on the SQuAD v2.0 benchmark?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "DPR's paper evaluates on SQuAD v1.1 only, never SQuAD v2.0 -- a real, named but subtly wrong benchmark variant.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_unanswerable_3",
+    "category": "unanswerable",
+    "question": "According to \"Lost in the Middle,\" how does LLaMA-2 perform on the key-value retrieval task?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "The paper evaluates MPT-30B-Instruct, LongChat-13B, GPT-3.5-Turbo, and Claude-1.3 -- LLaMA-2 is never mentioned as one of the evaluated models.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_unanswerable_4",
+    "category": "unanswerable",
+    "question": "What is ARK's own confidence-scoring formula?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Real ARK content, from neither this held-out corpus nor the original 104-chunk corpus -- same cross-corpus-leakage trap as eval/questions.json's unanswerable_3, repeated here for the held-out set.",
+    "human_verified": false
+  },
+  {
+    "id": "ho_unanswerable_5",
+    "category": "unanswerable",
+    "question": "What is the current population of Japan?",
+    "gold_chunk_ids": [],
+    "reference_answer": null,
+    "notes": "Unrelated real-world fact, entirely outside the corpus's domain.",
+    "human_verified": false
+  }
+]

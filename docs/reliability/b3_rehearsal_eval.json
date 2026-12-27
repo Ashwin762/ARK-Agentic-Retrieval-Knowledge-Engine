@@ -1,0 +1,92 @@
+{
+ "what": "B3 rehearsal vs a real run on an identical copy (R3 plan generator, 5-30 steps); names, structure, sizes and content hashes compared",
+ "seed_note": "tests/test_rehearsal_b3.py::test_match_rate_500_random_plans (--run-slow); 60 plans run by default",
+ "match_rate_500": {
+  "plans": 500,
+  "steps": 6480,
+  "match": 6480,
+  "by_tool": {
+   "create_folder": [
+    1081,
+    1081
+   ],
+   "create_file": [
+    1051,
+    1051
+   ],
+   "recycle_file": [
+    1170,
+    1170
+   ],
+   "copy_file": [
+    1032,
+    1032
+   ],
+   "rename_file": [
+    1145,
+    1145
+   ],
+   "move_file": [
+    1001,
+    1001
+   ]
+  },
+  "plan_trees_match": 500,
+  "mismatches": [],
+  "preview_disagreed": 0,
+  "elapsed_s": 149.0,
+  "rate": 1.0,
+  "by_tool_rate": {
+   "create_folder": 1.0,
+   "create_file": 1.0,
+   "recycle_file": 1.0,
+   "copy_file": 1.0,
+   "rename_file": 1.0,
+   "move_file": 1.0
+  }
+ },
+ "match_rate_60": {
+  "plans": 60,
+  "steps": 730,
+  "match": 730,
+  "by_tool": {
+   "create_folder": [
+    130,
+    130
+   ],
+   "recycle_file": [
+    142,
+    142
+   ],
+   "rename_file": [
+    130,
+    130
+   ],
+   "create_file": [
+    120,
+    120
+   ],
+   "copy_file": [
+    100,
+    100
+   ],
+   "move_file": [
+    108,
+    108
+   ]
+  },
+  "plan_trees_match": 60,
+  "mismatches": [],
+  "preview_disagreed": 0,
+  "elapsed_s": 17.1,
+  "rate": 1.0,
+  "by_tool_rate": {
+   "create_folder": 1.0,
+   "recycle_file": 1.0,
+   "rename_file": 1.0,
+   "create_file": 1.0,
+   "copy_file": 1.0,
+   "move_file": 1.0
+  }
+ }
+}

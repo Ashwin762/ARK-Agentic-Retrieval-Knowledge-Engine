@@ -65,7 +65,6 @@ def launch_application(app_id: str) -> dict:
     Never raises.
     """
     from app.launchable_apps_config import get_launchable_app
-    from app.desktop_launch_safety import is_executable_hard_denied
 
     if not isinstance(app_id, str) or not app_id.strip():
         return {"success": False, "error": "app_id is required and must be a non-empty string."}
@@ -77,10 +76,40 @@ def launch_application(app_id: str) -> dict:
             "error": f"'{app_id}' is not a currently-approved launchable app. "
                      f"See config/launchable_apps.json for the real, human-curated list.",
         }
+    return _launch_entry(entry)
+
+
+def launch_known_application(app_id: str) -> dict:
+    """
+    Launches one app from the known-app allowlist (config/known_apps.json,
+    app.known_apps_config) -- the LOW-risk launch_known_application tool.
+    Same contract and the same gates as launch_application(): allowlist
+    lookup by id (never a path), then the hard denylist, then a launch with
+    no arguments. Never raises.
+    """
+    from app.known_apps_config import get_known_app
+
+    if not isinstance(app_id, str) or not app_id.strip():
+        return {"success": False, "error": "app_id is required and must be a non-empty string."}
+
+    entry = get_known_app(app_id)
+    if entry is None:
+        return {
+            "success": False,
+            "error": f"'{app_id}' is not on the known-app list. See config/known_apps.json.",
+        }
+    return _launch_entry(entry)
+
+
+def _launch_entry(entry: dict) -> dict:
+    """Hard-denylist check, then CreateProcess with the allowlist entry's own
+    path as the whole command line (quoted, so a path under 'Program Files'
+    can't be misparsed), no arguments, handles closed before returning."""
+    from app.desktop_launch_safety import is_executable_hard_denied
 
     hard_denied, reason = is_executable_hard_denied(entry["path"])
     if hard_denied:
-        return {"success": False, "error": f"Refused to launch '{app_id}': {reason}"}
+        return {"success": False, "error": f"Refused to launch '{entry['id']}': {reason}"}
 
     try:
         import win32process
@@ -88,13 +117,13 @@ def launch_application(app_id: str) -> dict:
 
         startup_info = win32process.STARTUPINFO()
         handle_info = win32process.CreateProcess(
-            None,               # lpApplicationName -- parsed from lpCommandLine below
-            entry["path"],      # lpCommandLine -- the allowlist's own path, nothing else
-            None, None,         # process/thread security attributes
-            False,              # bInheritHandles
+            None,                       # lpApplicationName -- parsed from lpCommandLine below
+            '"' + entry["path"] + '"',  # lpCommandLine -- the allowlist's own path, nothing else
+            None, None,                 # process/thread security attributes
+            False,                      # bInheritHandles
             win32con.NORMAL_PRIORITY_CLASS,
-            None,               # environment -- inherit
-            None,               # current directory -- inherit
+            None,                       # environment -- inherit
+            None,                       # current directory -- inherit
             startup_info,
         )
         hProcess, hThread, pid, _tid = handle_info
@@ -112,13 +141,7 @@ def launch_application(app_id: str) -> dict:
             "path": entry["path"],
             "pid": pid,
             "still_running_immediately_after_launch": still_running,
-            # Plain-language, user-facing text -- no PID/path -- consumed
-            # by app.agent_runtime._summarize_observation() (and the
-            # frontend's own formatAgentTaskOutput) in preference to the
-            # raw structured fields above, same "message" convention any
-            # tool can opt into for a nicer result than a generic
-            # "'launch_application' completed successfully." fallback.
             "message": f"Opened {entry['label']}.",
         }
     except Exception as e:
-        return {"success": False, "error": f"Failed to launch '{app_id}' -- {type(e).__name__}: {e}"}
+        return {"success": False, "error": f"Failed to launch '{entry['id']}' -- {type(e).__name__}: {e}"}

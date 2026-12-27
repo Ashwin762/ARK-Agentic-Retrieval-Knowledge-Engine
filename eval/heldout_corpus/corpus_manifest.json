@@ -1,0 +1,39 @@
+{
+  "description": "HELD-OUT corpus for the frozen router (router-frozen-v1). 3 arXiv papers never used in the original eval/corpus/ 104-chunk corpus. Do not modify these files after question writing starts -- re-downloading or editing any file here invalidates every gold label computed against it (same rule as eval/corpus/corpus_manifest.json).",
+  "license_note": "All three are arXiv preprints distributed under the arXiv.org perpetual, non-exclusive license.",
+  "documents": [
+    {
+      "doc_id": "dpr_karpukhin_2020",
+      "filename": "dpr_karpukhin_2020.pdf",
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+      "authors": "Karpukhin et al.",
+      "arxiv_id": "2004.04906",
+      "source_url": "https://arxiv.org/pdf/2004.04906",
+      "venue": "EMNLP 2020",
+      "sha256": "3e67fc1a9977715acf722d85f0b7d124b03715e975f6310a4d6c12094190912f",
+      "bytes": 383508
+    },
+    {
+      "doc_id": "realm_guu_2020",
+      "filename": "realm_guu_2020.pdf",
+      "title": "REALM: Retrieval-Augmented Language Model Pre-Training",
+      "authors": "Guu et al.",
+      "arxiv_id": "2002.08909",
+      "source_url": "https://arxiv.org/pdf/2002.08909",
+      "venue": "ICML 2020",
+      "sha256": "0ec1a7ab3de5514c6d3baa8af0322816d4ee7cd4c14b9f2c450cbc9da9e6b363",
+      "bytes": 419037
+    },
+    {
+      "doc_id": "lost_in_middle_liu_2023",
+      "filename": "lost_in_middle_liu_2023.pdf",
+      "title": "Lost in the Middle: How Language Models Use Long Contexts",
+      "authors": "Liu et al.",
+      "arxiv_id": "2307.03172",
+      "source_url": "https://arxiv.org/pdf/2307.03172",
+      "venue": "TACL 2024",
+      "sha256": "653b29619eae2ae4b361d7bdcdc06db4bedcb1b0eabe31814036beca8c1af0b1",
+      "bytes": 747542
+    }
+  ]
+}

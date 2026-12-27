@@ -1,0 +1,1 @@
+Drop a trained hey_ark.onnx here (see training/train_hey_ark_wakeword.py) to enable the custom "Hey ARK" wake word; the pretrained hey_jarvis phrase is used until then.

@@ -43,6 +43,12 @@ def accepts_spoken_consent(risk_level) -> bool:
     return level.strip().lower() in VOICE_SPOKEN_CONSENT_RISK_LEVELS
 
 
+def click_only(approval: dict) -> bool:
+    """True when the backend says only an on-screen click may approve this
+    request (required_channel "click": floor rules F1/F4), whatever its risk."""
+    return isinstance(approval, dict) and approval.get("required_channel") == "click"
+
+
 def build_spoken_approval_prompt(approval: dict, planned_action: Optional[str] = None) -> str:
     """
     Builds what voice SAYS about a pending approval. For low/medium, this
@@ -54,7 +60,7 @@ def build_spoken_approval_prompt(approval: dict, planned_action: Optional[str] =
     risk = str(getattr(approval.get("risk_level"), "value", approval.get("risk_level", "unknown"))).upper()
     what = planned_action or f"use the '{approval.get('tool_name', 'requested')}' tool"
 
-    if accepts_spoken_consent(approval.get("risk_level")):
+    if accepts_spoken_consent(approval.get("risk_level")) and not click_only(approval):
         return f"This needs permission to {what}. Say yes to approve, or no to deny."
     return (
         f"This is a {risk} action -- I've shown the approval card on screen. "

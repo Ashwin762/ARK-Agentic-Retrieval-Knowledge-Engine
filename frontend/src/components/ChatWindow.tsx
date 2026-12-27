@@ -1,13 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import { ChatMessage } from '../types/chat';
+import { PlanSelection } from '../types/approval';
 import { MessageBubble } from './MessageBubble';
 
 interface ChatWindowProps {
   messages: ChatMessage[];
   isLoading: boolean;
   onSuggestionClick?: (prompt: string) => void;
-  onApproveInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onApproveInline?: (messageId: string, approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
+  onRetry?: (messageId: string) => void;
 }
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -16,6 +18,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onSuggestionClick,
   onApproveInline,
   onDenyInline,
+  onRetry,
 }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -60,6 +63,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               message={msg}
               onApproveInline={onApproveInline}
               onDenyInline={onDenyInline}
+              onRetry={onRetry}
             />
           ))}
 

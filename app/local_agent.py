@@ -484,6 +484,9 @@ class LocalAgentHost:
         """
         Submits and synchronously executes a goal through AgentRuntime.
         """
+        routed = self._route_branch_request(goal, context)
+        if routed is not None:
+            return routed
         task = self._prepare_task(goal=goal, context=context, task_id=task_id)
 
         task.status = LocalTaskStatus.RUNNING
@@ -568,6 +571,9 @@ class LocalAgentHost:
         """
         Submits and asynchronously executes a goal through AgentRuntime.run_async().
         """
+        routed = self._route_branch_request(goal, context)
+        if routed is not None:
+            return routed
         task = self._prepare_task(goal=goal, context=context, task_id=task_id)
 
         task.status = LocalTaskStatus.RUNNING
@@ -654,6 +660,12 @@ class LocalAgentHost:
         if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL:
             raise LocalAgentError(
                 f"Cannot resume task '{task_id}' in state '{task.status.value}'. Must be 'waiting_for_approval'."
+            )
+        if task.pending_approval_id and approval_id != task.pending_approval_id:
+            # B1: after the user ticked steps the task waits on a NEW card; resuming
+            # with the replaced card's id is refused rather than failing the task.
+            raise LocalAgentError(
+                f"Task '{task_id}' is waiting on a different approval ('{task.pending_approval_id}')."
             )
 
         task.status = LocalTaskStatus.RUNNING
@@ -774,6 +786,12 @@ class LocalAgentHost:
             raise LocalAgentError(
                 f"Cannot resume task '{task_id}' in state '{task.status.value}'. Must be 'waiting_for_approval'."
             )
+        if task.pending_approval_id and approval_id != task.pending_approval_id:
+            # B1: after the user ticked steps the task waits on a NEW card; resuming
+            # with the replaced card's id is refused rather than failing the task.
+            raise LocalAgentError(
+                f"Task '{task_id}' is waiting on a different approval ('{task.pending_approval_id}')."
+            )
 
         task.status = LocalTaskStatus.RUNNING
         self._emit_event(
@@ -874,6 +892,112 @@ class LocalAgentHost:
             )
 
         return task
+
+    def select_plan_steps(self, approval_id: str, selected, digest: str, channel: str) -> Dict[str, Any]:
+        """B1: the user ticked some steps of a pending plan card and pressed
+        Approve. The runtime checks and narrows the plan (see
+        AgentRuntime.select_plan_steps); the task then waits on the new card's
+        approval, already approved when nothing the user saw changed."""
+        if not self.approval_manager:
+            raise LocalAgentError("Approval manager not configured on host.")
+        req = self.approval_manager.get_request(approval_id)
+        task = self._tasks.get(req.task_id)
+        if task is None:
+            raise TaskNotFoundError(f"Task with ID '{req.task_id}' was not found.")
+        if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL or task.pending_approval_id != approval_id:
+            raise LocalAgentError("That task isn't waiting on this card any more.")
+        plan = task.result.plan if task.result else None
+        trace = task.result.trace if task.result else []
+        out = self.agent_runtime.select_plan_steps(plan, task.task_id, approval_id, selected, digest, channel,
+                                                   task.context, trace)
+        if out["approval_id"] != approval_id:
+            task.pending_approval_id = out["approval_id"]
+            self._emit_event(
+                event_type=HostEventType.APPROVAL_REQUESTED,
+                detail=f"Task '{task.task_id}' narrowed to the ticked steps (approval: {out['approval_id']})",
+                task_id=task.task_id,
+                data={"approval_id": out["approval_id"]},
+            )
+        return {**out, "task_id": task.task_id}
+
+    # ── B4 branches ─────────────────────────────────────────────────────
+    def _route_branch_request(self, goal: str, context: Optional[Dict[str, Any]]) -> Optional[LocalAgentTask]:
+        """The user's own words ask for another way ("show me another way",
+        "give me options") and aren't a new organise request: that's a request
+        to see branches for the folder-organising card that's waiting (the
+        newest one). Decided by code from the user's message only."""
+        from app import bulk_intent
+        from app.agent_runtime import BRANCH_TOOL, PLAN_APPROVAL_TOOLS, BranchError, _user_words
+        if not (bulk_intent.asks_for_options(goal) and not bulk_intent.looks_like_bulk_request(goal)
+                and _user_words(context)) or not self.approval_manager:
+            return None
+        waiting = []
+        for task in self._tasks.values():
+            if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL or not task.pending_approval_id:
+                continue
+            try:
+                req = self.approval_manager.get_request(task.pending_approval_id)
+            except Exception:
+                continue
+            if req.status.value == "pending" and (req.tool_name == BRANCH_TOOL or
+                                                  (req.tool_name in PLAN_APPROVAL_TOOLS and req.arguments.get("rules"))):
+                waiting.append(task)
+        if not waiting:
+            return None
+        task = max(waiting, key=lambda t: t.created_at or 0)
+        origin = (context or {}).get("origin")
+        try:
+            self.request_branches(task.pending_approval_id, "voice" if origin == "voice" else "typed")
+        except (BranchError, LocalAgentError) as e:
+            task.error = str(e)              # the card that was showing stays as it was
+        return task
+
+    def request_branches(self, approval_id: str, channel: str) -> Dict[str, Any]:
+        """B4: "Show me another way" for a waiting folder-organising card."""
+        if not self.approval_manager:
+            raise LocalAgentError("Approval manager not configured on host.")
+        req = self.approval_manager.get_request(approval_id)
+        task = self._tasks.get(req.task_id)
+        if task is None:
+            raise TaskNotFoundError(f"Task with ID '{req.task_id}' was not found.")
+        if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL or task.pending_approval_id != approval_id:
+            raise LocalAgentError("That task isn't waiting on this card any more.")
+        plan = task.result.plan if task.result else None
+        trace = task.result.trace if task.result else []
+        out = self.agent_runtime.request_branches(plan, task.task_id, approval_id, channel, task.context, trace)
+        task.pending_approval_id = out["approval_id"]
+        task.error = out.get("note") or "Awaiting user approval."
+        self._emit_event(
+            event_type=HostEventType.APPROVAL_REQUESTED,
+            detail=f"Task '{task.task_id}' shows {'two ways' if out['kind'] == 'branches' else 'another way'} "
+                   f"(approval: {out['approval_id']})",
+            task_id=task.task_id,
+            data={"approval_id": out["approval_id"]},
+        )
+        return {**out, "task_id": task.task_id}
+
+    def choose_branch(self, approval_id: str, label: str, digest: str, channel: str, selected=None) -> Dict[str, Any]:
+        """B4: the user clicked "Choose" on one branch of a branch card."""
+        if not self.approval_manager:
+            raise LocalAgentError("Approval manager not configured on host.")
+        req = self.approval_manager.get_request(approval_id)
+        task = self._tasks.get(req.task_id)
+        if task is None:
+            raise TaskNotFoundError(f"Task with ID '{req.task_id}' was not found.")
+        if task.status != LocalTaskStatus.WAITING_FOR_APPROVAL or task.pending_approval_id != approval_id:
+            raise LocalAgentError("That task isn't waiting on this card any more.")
+        plan = task.result.plan if task.result else None
+        trace = task.result.trace if task.result else []
+        out = self.agent_runtime.choose_branch(plan, task.task_id, approval_id, label, digest, channel,
+                                               task.context, trace, selected=selected)
+        task.pending_approval_id = out["approval_id"]
+        self._emit_event(
+            event_type=HostEventType.APPROVAL_REQUESTED,
+            detail=f"Task '{task.task_id}': branch {label} chosen (approval: {out['approval_id']})",
+            task_id=task.task_id,
+            data={"approval_id": out["approval_id"]},
+        )
+        return {**out, "task_id": task.task_id}
 
     def cancel_task(self, task_id: str, reason: str = "") -> LocalAgentTask:
         """

@@ -43,8 +43,16 @@ cross_encoder = None
 def _get_cross_encoder():
     global cross_encoder
     if cross_encoder is None:
-        from sentence_transformers import CrossEncoder
-        cross_encoder = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
+        import os
+        # P2.5: ONNX Runtime by default (app.onnx_models; same pinned model,
+        # official ONNX export, scores match to 6.7e-6). torch only for dev:
+        # ARK_EMBEDDING_ENGINE=torch with requirements-dev.txt installed.
+        if (os.getenv("ARK_EMBEDDING_ENGINE") or "onnx").strip().lower() == "torch":
+            from sentence_transformers import CrossEncoder
+            cross_encoder = CrossEncoder(os.getenv("ARK_CROSS_ENCODER_MODEL") or 'cross-encoder/ms-marco-MiniLM-L-6-v2')
+        else:
+            from app.onnx_models import get_cross_encoder
+            cross_encoder = get_cross_encoder()
     return cross_encoder
 
 def build_vector_store(chunks: list):

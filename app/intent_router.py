@@ -55,18 +55,49 @@ _ROUTER_SYSTEM_PROMPT = (
 )
 
 
-def _format_tools_for_router_prompt(tool_registry: Any) -> str:
+def _format_tools_for_router_prompt(tool_registry: Any, message: str = "") -> str:
     """
     Real, current tool names + descriptions from the LIVE registry --
     the same tool_registry.list_tools() the planner's own prompt
     (AgentRuntime._format_available_tools_for_prompt) already uses, so
     registering a new tool changes this prompt automatically, with no
     edit to this function.
+
+    Shortlisted via app.tool_shortlist (the SAME deterministic, no-LLM
+    BM25 ranking the planner's own prompt uses) when `message` is given
+    -- at 25+ registered tools, listing every one of them here was
+    measured at ~6,650 characters, already past model_gateway.py's
+    LONG_INPUT_THRESHOLD (2,000) on its own, meaning "intent_routing"
+    (nominally FAST tier) was silently escalating to the STRONG tier on
+    EVERY message sent to ARK, not just agent-routed ones -- the most
+    frequently-triggered instance of the prompt-scaling problem
+    documented in docs/SIRI_ROADMAP.md's Phase 2 report. Falls back to
+    every tool (message="") only for a caller that doesn't have a
+    message yet.
     """
     tools = tool_registry.list_tools()
     if not tools:
         return "No tools are currently registered."
-    lines = [f"- {t.get('name', '')}: {t.get('description', '')}" for t in tools]
+    if message:
+        try:
+            from app.tool_shortlist import rank_tools
+            shortlisted = set(rank_tools(message, tools))
+            tools = [t for t in tools if t.get("name") in shortlisted]
+        except Exception as e:
+            logger.warning(f"[intent_router] Tool shortlist failed, offering every registered tool: {type(e).__name__}: {e}")
+
+    # Same truncation this router has always needed, just never hit until
+    # shortlisting made it worth tuning: the router only needs enough of
+    # each description to judge "does ANY tool's purpose match this
+    # message," not a full description (it never constructs arguments,
+    # unlike the planner's own prompt).
+    max_desc_chars = 90
+    lines = []
+    for t in tools:
+        desc = t.get("description", "")
+        if len(desc) > max_desc_chars:
+            desc = desc[:max_desc_chars].rsplit(" ", 1)[0] + "..."
+        lines.append(f"- {t.get('name', '')}: {desc}")
     return "\n".join(lines)
 
 
@@ -82,7 +113,7 @@ def decide_route(message: str, has_attachment: bool, tool_registry: Any) -> str:
     if not isinstance(message, str) or not message.strip():
         return CHAT_ROUTE
 
-    tools_desc = _format_tools_for_router_prompt(tool_registry)
+    tools_desc = _format_tools_for_router_prompt(tool_registry, message=message)
     user_content = f"User message: {message}\n\nRegistered tools:\n{tools_desc}"
 
     try:

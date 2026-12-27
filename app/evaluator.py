@@ -38,7 +38,12 @@ FEEDBACK: [one sentence explanation]"""
     ]
     
     try:
-        llm = get_llm("verification", text_length=len(eval_prompt), temperature=0.0)
+        # max_tokens is a cost safety-valve only, not a quality cap: the
+        # real output is always 5 short lines (well under 150 tokens), so
+        # this never truncates a real score block -- it only bounds a
+        # pathological hidden-reasoning-token runaway from inflating the
+        # Groq daily token budget (see eval/token_budget.py).
+        llm = get_llm("verification", text_length=len(eval_prompt), temperature=0.0, max_tokens=768)
         response = llm.invoke(messages)
         lines = response.content.strip().split('\n')
         
