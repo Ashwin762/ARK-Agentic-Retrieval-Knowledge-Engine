@@ -1,0 +1,22 @@
+{
+  "question": "When do supplier invoices get paid?",
+  "document": "C:\\ARK-shots\\demo\\ARK-demo-handbook.pdf (3 pages, one chunk)",
+  "route": "POST /api/v1/chat/upload/stream (what the window now uses), real Groq, demo env",
+  "before": {"total_s": 15.7, "calls": 8,
+    "slow_parts": ["knowledge-graph extraction on upload: 2 calls, 3.4 s, blocking",
+                   "memory-fact extraction after the answer: 1 call, 0.8 s, blocking",
+                   "models loaded cold in the probe (about 3 s embedding + 3.6 s rerank)"]},
+  "changes": ["graph built on a background thread on the window path (library default unchanged); demo env sets ARK_SKIP_KNOWLEDGE_GRAPH=1",
+              "memory facts extracted after the reply, on a thread, and not at all for document answers",
+              "citation names the page the answer comes from; snippet is that page's text",
+              "attached-file requests stream their real stages"],
+  "evidence_check_unchanged": "query-type routing, sub-question planning, retrieval + rerank, answer, evaluate_answer, reflection retry",
+  "aborted_run": {"calls": 6, "note": "my client crashed printing a unicode arrow; the backend still spent the calls"},
+  "after": [
+    {"run": 1, "total_s": 9.6, "first_stage_s": 1.8, "calls": 5, "confidence": 1.0, "pages": [2],
+     "answer": "Supplier invoices are paid **within 30 days of receipt**【Chunk 1, Page 2】."},
+    {"run": 2, "total_s": 7.5, "first_stage_s": 0.8, "calls": 5, "confidence": 1.0, "pages": [2],
+     "answer": "Supplier invoices are paid **within 30 days of receipt**【Chunk 1, Page 2】."}
+  ],
+  "remaining_time": "about 3 s is the local cross-encoder rerank on CPU; the 5 model calls are about 4 s"
+}

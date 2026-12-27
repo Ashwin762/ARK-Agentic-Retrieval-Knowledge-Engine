@@ -117,7 +117,7 @@ _REWIND_REQUEST = re.compile(r"^(?:undo|rewind) (?:what you did (?:in|for) )?(?:
                              r"|^undo what you did (?:in|for) (?:that|the last) (?:request|task)$")
 _REWIND_REQUEST_ID = re.compile(r"^undo what you did in request (task_[0-9a-z_]+)$")
 _REWIND_CONVERSATION = re.compile(r"^(?:undo|rewind) everything (?:in|from) (?:this|our) conversation$")
-_REWIND_ROUTINE = re.compile(r"^(?:undo|rewind) (?:the )?(.+?) routine$")
+_REWIND_ROUTINE = re.compile(r"^(?:undo|rewind) (?:the |my )?(.+?) (?:routine|automation)$")
 _REDO_REWIND = re.compile(r"^(?:redo|undo) the (?:last )?rewind(?: (rwd_[0-9a-f]+))?$")
 _REDO = re.compile(r"^(?:redo|redo (?:that|it)|do it again after all)$")
 
@@ -172,7 +172,7 @@ def match_local_intent(text: str, known_app_ids: Optional[Iterable[str]] = None,
         return LocalIntent("plan_rewind", args)
     m = _REWIND_ROUTINE.match(t)
     if m and m.group(1) not in ("that", "it", "this"):
-        return LocalIntent("plan_rewind", {"scope": "routine"})
+        return LocalIntent("plan_rewind", {"scope": "routine", "routine_name": m.group(1)[:30]})
     if _UNDO.match(t):
         return LocalIntent("undo_action", {})
     m = _UNDO_ID.match(t)

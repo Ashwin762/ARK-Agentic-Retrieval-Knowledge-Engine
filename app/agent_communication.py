@@ -787,6 +787,15 @@ def create_agent_api_router(
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+    @router.get("/tasks/{task_id}/progress")
+    def get_task_progress(
+        task_id: str,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Which step of an approved plan is running now (display only)."""
+        from app.agent_runtime import run_progress
+        return run_progress(task_id) or {}
+
     @router.get("/tasks/{task_id}")
     def get_task(
         task_id: str,
@@ -1301,6 +1310,23 @@ def create_agent_api_router(
         assistant says "Rewinding, one moment".)"""
         from app import rewind
         return {"active": rewind.active() is not None}
+
+    # ── demo automation: the desktop shell ticks automations while ARK is open ──
+    @router.post("/automations/tick")
+    def automations_tick(dependencies=Depends(verify_loopback_and_auth)):
+        """Demo automation: one look at every automation (the desktop shell calls this
+        every few seconds while ARK is open). Returns the cards waiting for the user and
+        the ones started now, so the shell can show a notification."""
+        from app import automations
+        if not host.is_running:
+            return {"paused": False, "started": [], "waiting": [], "problems": []}
+        return automations.tick(automations.submitter(host), automations.task_status_fn(host))
+
+    @router.get("/automations/waiting")
+    def automations_waiting(dependencies=Depends(verify_loopback_and_auth)):
+        """The automation cards waiting for the user (the window shows each one once)."""
+        from app import automations
+        return {"waiting": automations.waiting()}
 
     @router.post("/notifications/take")
     def take_notifications(dependencies=Depends(verify_loopback_and_auth)):

@@ -86,6 +86,160 @@ def put_rehearsal_mode(payload: Dict[str, Any],
     return {"rehearse_plans": mode}
 
 
+@router.get("/setups")
+def get_setups():
+    """Demo review, Part 4: the stored setups (checked strictly), what was rejected and why."""
+    return app_settings.get_setups()
+
+
+@router.put("/setups")
+def put_setups(payload: Dict[str, Any],
+               x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+               origin: Optional[str] = Header(None)):
+    """Replaces the setups. Only ARK's own window may change them."""
+    _require_window(x_ark_settings, origin)
+    unknown = set(payload or {}) - {"setups"}
+    if unknown:
+        raise _bad_request(ValueError(f"Unknown field(s): {sorted(unknown)}"))
+    try:
+        saved = app_settings.save_setups((payload or {}).get("setups"))
+    except app_settings.SettingsError as e:
+        raise _bad_request(e)
+    return {"setups": saved}
+
+
+@router.get("/sites")
+def get_sites():
+    """Demo voice: the sites "open <name>" may open."""
+    return app_settings.get_sites()
+
+
+@router.put("/sites")
+def put_sites(payload: Dict[str, Any],
+              x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+              origin: Optional[str] = Header(None)):
+    """Replaces the site list. Only ARK's own window may change it."""
+    _require_window(x_ark_settings, origin)
+    unknown = set(payload or {}) - {"sites"}
+    if unknown:
+        raise _bad_request(ValueError(f"Unknown field(s): {sorted(unknown)}"))
+    try:
+        saved = app_settings.save_sites((payload or {}).get("sites"))
+    except app_settings.SettingsError as e:
+        raise _bad_request(e)
+    return {"sites": saved}
+
+
+# ── demo automation: automations are made and changed only here (ARK's own window) ──
+def _automations_payload() -> Dict[str, Any]:
+    from app import automations, setups
+    _, problems = automations.load()
+    return {"automations": automations.status_list(), "problems": problems, "paused": automations.paused(),
+            "kinds": list(automations.KINDS), "known_apps": list(setups.known_app_ids()),
+            "setups": [s["name"] for s in setups.load_setups()[0]], "max_steps": automations.MAX_STEPS}
+
+
+@router.get("/automations")
+def get_automations():
+    """The stored automations (checked strictly), in plain English, with their last result."""
+    return _automations_payload()
+
+
+_AUTOMATION_KEYS = ("id", "name", "enabled", "trigger", "steps")
+
+
+@router.put("/automations")
+def put_automations(payload: Dict[str, Any],
+                    x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+                    origin: Optional[str] = Header(None)):
+    """Replaces the automations (save, edit, switch on/off, remove). Only ARK's own window
+    may change them; removing one only removes its saved definition, never any file."""
+    from app import automations
+    _require_window(x_ark_settings, origin)
+    unknown = set(payload or {}) - {"automations"}
+    if unknown:
+        raise _bad_request(ValueError(f"Unknown field(s): {sorted(unknown)}"))
+    items = (payload or {}).get("automations")
+    if isinstance(items, list):        # the page sends back what it was given; keep only the definition
+        items = [{k: a[k] for k in _AUTOMATION_KEYS if k in a} if isinstance(a, dict) else a for a in items]
+    try:
+        automations.save_all(items)
+    except automations.AutomationError as e:
+        raise _bad_request(e)
+    return _automations_payload()
+
+
+@router.put("/automations/paused")
+def put_automations_paused(payload: Dict[str, Any],
+                           x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+                           origin: Optional[str] = Header(None)):
+    """One switch that pauses every automation (no new cards; waiting ones stay)."""
+    from app import automations
+    _require_window(x_ark_settings, origin)
+    if set(payload or {}) != {"paused"} or not isinstance(payload["paused"], bool):
+        raise _bad_request(ValueError("send exactly {\"paused\": true|false}"))
+    automations.set_paused(payload["paused"])
+    return _automations_payload()
+
+
+@router.post("/automations/{automation_id}/run")
+def run_automation_now(automation_id: str,
+                       x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+                       origin: Optional[str] = Header(None)):
+    """Run now: prepares the plan card (a click); the card still waits for its own approval."""
+    from app import automations
+    _require_window(x_ark_settings, origin)
+    if _HOST is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ARK's agent isn't running.")
+    try:
+        card = automations.run_now(automation_id, automations.submitter(_HOST))
+    except automations.AutomationError as e:
+        raise _bad_request(e)
+    return {"started": card}
+
+
+def _automation_from_model(text: str) -> Optional[Dict[str, Any]]:
+    """Only for a request the code couldn't parse: one model call, its JSON checked as
+    strictly as a saved automation. Never saves anything."""
+    from app import automations
+    if _HOST is None:
+        return None
+    runtime = _HOST.agent_runtime
+    from langchain_core.messages import HumanMessage, SystemMessage
+    llm = runtime._get_llm("planning")
+    reply = llm.invoke([SystemMessage(content=automations.MODEL_PROMPT), HumanMessage(content=text[:500])])
+    raw = runtime._extract_json(str(getattr(reply, "content", "") or ""))
+    return automations.from_model_reply(raw)
+
+
+@router.post("/automations/draft")
+def draft_automation(payload: Dict[str, Any],
+                     x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings"),
+                     origin: Optional[str] = Header(None)):
+    """The user's own words (typed or spoken in ARK's window) -> a draft shown back in plain
+    English. Nothing is saved: the draft card saves only on a click."""
+    from app import automations
+    _require_window(x_ark_settings, origin)
+    if set(payload or {}) - {"text"} or not isinstance((payload or {}).get("text"), str):
+        raise _bad_request(ValueError("send {\"text\": \"...\"}"))
+    text = payload["text"].strip()[:500]
+    draft, how, problem = automations.parse_text(text), "code", None
+    if draft is None and automations.worth_asking_model(text):
+        try:
+            draft, how = _automation_from_model(text), "model"
+        except automations.AutomationError as e:
+            draft, problem = None, f"I couldn't turn that into an automation: {e}."
+        except Exception as e:
+            draft, problem = None, f"I couldn't work that out right now ({type(e).__name__})."
+    if draft is None:
+        return {"draft": None, "how": how, "problem": problem or (
+            "I didn't understand that as an automation. Try: \u201cwhenever a PDF lands in Downloads, move it to "
+            "Documents/PDFs\u201d or \u201cevery day at 6 pm tidy my demo folder\u201d.")}
+    return {"draft": draft, "how": how, "summary": automations.describe(draft),
+            "trigger_text": automations.describe_trigger(draft["trigger"]),
+            "steps_text": [automations.describe_step(s) for s in draft["steps"]]}
+
+
 @router.put("/app")
 def put_app_settings(payload: Dict[str, Any], x_ark_settings: Optional[str] = Header(None, alias="X-ARK-Settings")):
     _require_settings_header(x_ark_settings)

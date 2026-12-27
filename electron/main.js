@@ -291,8 +291,12 @@ function loadConsoleUrl() {
   const backend = encodeURIComponent(`http://127.0.0.1:${backendPort}`);
   const hash = pendingPage ? `#${pendingPage}` : '';
   pendingPage = null;
-  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/?backend=${backend}${hash}`);
+  // Demo voice: `demo_start --intro` shows the intro on the first load of this run
+  const intro = process.env.ARK_FORCE_INTRO === '1' && !introShown ? '&intro=1' : '';
+  introShown = true;
+  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/?backend=${backend}${intro}${hash}`);
 }
+let introShown = false;
 
 function showStartArkScreen() {
   if (!mainWindow) return;
@@ -517,6 +521,39 @@ async function pollDueReminders() {
   }
 }
 
+// ── demo automation: tick automations while ARK is open ─────────────────
+// Automations run only while ARK is open: this poll is their only clock (there is no
+// background service). A tick can only PREPARE a plan card; the card waits for a click.
+let automationPollTimer = null;
+const notifiedAutomationCards = new Set();
+
+async function pollAutomations() {
+  if (paused || !backendPort) return;
+  try {
+    const res = await fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/automations/tick`, { method: 'POST' });
+    if (!res.ok) return;
+    const out = await res.json();
+    for (const card of out.waiting || []) {
+      if (!card.task_id || notifiedAutomationCards.has(card.task_id) || card.status !== 'waiting') continue;
+      notifiedAutomationCards.add(card.task_id);
+      if (!Notification.isSupported()) continue;
+      // Fixed wording built from the automation's own (validated) name and a count --
+      // never a file name.
+      const n = new Notification({ title: 'ARK automation', body: `${card.reason} A plan card is waiting for you.` });
+      n.on('click', () => {
+        if (!mainWindow) return;
+        setConsoleMode();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send('ark:open-automation-card', { task_id: card.task_id });
+      });
+      n.show();
+    }
+  } catch {
+    // backend starting or stopped: try again next tick
+  }
+}
+
 app.whenReady().then(async () => {
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
@@ -601,6 +638,7 @@ app.whenReady().then(async () => {
 
   approvalPollTimer = setInterval(pollApprovals, 3000);
   reminderPollTimer = setInterval(pollDueReminders, 3000);
+  automationPollTimer = setInterval(pollAutomations, 3000);
 });
 
 app.on('window-all-closed', () => {
@@ -613,6 +651,7 @@ app.on('before-quit', () => {
   globalShortcut.unregisterAll();
   if (approvalPollTimer) clearInterval(approvalPollTimer);
   if (reminderPollTimer) clearInterval(reminderPollTimer);
+  if (automationPollTimer) clearInterval(automationPollTimer);
   if (backendWatchTimer) clearInterval(backendWatchTimer);
   if (parentWatchTimer) clearInterval(parentWatchTimer);
   if (wakeWordSupervisor) wakeWordSupervisor.stop();

@@ -45,6 +45,7 @@ class World:
         self.front: Optional[str] = None
         self.settings: Dict[str, str] = {}
         self.origin: Dict[str, str] = {}              # normcase overlay path -> the real file it came from
+        self.launched: Dict[str, str] = {}            # window image -> app id an earlier step opens (Part 4)
 
     def _hidden(self, n: str) -> bool:
         return any(n == g or n.startswith(g + "\\") for g in self.gone)
@@ -405,6 +406,9 @@ def dr_resize_window(a, w):
 
 
 def dr_snap_window(a, w):
+    planned = _planned_window(a, w)
+    if planned is not None:
+        return planned
     wc, hwnd, image, before = _window(a, w)
     position = a.get("position")
     if position == "maximize":
@@ -425,6 +429,9 @@ def dr_snap_window(a, w):
 
 
 def dr_set_window_state(a, w):
+    planned = _planned_window(a, w)
+    if planned is not None:
+        return planned
     wc, hwnd, image, before = _window(a, w)
     state = a.get("state")
     rect = before["normal"] if state == "normal" else None
@@ -486,6 +493,90 @@ def dr_set_power_mode(a, w):
     return _setting("power_mode", a.get("mode"), w)
 
 
+# ── demo review, Part 4: setups (open apps, lay out their windows, levels) ──
+WINDOW_IMAGES = {"calc": "calculatorapp.exe"}      # apps whose window belongs to another program
+
+
+def window_image(app: Dict[str, Any]) -> str:
+    """The program whose window a known app opens (what snap_window targets)."""
+    return WINDOW_IMAGES.get(app.get("id"), os.path.basename(str(app.get("path") or "")).lower())
+
+
+def dr_launch_known_application(a, w):
+    from app.known_apps_config import get_known_app
+    app = get_known_app(str(a.get("app_id") or ""))
+    if app is None:
+        raise PreviewError("That app isn't in the known-app list.")
+    image = window_image(app)
+    w.launched[image] = app["id"]
+    return {"kind": "launch", "app": app["id"], "label": app.get("label") or app["id"], "program": image,
+            "irreversible": True, "irreversible_text": f"opens {app.get('label') or app['id']}; "
+                                                       "rewind won't close it"}
+
+
+def _planned_window(a, w):
+    """A layout step for a window an earlier step of this plan opens: it doesn't
+    exist yet, so the card says where it goes (the drift check then compares
+    only the program and the place, see differences())."""
+    image = str(a.get("process_image") or "").lower()
+    if image not in w.launched:
+        return None
+    return {"kind": "window_planned", "program": image, "position": a.get("position"),
+            "state": a.get("state"), "opened_by": w.launched[image]}
+
+
+def _level(what: str, a, w):
+    from app import system_skills
+    new = max(0, min(100, int(round(float(a.get("percent"))))))
+    before = w.settings.get(what)
+    if before is None:
+        before = system_skills.read_level(what)
+    if before is None:
+        raise PreviewError(f"I can't read the {what} on this computer.")
+    w.settings[what] = new
+    return {"kind": "setting", "setting": what, "before": f"{int(before)}%", "after": f"{new}%",
+            "changed": int(before) != new}
+
+
+def dr_set_system_volume(a, w):
+    return _level("volume", a, w)
+
+
+def dr_set_screen_brightness(a, w):
+    return _level("brightness", a, w)
+
+
+def dr_open_link(a, w):
+    """Demo voice, Part 2: what a fixed-template link opens (no network here;
+    the YouTube/Netflix lookup happens when the step runs)."""
+    site, kind, q = a.get("site"), a.get("kind"), str(a.get("query") or "")
+    if site == "spotify":
+        what = "Spotify" if kind == "app" else f"Spotify search: {q}"
+    elif site in ("youtube", "netflix") and kind == "find":
+        what = f"{site.title()}: {q}"
+    elif site == "saved":
+        what = str(a.get("name") or "")
+    else:
+        raise PreviewError("That isn't a link ARK knows how to build.")
+    return {"kind": "open_link", "site": site, "what": what, "irreversible": True,
+            "irreversible_text": f"opens {what}; rewind won't close it"}
+
+
+def dr_compose_email(a, w):
+    from app.quick_commands import QuickCommandError, valid_address
+    try:
+        to = valid_address(a.get("to"))
+    except QuickCommandError as e:
+        raise PreviewError(str(e))
+    return {"kind": "email_draft", "to": to, "subject": str(a.get("subject") or ""),
+            "spoken_address": bool(a.get("spoken_address")), "irreversible": True,
+            "irreversible_text": "opens a Gmail draft; you press Send, ARK never does"}
+
+
+def dr_media_control(a, w):
+    return {"kind": "media", "action": a.get("action"), "app": a.get("app") or ""}
+
+
 DRY_RUNS: Dict[str, Callable[[Dict[str, Any], World], Dict[str, Any]]] = {
     "create_file": dr_create_file, "create_folder": dr_create_folder, "copy_file": dr_copy_file,
     "move_file": dr_move_file, "rename_file": dr_rename_file, "recycle_file": dr_recycle_file,
@@ -495,6 +586,9 @@ DRY_RUNS: Dict[str, Callable[[Dict[str, Any], World], Dict[str, Any]]] = {
     "focus_window": dr_focus_window, "close_window": dr_close_window,
     "set_wifi": dr_set_wifi, "set_bluetooth": dr_set_bluetooth, "set_focus_assist": dr_set_focus_assist,
     "set_power_mode": dr_set_power_mode,
+    "launch_known_application": dr_launch_known_application,
+    "set_system_volume": dr_set_system_volume, "set_screen_brightness": dr_set_screen_brightness,
+    "open_link": dr_open_link, "compose_email": dr_compose_email, "media_control": dr_media_control,
 }
 DISCOVERY_TOOLS = frozenset({"list_window_controls"})   # later steps are planned from its output
 
@@ -567,6 +661,14 @@ def differences(approved: Dict[str, Any], now: Dict[str, Any]) -> List[str]:
     """What's different between the approved dry run and the one just
     computed, in plain words (empty = the same)."""
     approved, now = approved or {}, now or {}
+    if approved.get("kind") == "window_planned":
+        # the window didn't exist at preview time: what was approved is the program
+        # and the place; the real dry run must be that program's window going there
+        if now.get("kind") != "window" or str(now.get("program") or "").lower() != approved.get("program"):
+            return [f"the {approved.get('program')} window isn't there to place"
+                    if now.get("kind") in ("problem", None) else
+                    f"program: was {approved.get('program')!r}, now {now.get('program')!r}"]
+        return []
     a = _canon({k: v for k, v in approved.items() if k != "stamps"})
     b = _canon({k: v for k, v in now.items() if k != "stamps"})
     out = _stamp_differences(approved, now)
@@ -585,7 +687,8 @@ def differences(approved: Dict[str, Any], now: Dict[str, Any]) -> List[str]:
 _ACTION_NAMES = {"file_create": "create", "dir_create": "create folder", "copy": "copy", "move": "move/rename",
                  "recycle": "recycle", "restore": "restore", "window": "window", "focus": "focus window",
                  "close": "close window", "setting": "setting", "problem": "refused", "unpreviewable": "other",
-                 "read": "read"}
+                 "read": "read", "launch": "open app", "window_planned": "window",
+                 "open_link": "open", "email_draft": "email draft", "media": "music"}
 
 
 def _targets(step_args: Dict[str, Any], change: Dict[str, Any]) -> List[str]:

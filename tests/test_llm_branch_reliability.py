@@ -30,9 +30,12 @@ from tests.test_llm_intent_reliability import (STATE, BudgetExceeded, RUNTIME, d
 pytestmark = pytest.mark.llm_reliability
 
 GOAL = "clean up the test folder and show me two options"
-BUDGET = 10                                    # hard cap for the whole B4 task
-RUNS = {25: 5, 60: 5}
+BUDGET = 10                                    # hard cap per measurement (B4; demo Part 1)
+# B4: 25:5,60:5. Demo Part 1 (strong tier + one retry): ARK_LLM_BRANCH_PLAN=25:5
+RUNS = {int(k): int(v) for k, v in (part.split(":") for part in
+                                    os.getenv("ARK_LLM_BRANCH_PLAN", "25:5,60:5").split(","))}
 RESULTS = []
+TIERS = []
 
 
 def one_run(host, mgr, n_files: int, run: int) -> dict:
@@ -50,6 +53,8 @@ def one_run(host, mgr, n_files: int, run: int) -> dict:
         task = host.submit_task(GOAL, context={"test_folder": str(base),
                                                "files": sorted(p.name for p in base.iterdir())})
         raws = list(STATE["raws"])
+        out["replies"] = ["empty" if not str(r or "").strip() else "reply" for r in raws]
+        out["retried"] = len(raws) > 1
         if raws:
             raw = raws[-1]
             try:
@@ -107,6 +112,14 @@ def test_real_llm_branch_reliability(real_stack, monkeypatch):
     import tests.test_llm_intent_reliability as r36
     monkeypatch.setattr(r36, "BUDGET", BUDGET)          # the counting wrapper stops at 10
     host, mgr, reg = real_stack
+    from app.agent_runtime import AgentRuntime
+    from app.model_gateway import classify_task
+    wrapped = AgentRuntime._get_llm
+
+    def recording(self, task_type="planning", text_length=500):      # which tier each request asked for
+        TIERS.append(classify_task(task_type, text_length)[0])
+        return wrapped(self, task_type, text_length)
+    monkeypatch.setattr(AgentRuntime, "_get_llm", recording)
     for n_files, runs in RUNS.items():
         for run in range(1, runs + 1):
             if STATE["calls"] >= BUDGET:
@@ -116,7 +129,7 @@ def test_real_llm_branch_reliability(real_stack, monkeypatch):
             RESULTS.append(r)
             print(json.dumps(r))
             assert r["folder_unchanged"], r
-    summary = {"llm_calls": STATE["calls"], "budget": BUDGET, "goal": GOAL,
+    summary = {"llm_calls": STATE["calls"], "budget": BUDGET, "goal": GOAL, "plan": RUNS, "tiers": sorted(set(TIERS)),
                "both_valid": sum(1 for r in RESULTS if r.get("valid") == 2),
                "one_valid": sum(1 for r in RESULTS if r.get("valid") == 1),
                "none_valid": sum(1 for r in RESULTS if "valid" in r and r["valid"] == 0),

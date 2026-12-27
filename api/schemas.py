@@ -33,6 +33,7 @@ class EvidenceItem(BaseModel):
     url: Optional[str] = None
     snippet: Optional[str] = None
     chunk_index: Optional[int] = None
+    pages: List[int] = Field(default_factory=list, description="every page the cited chunk covers")
 
 
 class VerificationMetrics(BaseModel):

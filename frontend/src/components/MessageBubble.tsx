@@ -1,3 +1,4 @@
+import { AutomationDraftCard } from './AutomationDraftCard';
 import React from 'react';
 import { ChatMessage } from '../types/chat';
 import { PlanSelection } from '../types/approval';
@@ -12,17 +13,21 @@ interface MessageBubbleProps {
   onApproveInline?: (messageId: string, approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
   onRetry?: (messageId: string) => void;
+  onRewind?: (taskId: string) => void;
+  onResend?: (text: string, shown: string) => void;
 }
 
-export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApproveInline, onDenyInline, onRetry }) => {
+export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApproveInline, onDenyInline, onRetry, onRewind, onResend }) => {
   const isUser = message.role === 'user';
 
-  const formatCategory = (cat: string) => {
-    return cat.replace(/_/g, ' ');
+  const CATEGORY_LABELS: Record<string, string> = {
+    document_qa: 'Document question', web_search: 'Web search', image_analysis: 'Image', code_analysis: 'Code',
+    data_task: 'Data', audio_qa: 'Audio', general_chat: 'Chat',
   };
+  const formatCategory = (cat: string) => CATEGORY_LABELS[cat] || cat.replace(/_/g, ' ');
 
   return (
-    <div className={`message-row ${isUser ? 'user-row' : 'assistant-row'}`}>
+    <div className={`message-row ${isUser ? 'user-row' : 'assistant-row'}`} data-task-id={message.agentTask?.taskId || undefined}>
       <div className="message-container">
         {/* Message Header */}
         <div className="message-header">
@@ -50,7 +55,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
         >
           {/* Phase 2: Real-time Execution Trace */}
           {!isUser && message.trace && message.trace.length > 0 && (
-            <ExecutionTrace trace={message.trace} isStreaming={message.isStreaming} />
+            <ExecutionTrace trace={message.trace} isStreaming={message.isStreaming} isError={message.isError} />
           )}
 
           {/* Agent Runtime task: one live status line, and the approval
@@ -72,7 +77,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
               onDeny={(approvalId, reason) =>
                 onDenyInline ? onDenyInline(message.id, approvalId, reason) : Promise.resolve()
               }
+              onResend={onResend}
             />
+          )}
+
+          {!isUser && message.automationDraft?.draft && <AutomationDraftCard draft={message.automationDraft} />}
+
+          {/* Demo review: what a run did, from its real step results, and "Rewind this" */}
+          {!isUser && message.runDone && (
+            <div className={`run-done${message.runDone.isRewind ? ' run-done--rewind' : ''}`} role="status">
+              <span className="run-done-text">{message.runDone.text}</span>
+              {message.runDone.rewind && onRewind && (
+                <button type="button" className="btn-secondary rewind-this" onClick={() => onRewind(message.runDone!.taskId)}>
+                  ↶ Rewind this
+                </button>
+              )}
+            </div>
           )}
 
           {/* Assistant Answer or Streaming indicator */}
@@ -96,7 +116,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onApprove
           )}
 
           {/* Phase 3: Post-Execution Knowledge Intelligence (only when response is complete) */}
-          {!isUser && !message.isStreaming && !message.isError && (
+          {!isUser && !message.isStreaming && !message.isError &&
+            ((message.knowledgeGap && message.knowledgeGap.detected) || message.verification || message.confidence != null ||
+              (message.evidence && message.evidence.length > 0) || (message.generatedFiles && message.generatedFiles.length > 0)) && (
             <div className="message-intelligence-section">
               {/* Knowledge Gap Alert */}
               {message.knowledgeGap && message.knowledgeGap.detected && (

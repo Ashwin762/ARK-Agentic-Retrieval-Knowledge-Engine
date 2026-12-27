@@ -32,6 +32,59 @@ def _clean(text: Any, limit: int = MAX_TEXT) -> str:
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
+def _display_case(path: Optional[str]) -> Optional[str]:
+    """A path as it is spelled on disk (Windows paths are case-insensitive, and the
+    planner may have lower-cased the user's folder). Display only: the steps'
+    arguments, their hashes and the engine's decisions never see this."""
+    if not path or not isinstance(path, str):
+        return path
+    try:
+        norm = ntpath.normpath(path)
+        drive, rest = ntpath.splitdrive(norm)
+        if not drive or not os.path.exists(norm):
+            return path
+        out = drive.upper() if len(drive) == 2 else drive
+        for part in [p for p in rest.split("\\") if p]:
+            match = next((e.name for e in os.scandir(out + "\\") if e.name.lower() == part.lower()), None) \
+                if os.path.isdir(out + "\\") else None
+            out = out + "\\" + (match or part)
+        return out
+    except (OSError, ValueError):
+        return path
+
+
+def _outcome(steps: List[Dict[str, Any]], setup: Optional[str] = None) -> str:
+    """The plan's result in one line, e.g. "Organises 38 files into 5 folders"."""
+    live = [s for s in steps if s.get("badge") != "refused"]
+    moves = [s for s in live if s.get("action") == "Move"]
+    folders = [s for s in live if s.get("action") == "Create folder"]
+    apps = [s for s in live if s.get("action") == "Open app"]
+    windows = [s for s in live if str(s.get("action") or "").startswith("Window:")]
+    levels = [s for s in live if s.get("action") in ("Volume", "Brightness")]
+    done = moves + folders + apps + windows + levels
+    others = [s for s in live if s not in done and s.get("note") != "reads only"]
+    parts = []
+    if moves:
+        dest = {ntpath.dirname(s.get("after") or "") for s in moves}
+        n_dest = len(folders) or len(dest)
+        parts.append(f"organises {len(moves)} file{'s' if len(moves) != 1 else ''} into "
+                     f"{n_dest} folder{'s' if n_dest != 1 else ''}")
+    elif folders:
+        parts.append(f"makes {len(folders)} folder{'s' if len(folders) != 1 else ''}")
+    if apps:
+        parts.append(f"opens {', '.join(_clean(s.get('after'), 40) for s in apps)}")
+    if windows:
+        parts.append(f"arranges {len(windows)} window{'s' if len(windows) != 1 else ''}")
+    for s in levels:
+        parts.append(f"sets {str(s.get('action')).lower()} to {_clean(s.get('after'), 10)}")
+    if others:
+        parts.append(f"changes {len(others)} other thing{'s' if len(others) != 1 else ''}")
+    text = ", ".join(parts)
+    if setup:
+        return f"Sets up {setup}: {text}" if text else f"Sets up {setup}"
+    return text[:1].upper() + text[1:]
+
+
 def _root(paths: List[str]) -> Optional[str]:
     paths = [p for p in paths if isinstance(p, str) and (":\\" in p or p.startswith("\\\\"))]
     if not paths:
@@ -132,6 +185,23 @@ def _describe_change(tool: str, change: Dict[str, Any], root: Optional[str]) -> 
                 "after": f"{_clean(a.get('state'), 20)} {_rect(a.get('rect'))}".strip(), "note": ""}
     if k == "focus":
         return {"action": "Bring to front", "before": "", "after": _clean(c.get("program"), 80), "note": ""}
+    if k == "launch":           # demo review, Part 4: setups
+        return {"action": "Open app", "before": "", "after": _clean(c.get("label") or c.get("app"), 80),
+                "note": "rewind won't close it"}
+    if k == "open_link":        # demo voice, Part 2: quick commands
+        return {"action": "Open", "before": "", "after": _clean(c.get("what"), 80), "note": "rewind won't close it"}
+    if k == "email_draft":
+        note = "you said this address aloud: check it" if c.get("spoken_address") else "you press Send"
+        return {"action": "Gmail draft", "before": "", "after": f"to {_clean(c.get('to'), 80)}: "
+                f"{_clean(c.get('subject'), 60)}", "note": note}
+    if k == "media":
+        verb = {"play": "Play", "pause": "Pause", "next": "Next track"}.get(c.get("action"), "Music")
+        return {"action": verb, "before": "", "after": "Spotify" if c.get("app") == "spotify" else "current player",
+                "note": ""}
+    if k == "window_planned":
+        where = (c.get("position") or c.get("state") or "").replace("_", " ")
+        return {"action": f"Window: {_clean(c.get('program'), 80)}", "before": "once it opens",
+                "after": _clean(where, 40), "note": ""}
     if k == "close":
         return {"action": "Close window", "before": _clean(c.get("program"), 80), "after": "", "note": "can't be undone"}
     if k == "setting":
@@ -189,7 +259,7 @@ def _plan_view(args: Dict[str, Any], click_only: bool) -> Dict[str, Any]:
             red.append(f"Step {r.get('n')}: {d['action'].lower()} {d['before'] or d['after']} — the target came from "
                        "untrusted content (a web page, document or other app). It needs its own click.")
         kind = (change.get("tentative") or change).get("kind")
-        if kind in ("close", "unpreviewable"):
+        if kind in ("close", "unpreviewable", "launch", "open_link", "email_draft"):
             cannot.append(f"Step {r.get('n')}: {d['action']} {d['before'] or d['after']}".strip())
     n_change = sum(1 for s in steps if s["badge"] != "refused" and s["note"] != "reads only")
     counts = [{"label": str(k), "n": int(v)} for k, v in (args.get("counts") or {}).items()
@@ -230,7 +300,11 @@ def _plan_view(args: Dict[str, Any], click_only: bool) -> Dict[str, Any]:
     return {
         "kind": "plan",
         "title": f"ARK wants to make {n_change} change{'s' if n_change != 1 else ''}",
-        "subtitle": f"in {_clean(root)}" if root else "",
+        "subtitle": f"in {_clean(_display_case(root))}" if root else "",
+        # demo review: the result first, in one line (display only)
+        "outcome": _outcome(steps, _clean(args.get("setup"), 40) if args.get("setup") else None),
+        # demo automation: why this card appeared ("Your automation 'Sort PDFs' found 3 new files.")
+        "why": _clean((args.get("automation") or {}).get("reason"), 200) if isinstance(args.get("automation"), dict) else "",
         "counts": counts,
         "affected": groups,
         "steps": steps,
@@ -256,8 +330,17 @@ def _plan_view(args: Dict[str, Any], click_only: bool) -> Dict[str, Any]:
                  + ([f"Steps after step {decided_later[0]} are decided once it has run (it reads untrusted content); "
                    "any of them whose target comes from that content will ask for its own click."] if decided_later else [])
                  + (["Some steps are refused and won't run."] if any(s["badge"] == "refused" for s in steps) else [])
+                 + ([f"Left out of this setup (turned off on this computer): "
+                     f"{'; '.join(_clean(x, 80) for x in args.get('setup_skipped')[:6])}."]
+                    if args.get("setup") and isinstance(args.get("setup_skipped"), list) and args.get("setup_skipped")
+                    else [])
+                 + (["Rewind puts back the window places and levels; it won't close the apps this opens."]
+                    if args.get("setup") and any(s["action"] == "Open app" for s in steps) else [])
                  + (["This conversation included untrusted content, so nothing in this plan runs without your click."]
-                    if args.get("tainted") else []),
+                    if args.get("tainted") else [])
+                 + ([_clean(x, 200) for x in ((args.get("automation") or {}).get("notes") or [])[:4] if isinstance(x, str)]
+                    + ["An automation prepared this card. Nothing runs until you click."]
+                    if isinstance(args.get("automation"), dict) else []),
         "result": result,
         "step_by_step": bool(result and result.get("step_by_step")),
         "approve_label": ("Approve step by step" if result and result.get("step_by_step")
@@ -315,7 +398,7 @@ def _branches_view(args: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "kind": "branches",
         "title": "Two ways to organise " + (_clean(where, 80) if where else "this folder"),
-        "subtitle": f"in {_clean(folder)}" if folder else "",
+        "subtitle": f"in {_clean(_display_case(folder))}" if folder else "",
         "columns": columns,
         "differences": [_clean(x, 200) for x in (args.get("differences") or [])[:10] if isinstance(x, str)],
         "digest": str(args.get("digest") or ""),

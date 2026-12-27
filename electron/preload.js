@@ -34,4 +34,11 @@ contextBridge.exposeInMainWorld('ark', {
   getWakeWordStatus: () => ipcRenderer.invoke('ark:get-wake-word-status'),
   // P2 settings / first-run wizard: native folder picker (returns a path or null).
   pickFolder: () => ipcRenderer.invoke('ark:pick-folder'),
+  // Demo automation: the desktop notification for a waiting automation card was
+  // clicked; the renderer scrolls to (or shows) that card. It never approves anything.
+  onOpenAutomationCard: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ark:open-automation-card', listener);
+    return () => ipcRenderer.removeListener('ark:open-automation-card', listener);
+  },
 });

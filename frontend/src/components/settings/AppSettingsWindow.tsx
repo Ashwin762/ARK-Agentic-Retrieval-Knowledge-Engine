@@ -8,6 +8,9 @@ import {
   getAppSettings,
   getPolicy,
   RehearseMode,
+  Site,
+  getSites,
+  saveSites,
   saveAppSettings,
   setRehearseMode,
 } from '../../services/settingsApi';
@@ -16,17 +19,19 @@ import { SettingsPanel } from '../SettingsPanel';
 import { FolderList, ModelChoice, SAFETY_TEXT, WakeWordControl } from './SettingsControls';
 import { PermissionsPage } from './PermissionsPage';
 import { LedgerPage } from './LedgerPage';
+import { SetupsPage } from './SetupsPage';
+import { AutomationsPage } from './AutomationsPage';
 
 // Settings window (P2): replaces hand-editing ~/.ark/assistant.json and the
 // config/*.json files. Risk tiers are fixed and shown read-only (Safety);
 // what ARK may do without asking is the user's choice (Permissions, S1),
 // within ARK's fixed safety rules.
 
-const TABS = ['General', 'Voice', 'Folders', 'Apps', 'Model', 'Google', 'Permissions', 'Activity', 'Safety', 'Privacy'] as const;
+const TABS = ['General', 'Voice', 'Folders', 'Apps', 'Setups', 'Automations', 'Model', 'Google', 'Permissions', 'Activity', 'Safety', 'Privacy'] as const;
 type Tab = (typeof TABS)[number];
 
-export const AppSettingsWindow: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const [tab, setTab] = useState<Tab>('General');
+export const AppSettingsWindow: React.FC<{ onClose: () => void; initialTab?: string }> = ({ onClose, initialTab }) => {
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(initialTab || '') ? (initialTab as Tab) : 'General');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -66,6 +71,8 @@ export const AppSettingsWindow: React.FC<{ onClose: () => void }> = ({ onClose }
             {tab === 'Voice' && <Voice settings={settings} save={save} />}
             {tab === 'Folders' && <FolderList settings={settings} onSaved={setSettings} />}
             {tab === 'Apps' && <Apps settings={settings} save={save} />}
+            {tab === 'Setups' && <SetupsPage />}
+            {tab === 'Automations' && <AutomationsPage />}
             {tab === 'Model' && <ModelChoice settings={settings} onSaved={setSettings} />}
             {tab === 'Google' && <Google settings={settings} reload={() => getAppSettings().then(setSettings)} />}
             {tab === 'Permissions' && <PermissionsPage />}
@@ -102,6 +109,10 @@ const General: React.FC<{ settings: AppSettings; save: SaveFn; setSettings: (s: 
         <span className="ark-hint">lower = wakes more easily</span>
       </label>
       <RehearseSetting settings={settings} setSettings={setSettings} />
+      <h3>Intro</h3>
+      <div className="ark-row">
+        <button type="button" className="home-btn" onClick={() => window.dispatchEvent(new Event('ark:replay-intro'))}>Replay intro</button>
+      </div>
     </>
   );
 };
@@ -195,6 +206,45 @@ const Apps: React.FC<{ settings: AppSettings; save: SaveFn }> = ({ settings, sav
             setDraft({ id: '', label: '', path: '' });
           }}>Add</button>
       </div>
+      <SiteList />
+    </>
+  );
+};
+
+// Demo voice: the sites "open <name>" may open. Plain https addresses only; the
+// server checks each one and saves nothing if any is refused.
+const SiteList: React.FC = () => {
+  const [sites, setSites] = useState<Site[] | null>(null);
+  const [draft, setDraft] = useState({ name: '', url: 'https://' });
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => { getSites().then((r) => setSites(r.sites)).catch((e) => setMsg(e.message)); }, []);
+  const store = async (next: Site[], ok: string) => {
+    setMsg(null);
+    try { const r = await saveSites(next); setSites(r.sites); setMsg(ok); return true; }
+    catch (e: any) { setMsg(e.message); return false; }
+  };
+  if (!sites) return <p className="ark-hint">{msg || 'Loading sites...'}</p>;
+  return (
+    <>
+      <h3>Sites</h3>
+      <p className="ark-hint">Say or type &quot;open&quot; and a name below, for example &quot;open {sites[0]?.name || 'YouTube'}&quot;. ARK asks before opening it.</p>
+      <ul className="ark-list">
+        {sites.map((site) => (
+          <li key={site.name}>
+            <span title={site.url}>{site.name} <code>{site.url}</code></span>
+            <button type="button" onClick={() => store(sites.filter((x) => x.name !== site.name), `Removed ${site.name}.`)}>Remove</button>
+          </li>
+        ))}
+      </ul>
+      <div className="ark-row">
+        <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="name" style={{ width: 130 }} aria-label="Site name" />
+        <input value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} placeholder="https://..." aria-label="Site address" />
+        <button type="button" className="home-btn" disabled={!draft.name.trim() || draft.url.length < 12}
+          onClick={async () => {
+            if (await store([...sites, { name: draft.name.trim(), url: draft.url.trim() }], 'Site added.')) setDraft({ name: '', url: 'https://' });
+          }}>Add</button>
+      </div>
+      {msg && <p className="ark-hint">{msg}</p>}
     </>
   );
 };

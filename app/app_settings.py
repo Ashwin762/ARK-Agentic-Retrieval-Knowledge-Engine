@@ -144,6 +144,55 @@ def set_rehearse_mode(mode: Any) -> str:
     return mode
 
 
+# ── demo review, Part 4: personalised setups ─────────────────────────────
+# Kept in settings.json under "setups". Written only here (the loopback
+# Settings API, from ARK's own window); app.setups reads and re-checks them.
+def get_setups() -> Dict[str, Any]:
+    from app import setups
+    valid, problems = setups.load_setups()
+    try:
+        from app.known_apps_config import load_known_apps
+        apps = [{"id": a["id"], "label": a.get("label") or a["id"]} for a in load_known_apps()]
+    except Exception:
+        apps = [{"id": i, "label": i} for i in setups.known_app_ids()]
+    return {"setups": valid, "problems": problems, "positions": list(setups.POSITIONS), "known_apps": apps}
+
+
+def save_setups(items: Any) -> List[Dict[str, Any]]:
+    """Replaces the whole list. Every setup must pass app.setups' strict check;
+    one bad setup and nothing is written."""
+    from app import setups
+    valid, problems = setups.validate_all(items, setups.known_app_ids())
+    if problems:
+        raise SettingsError("; ".join(problems))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[setups.SETTINGS_KEY] = valid
+    _write_json(settings_path(), data)
+    return valid
+
+
+def get_sites() -> Dict[str, Any]:
+    from app import quick_commands
+    return {"sites": quick_commands.load_sites()}
+
+
+def save_sites(items: Any) -> List[Dict[str, str]]:
+    """Demo voice, Part 2: the "open <site>" list. Every entry must be a plain
+    https address that passes app.open_url_safety; one bad entry and nothing is
+    written."""
+    from app import quick_commands
+    try:
+        valid = quick_commands.check_sites(items)
+    except quick_commands.QuickCommandError as e:
+        raise SettingsError(str(e))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data["sites"] = valid
+    _write_json(settings_path(), data)
+    return valid
+
+
 def apply_app_settings_to_env(settings: Optional[Dict[str, Any]] = None) -> None:
     """Backend startup and after a save: provider choice into this process's
     environment (app.model_gateway reads it per call). An explicit env var

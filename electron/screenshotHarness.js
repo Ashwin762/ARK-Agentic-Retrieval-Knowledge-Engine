@@ -381,6 +381,10 @@ async function runB4(win, { setConsoleMode }) {
 }
 
 async function run(win, { setBarMode, setConsoleMode, tray }) {
+  if (process.env.ARK_SCREENSHOT_SET === 'demo') {
+    await require('./demoHarness').run(win, { setBarMode, setConsoleMode });
+    return;
+  }
   if (process.env.ARK_SCREENSHOT_SET === 'b4') {
     try { await runB4(win, { setConsoleMode }); } catch (e) { console.error('[screenshot] b4 failed:', e); }
     return;

@@ -255,3 +255,46 @@ def current_date() -> dict:
     dt = _now()
     spoken = f"{dt.strftime('%A')}, {dt.strftime('%B')} {dt.day}, {dt.year}"
     return {"iso": dt.date().isoformat(), "date": spoken, "message": f"Today is {spoken}."}
+
+
+# ── undo for volume and brightness (demo review, Part 4) ─────────────────
+# The tools return "_undo" (the inverse call + what must still hold); the
+# Execution Boundary records it. Rewind refuses if the level was changed since.
+_LEVEL_READERS = {"volume": lambda: get_volume(), "brightness": lambda: get_brightness()}
+_LEVEL_TOOLS = {"volume": "set_system_volume", "brightness": "set_screen_brightness"}
+
+
+def level_undo(what: str, before, after) -> dict:
+    """The "_undo" block for a volume / brightness change, or {} when nothing changed
+    or the old level couldn't be read."""
+    if not isinstance(before, int) or before == after:
+        return {}
+    return {"_undo": {"summary": f"Changed {what} from {before}% to {after}%",
+                      "inverse": {"tool_name": _LEVEL_TOOLS[what], "arguments": {"percent": before}},
+                      "check": {"kind": "level", "what": what, "after": after}}}
+
+
+def read_level(what: str):
+    try:
+        return int(_LEVEL_READERS[what]())
+    except Exception:
+        return None
+
+
+def _check_level(check: dict):
+    what = check.get("what")
+    if what not in _LEVEL_READERS:
+        return "I don't know that setting"
+    now = read_level(what)
+    if now is None:
+        return f"I can't read the {what} now, so I left it"
+    if abs(now - int(check.get("after") or 0)) > 1:
+        return f"The {what} was changed since ({now}%), so I left it"
+    return None
+
+
+try:
+    from app import undo_journal as _uj
+    _uj.register_check("level", _check_level)
+except Exception:  # pragma: no cover - the journal is always importable in the app
+    pass

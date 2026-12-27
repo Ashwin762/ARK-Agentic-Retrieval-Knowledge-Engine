@@ -185,7 +185,8 @@ def route_and_execute(user_input: str, uploaded_file_path: str = None, on_progre
     if category == "document_qa":
         if uploaded_file_path:
             _notify(on_progress, "Processing Document", os.path.basename(uploaded_file_path))
-            process_result = process_document(uploaded_file_path)
+            # the optional knowledge graph is built in the background; the answer doesn't wait for it
+            process_result = process_document(uploaded_file_path, graph_in_background=True)
             if not process_result.get("success"):
                 result = {
                     "answer": process_result.get("message", "Failed to process the uploaded document."),

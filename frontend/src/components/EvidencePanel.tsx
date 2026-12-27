@@ -22,8 +22,24 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({ evidence }) => {
     return parts.join(', ') || `${evidence.length} sources`;
   };
 
+  // Demo review: the citation is visible without opening the panel -- the source and,
+  // when the retrieved chunk carries it, its page ("[Page 2] ..." from the PDF loader).
+  const cites = Array.from(new Set(evidence.filter((e) => e.source_type === 'document').map((e) => {
+    // a chunk can span pages: name every page it carries
+    const pages = e.pages && e.pages.length
+      ? e.pages.map(String)
+      : Array.from(new Set(Array.from((e.snippet || '').matchAll(/\[Page (\d+)\]/g)).map((m) => m[1])));
+    const name = !e.title || /^Document Chunk/.test(e.title) ? 'the attached document' : e.title;
+    return `${name}${pages.length ? `, page${pages.length > 1 ? 's' : ''} ${(pages.length > 1 ? `${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}` : pages[0])}` : ''}`;
+  }))).slice(0, 3);
+
   return (
     <div className="evidence-panel">
+      {cites.length > 0 && (
+        <div className="evidence-cite" data-section="citation">
+          <span className="evidence-cite-label">Source:</span> {cites.join(' · ')}
+        </div>
+      )}
       <button
         type="button"
         className="evidence-toggle-btn"
