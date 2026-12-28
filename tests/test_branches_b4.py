@@ -355,7 +355,7 @@ def test_a_failed_branch_request_at_first_ask_fails_like_r36(bstack):
     task = s["host"].submit_task(goal, context={"folder": str(folder)})
     assert task.status.value == "failed" and "rules were rejected" in str(task.error)
     assert s["mgr"].list_requests(task_id=task.task_id) == []
-    assert s["ilm"].kinds() == ["branch"]
+    assert s["ilm"].kinds() == ["branch", "branch"]           # demo Part 1: one retry on an unparseable reply
 
 
 # ═══ B4: choosing (a click; the other branch never runs; no reuse) ═════════

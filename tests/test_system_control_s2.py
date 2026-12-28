@@ -123,6 +123,7 @@ def test_real_tools_that_taint_are_exactly_the_untrusted_readers(monkeypatch):
         "discover_and_answer_audio", "list_sandbox_files", "read_unrestricted_file", "search_file_names",
         "search_file_contents", "search_watched_folders", "gmail_unread_summary", "calendar_today",
         "calendar_upcoming", "analyze_codebase", "run_sandbox_python", "list_windows",
+        "research",                                   # reads file and web text: untrusted
     }
 
 

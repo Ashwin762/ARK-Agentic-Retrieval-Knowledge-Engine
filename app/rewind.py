@@ -159,7 +159,20 @@ def select(selector: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, An
     entries = [e for e in undo_journal._load() if isinstance(e, dict) and e.get("undo_id")]
     by_id = {e["undo_id"]: e for e in entries}
     if scope == "routine":
-        raise RewindUnavailable("Routines aren't available yet, so I can't rewind one.")
+        # demo automation: "undo the Sort PDFs automation" = its latest run (journal routine_id)
+        from app import automations
+        name = str(selector.get("routine_name") or "").strip()
+        auto = next((a for a in automations.load()[0] if a["name"].casefold() == name.casefold()), None)
+        if auto is None:
+            raise RewindUnavailable(f"There's no automation called \u2018{name}\u2019, so I didn't plan a rewind."
+                                    if name else "Say which automation to rewind.")
+        runs = [e for e in entries if e.get("routine_id") == auto["id"] and e.get("task_id")
+                and not e.get("inverse_of") and not e.get("rewind_id")]
+        if not runs:
+            raise RewindUnavailable(f"The automation \u2018{auto['name']}\u2019 hasn't changed anything I could undo.")
+        latest = max(runs, key=lambda e: e.get("created_at") or 0)["task_id"]
+        selector = {"scope": "request", "task_id": latest}
+        scope = "request"
     if scope == "since":
         since = float(selector["since"])
         chosen = [e for e in entries if float(e.get("created_at") or 0) >= since]
@@ -212,6 +225,10 @@ def _latest_rewind(entries: List[Dict[str, Any]]) -> Optional[str]:
         if e.get("rewind_id"):
             return e["rewind_id"]
     return None
+
+
+# Display only: how the rewind card names a step it can't undo.
+_CANNOT_UNDO_TEXT = {"launch_known_application": "Opened an app (rewind won't close it)"}
 
 
 def _irreversible_in_scope(what: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -317,7 +334,8 @@ def card(plan: Dict[str, Any]) -> Dict[str, Any]:
         "plan_id": plan["plan_id"],
         "restore": [i["summary"] for i in plan["items"] if i["predicted"] == "restored"],
         "skip": [f"{i['summary']} ({i['reason']})" for i in plan["items"] if i["predicted"] != "restored"],
-        "cannot_undo": [i["tool_name"].replace("_", " ") for i in plan["irreversible"]],
+        "cannot_undo": [_CANNOT_UNDO_TEXT.get(i["tool_name"], i["tool_name"].replace("_", " "))
+                        for i in plan["irreversible"]],
     }
 
 
@@ -341,7 +359,7 @@ def get_plan(plan_id: str) -> Optional[Dict[str, Any]]:
 
 # ── running it ──────────────────────────────────────────────────────────
 def _ensure_checks() -> None:
-    for module in ("app.file_ops", "app.windows_control", "app.system_settings"):
+    for module in ("app.file_ops", "app.windows_control", "app.system_settings", "app.system_skills"):
         try:
             __import__(module)
         except Exception:

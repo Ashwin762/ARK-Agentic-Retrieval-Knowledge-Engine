@@ -24,10 +24,19 @@ export function friendlyErrorMessage(raw: unknown): FriendlyError {
   const lower = text.toLowerCase();
 
   if (lower.includes('429') || lower.includes('rate limit') || lower.includes('rate_limit')) {
-    const match = text.match(/(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?\b/i);
-    const seconds = match ? match[1] : 'a few';
+    // ARK's own per-client limit (app/rate_limiter.py) is not the model's: switching to
+    // a local model would not help, so it gets its own message and no Ollama hint.
+    if (lower.includes('per client') || lower.includes('slow down')) {
+      return {
+        message: "That's a lot of requests in one minute. Wait a few seconds and try again.",
+        canRetry: true,
+      };
+    }
+    // nothing retries by itself, so the message says when to try, not that it is retrying
+    const match = text.match(/(?:retry|try again)[^\d]{0,20}(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?\b/i);
     return {
-      message: `Rate limit reached. Retrying in ${seconds}s...`,
+      message: match ? `The model's rate limit was reached. Try again in ${Math.ceil(Number(match[1]))} s.`
+        : "The model's rate limit was reached. Wait a few seconds and try again.",
       canRetry: true,
       offerOllama: true,
     };

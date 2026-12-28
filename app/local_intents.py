@@ -117,7 +117,7 @@ _REWIND_REQUEST = re.compile(r"^(?:undo|rewind) (?:what you did (?:in|for) )?(?:
                              r"|^undo what you did (?:in|for) (?:that|the last) (?:request|task)$")
 _REWIND_REQUEST_ID = re.compile(r"^undo what you did in request (task_[0-9a-z_]+)$")
 _REWIND_CONVERSATION = re.compile(r"^(?:undo|rewind) everything (?:in|from) (?:this|our) conversation$")
-_REWIND_ROUTINE = re.compile(r"^(?:undo|rewind) (?:the )?(.+?) routine$")
+_REWIND_ROUTINE = re.compile(r"^(?:undo|rewind) (?:the |my )?(.+?) (?:routine|automation)$")
 _REDO_REWIND = re.compile(r"^(?:redo|undo) the (?:last )?rewind(?: (rwd_[0-9a-f]+))?$")
 _REDO = re.compile(r"^(?:redo|redo (?:that|it)|do it again after all)$")
 
@@ -140,11 +140,33 @@ def _timer(n_raw: str, unit: str) -> Optional[LocalIntent]:
     return LocalIntent("create_timer", {"seconds": seconds, "label": "Timer"})
 
 
+# "research [this laptop | the demo folder] [with | without the web]: <question>"
+_RESEARCH = re.compile(
+    r"^\s*(?:hey\s+ark,?\s+)?research(?:\s+with\s+ark)?"
+    r"(?:\s+(?:in\s+|on\s+)?(?P<scope>this laptop|my laptop|the laptop|laptop|the demo folder|demo folder|demo))?"
+    r"(?:\s*,?\s+(?P<web>with|without)\s+(?:the\s+)?web)?\s*[:,\u2013\u2014-]?\s+(?P<q>.+?)\s*$",
+    re.I | re.S)
+
+
+def is_research_request(text: str) -> bool:
+    """True for "research ...: <question>" (the router sends it to the agent)."""
+    m = _RESEARCH.match(text) if isinstance(text, str) else None
+    return bool(m and len(m.group("q").strip()) >= 3)
+
+
 def match_local_intent(text: str, known_app_ids: Optional[Iterable[str]] = None,
                        now: Optional[datetime] = None) -> Optional[LocalIntent]:
     """Returns the one tool + arguments for a simple request, or None.
     `known_app_ids` (the launch_known_application allowlist) limits which
     "open X" requests match; None accepts every name in KNOWN_APP_NAMES."""
+    m = _RESEARCH.match(text) if isinstance(text, str) else None
+    if m and len(m.group("q").strip()) >= 3:
+        # Research with ARK: read-only, one approval bound to scope, web and the private list
+        from app.research import bind_arguments
+        scope = "demo" if (m.group("scope") or "").lower().startswith("the demo") or \
+            (m.group("scope") or "").lower().startswith("demo") else "laptop"
+        web = (m.group("web") or "").lower() == "with"
+        return LocalIntent("research", bind_arguments(m.group("q").strip(), scope=scope, web=web))
     m = _DELETE_PATH.match(text.strip()) if isinstance(text, str) else None
     if m and m.group("path").strip():
         return LocalIntent("recycle_file", {"path": m.group("path").strip()})
@@ -172,7 +194,7 @@ def match_local_intent(text: str, known_app_ids: Optional[Iterable[str]] = None,
         return LocalIntent("plan_rewind", args)
     m = _REWIND_ROUTINE.match(t)
     if m and m.group(1) not in ("that", "it", "this"):
-        return LocalIntent("plan_rewind", {"scope": "routine"})
+        return LocalIntent("plan_rewind", {"scope": "routine", "routine_name": m.group(1)[:30]})
     if _UNDO.match(t):
         return LocalIntent("undo_action", {})
     m = _UNDO_ID.match(t)

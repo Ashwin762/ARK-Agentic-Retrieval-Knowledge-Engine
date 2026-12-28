@@ -787,6 +787,76 @@ def create_agent_api_router(
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+    @router.get("/tasks/{task_id}/progress")
+    def get_task_progress(
+        task_id: str,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Which step of an approved plan is running now (display only)."""
+        from app.agent_runtime import run_progress
+        return run_progress(task_id) or {}
+
+    @router.get("/tasks/{task_id}/live")
+    def get_task_live(
+        task_id: str,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """What the live panel shows: the request, the current action, finished
+        steps, elapsed time and sources to show (real events only; display)."""
+        from app import run_control
+        from app.agent_runtime import run_progress
+        live = run_control.live(task_id) or {}
+        status_value = None
+        try:
+            t = host.get_task(task_id)
+            status_value = getattr(t.status, "value", str(t.status))
+        except HostTaskNotFoundError:
+            pass
+        return {**live, "progress": run_progress(task_id) or {}, "status": status_value}
+
+    @router.post("/tasks/{task_id}/control")
+    def control_task(
+        task_id: str,
+        payload: Dict[str, Any],
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """Pause, continue or stop a running task (the live panel's buttons).
+        Can only make a run do less: stop before the next step, or wait."""
+        from app import run_control
+        action = (payload or {}).get("action")
+        if action == "pause":
+            run_control.set_paused(task_id, True)
+        elif action == "continue":
+            run_control.set_paused(task_id, False)
+        elif action == "stop":
+            run_control.request_stop(task_id)
+        else:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action is pause, continue or stop.")
+        return {"task_id": task_id, "action": action}
+
+    @router.get("/research/{task_id}/source/{n}")
+    def get_research_source(
+        task_id: str,
+        n: int,
+        dependencies=Depends(verify_loopback_and_auth),
+    ):
+        """A cited file, for ARK's own read-only viewer: PDFs as they are (the
+        viewer jumps to the cited page), other files as a preview of the cited
+        place. Only sources of that research task; checked again now."""
+        from fastapi.responses import FileResponse, HTMLResponse
+        from app import private_items, research, research_scope
+        src = research.source_for(task_id, n)
+        if not src or src.get("kind") != "file":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such source.")
+        ok, reason = research_scope.allowed_to_read(src["path"], private_items.current())
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="That file can't be shown now (" + research_scope.REASONS.get(reason, reason) + ").")
+        if src.get("ext") == ".pdf":
+            return FileResponse(src["path"], media_type="application/pdf",
+                                headers={"Content-Disposition": "inline", "Cache-Control": "no-store"})
+        return HTMLResponse(research.preview_html(src), headers={"Cache-Control": "no-store"})
+
     @router.get("/tasks/{task_id}")
     def get_task(
         task_id: str,
@@ -1301,6 +1371,23 @@ def create_agent_api_router(
         assistant says "Rewinding, one moment".)"""
         from app import rewind
         return {"active": rewind.active() is not None}
+
+    # ── demo automation: the desktop shell ticks automations while ARK is open ──
+    @router.post("/automations/tick")
+    def automations_tick(dependencies=Depends(verify_loopback_and_auth)):
+        """Demo automation: one look at every automation (the desktop shell calls this
+        every few seconds while ARK is open). Returns the cards waiting for the user and
+        the ones started now, so the shell can show a notification."""
+        from app import automations
+        if not host.is_running:
+            return {"paused": False, "started": [], "waiting": [], "problems": []}
+        return automations.tick(automations.submitter(host), automations.task_status_fn(host))
+
+    @router.get("/automations/waiting")
+    def automations_waiting(dependencies=Depends(verify_loopback_and_auth)):
+        """The automation cards waiting for the user (the window shows each one once)."""
+        from app import automations
+        return {"waiting": automations.waiting()}
 
     @router.post("/notifications/take")
     def take_notifications(dependencies=Depends(verify_loopback_and_auth)):

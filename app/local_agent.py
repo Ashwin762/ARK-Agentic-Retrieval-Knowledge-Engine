@@ -34,6 +34,13 @@ from app.agent_runtime import AgentRuntime, AgentResult, AgentStatus, AgentRunti
 # 1. State Machine & Status Enums
 # =============================================================================
 
+def _shown_error(error) -> str:
+    """The task's error as the window shows it: a model failure (unreachable,
+    rate-limited, no key) becomes one friendly sentence; anything else is kept."""
+    from app import model_errors
+    return model_errors.friendly(error) or str(error)
+
+
 class HostStatus(str, Enum):
     """Explicit lifecycle states for the Local Agent Host."""
     STOPPED = "stopped"
@@ -542,7 +549,7 @@ class LocalAgentHost:
                 )
             else:
                 task.status = LocalTaskStatus.FAILED
-                task.error = result.failure_reason or "Task execution failed."
+                task.error = _shown_error(result.failure_reason or "Task execution failed.")
                 self._emit_event(
                     event_type=HostEventType.TASK_FAILED,
                     detail=f"Task '{task.task_id}' failed: {task.error}",
@@ -552,7 +559,7 @@ class LocalAgentHost:
         except Exception as e:
             task.status = LocalTaskStatus.FAILED
             task.completed_at = time.time()
-            task.error = str(e)
+            task.error = _shown_error(e)
             self._emit_event(
                 event_type=HostEventType.TASK_FAILED,
                 detail=f"Task '{task.task_id}' raised unexpected error: {e}",
@@ -627,7 +634,7 @@ class LocalAgentHost:
                 )
             else:
                 task.status = LocalTaskStatus.FAILED
-                task.error = result.failure_reason or "Task execution failed."
+                task.error = _shown_error(result.failure_reason or "Task execution failed.")
                 self._emit_event(
                     event_type=HostEventType.TASK_FAILED,
                     detail=f"Task '{task.task_id}' failed: {task.error}",
@@ -637,7 +644,7 @@ class LocalAgentHost:
         except Exception as e:
             task.status = LocalTaskStatus.FAILED
             task.completed_at = time.time()
-            task.error = str(e)
+            task.error = _shown_error(e)
             self._emit_event(
                 event_type=HostEventType.TASK_FAILED,
                 detail=f"Task '{task.task_id}' raised unexpected error: {e}",
@@ -752,7 +759,7 @@ class LocalAgentHost:
                 )
             else:
                 task.status = LocalTaskStatus.FAILED
-                task.error = result.failure_reason or "Task execution failed."
+                task.error = _shown_error(result.failure_reason or "Task execution failed.")
                 self._emit_event(
                     event_type=HostEventType.TASK_FAILED,
                     detail=f"Task '{task.task_id}' failed: {task.error}",
@@ -762,7 +769,7 @@ class LocalAgentHost:
         except Exception as e:
             task.status = LocalTaskStatus.FAILED
             task.completed_at = time.time()
-            task.error = str(e)
+            task.error = _shown_error(e)
             self._emit_event(
                 event_type=HostEventType.TASK_FAILED,
                 detail=f"Task '{task.task_id}' resume raised error: {e}",
@@ -873,7 +880,7 @@ class LocalAgentHost:
                 )
             else:
                 task.status = LocalTaskStatus.FAILED
-                task.error = result.failure_reason or "Task execution failed."
+                task.error = _shown_error(result.failure_reason or "Task execution failed.")
                 self._emit_event(
                     event_type=HostEventType.TASK_FAILED,
                     detail=f"Task '{task.task_id}' failed: {task.error}",
@@ -883,7 +890,7 @@ class LocalAgentHost:
         except Exception as e:
             task.status = LocalTaskStatus.FAILED
             task.completed_at = time.time()
-            task.error = str(e)
+            task.error = _shown_error(e)
             self._emit_event(
                 event_type=HostEventType.TASK_FAILED,
                 detail=f"Task '{task.task_id}' async resume raised error: {e}",

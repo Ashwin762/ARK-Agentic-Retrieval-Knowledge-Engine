@@ -30,3 +30,7 @@ google_token.json
 *google_token*
 # P2 installer: staging area and built installers (installer/build_installer.py)
 build/
+
+# Research with ARK: the laptop index (normally in ~/.ark/research-index, never in the repo)
+research-index/
+*.sqlite3

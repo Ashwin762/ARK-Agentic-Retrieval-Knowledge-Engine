@@ -88,8 +88,57 @@ def save_app_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
         elif key == "first_run_complete":
             value = bool(value)
         current[key] = value
-    _write_json(settings_path(), current)
+    # Only these keys change; everything else in the file (the research private
+    # list, setups, automations, display) is kept.
+    path = settings_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        raise SettingsError("The settings file can't be read, so it was left as it is.")
+    data.update(current)
+    _write_json(settings_path(), data)
     apply_app_settings_to_env(current)
+    return current
+
+
+# ── display (theme and snow) ─────────────────────────────────────────────
+# Kept in ~/.ark/settings.json under "display". Looks only: nothing reads these
+# to decide what ARK may do.
+DISPLAY_KEY = "display"
+THEMES = ("dark", "black", "navy")
+DISPLAY_DEFAULT = {"theme": "dark", "snow": True}
+
+
+def get_display() -> Dict[str, Any]:
+    data = _read_json(settings_path(), {})
+    raw = data.get(DISPLAY_KEY) if isinstance(data, dict) else None
+    out = dict(DISPLAY_DEFAULT)
+    if isinstance(raw, dict):
+        if raw.get("theme") in THEMES:
+            out["theme"] = raw["theme"]
+        if isinstance(raw.get("snow"), bool):
+            out["snow"] = raw["snow"]
+    return out
+
+
+def set_display(changes: Any) -> Dict[str, Any]:
+    if not isinstance(changes, dict) or set(changes) - set(DISPLAY_DEFAULT):
+        raise SettingsError("Display settings are 'theme' and 'snow' only.")
+    current = get_display()
+    if "theme" in changes:
+        if changes["theme"] not in THEMES:
+            raise SettingsError(f"theme must be one of {THEMES}.")
+        current["theme"] = changes["theme"]
+    if "snow" in changes:
+        if not isinstance(changes["snow"], bool):
+            raise SettingsError("snow must be true or false.")
+        current["snow"] = changes["snow"]
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[DISPLAY_KEY] = current
+    _write_json(settings_path(), data)
     return current
 
 
@@ -142,6 +191,55 @@ def set_rehearse_mode(mode: Any) -> str:
     data[REHEARSE_KEY] = mode
     _write_json(settings_path(), data)
     return mode
+
+
+# ── demo review, Part 4: personalised setups ─────────────────────────────
+# Kept in settings.json under "setups". Written only here (the loopback
+# Settings API, from ARK's own window); app.setups reads and re-checks them.
+def get_setups() -> Dict[str, Any]:
+    from app import setups
+    valid, problems = setups.load_setups()
+    try:
+        from app.known_apps_config import load_known_apps
+        apps = [{"id": a["id"], "label": a.get("label") or a["id"]} for a in load_known_apps()]
+    except Exception:
+        apps = [{"id": i, "label": i} for i in setups.known_app_ids()]
+    return {"setups": valid, "problems": problems, "positions": list(setups.POSITIONS), "known_apps": apps}
+
+
+def save_setups(items: Any) -> List[Dict[str, Any]]:
+    """Replaces the whole list. Every setup must pass app.setups' strict check;
+    one bad setup and nothing is written."""
+    from app import setups
+    valid, problems = setups.validate_all(items, setups.known_app_ids())
+    if problems:
+        raise SettingsError("; ".join(problems))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[setups.SETTINGS_KEY] = valid
+    _write_json(settings_path(), data)
+    return valid
+
+
+def get_sites() -> Dict[str, Any]:
+    from app import quick_commands
+    return {"sites": quick_commands.load_sites()}
+
+
+def save_sites(items: Any) -> List[Dict[str, str]]:
+    """Demo voice, Part 2: the "open <site>" list. Every entry must be a plain
+    https address that passes app.open_url_safety; one bad entry and nothing is
+    written."""
+    from app import quick_commands
+    try:
+        valid = quick_commands.check_sites(items)
+    except quick_commands.QuickCommandError as e:
+        raise SettingsError(str(e))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data["sites"] = valid
+    _write_json(settings_path(), data)
+    return valid
 
 
 def apply_app_settings_to_env(settings: Optional[Dict[str, Any]] = None) -> None:
@@ -277,3 +375,65 @@ def policy_view() -> List[Dict[str, str]]:
         rows.append({"tool": name, "capability": str(d.capability), "risk": d.risk_level.value,
                      "decision": engine.evaluate(d).decision.value})
     return rows
+
+
+# ── laptop research: private items and the folder review ─────────────────
+# Kept in settings.json under "research". Read (only) by app.private_items,
+# which the indexer and the research tool use; written only here, by the
+# Settings window. Values are the user's own folder, file and name choices.
+RESEARCH_KEY = "research"
+MAX_PRIVATE_ITEMS = 300
+
+
+def _clean_private_items(items: Any) -> List[Dict[str, str]]:
+    if not isinstance(items, list) or len(items) > MAX_PRIVATE_ITEMS:
+        raise SettingsError(f"Private items must be a list of at most {MAX_PRIVATE_ITEMS}.")
+    out: List[Dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("kind") not in ("folder", "file", "pattern"):
+            raise SettingsError("Each private item is a folder, a file or a name pattern.")
+        value = item.get("value")
+        if not isinstance(value, str) or not value.strip() or len(value) > 400 or "\x00" in value:
+            raise SettingsError("A private item needs a path or pattern (at most 400 characters).")
+        value = value.strip()
+        if item["kind"] == "pattern":
+            if len(value) > 80 or "\\" in value or "/" in value:
+                raise SettingsError("A name pattern is a name like *salary* (no folders).")
+        else:
+            if not os.path.isabs(value):
+                raise SettingsError("A private folder or file needs its full path.")
+            value = os.path.abspath(value)
+        if not any(o["kind"] == item["kind"] and o["value"].lower() == value.lower() for o in out):
+            out.append({"kind": item["kind"], "value": value})
+    return out
+
+
+def _research_block() -> Dict[str, Any]:
+    data = _read_json(settings_path(), {})
+    raw = data.get(RESEARCH_KEY) if isinstance(data, dict) else None
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _save_research_block(block: Dict[str, Any]) -> None:
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[RESEARCH_KEY] = block
+    _write_json(settings_path(), data)
+
+
+def set_research_private(items: Any) -> List[Dict[str, str]]:
+    clean = _clean_private_items(items)
+    block = _research_block()
+    block["private"] = clean
+    _save_research_block(block)
+    return clean
+
+
+def set_research_reviewed(reviewed: bool) -> Dict[str, Any]:
+    block = _research_block()
+    block["reviewed"] = bool(reviewed)
+    if reviewed:
+        block.setdefault("private", [])        # confirmed with no private items: an explicit empty list
+    block["reviewed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S") if reviewed else ""
+    _save_research_block(block)
+    return {"reviewed": block["reviewed"], "reviewed_at": block["reviewed_at"]}

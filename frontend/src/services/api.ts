@@ -25,7 +25,7 @@ export async function sendChatMessage(
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     return response.json();
@@ -46,7 +46,7 @@ export async function sendChatMessage(
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+    throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
   }
 
   return response.json();
@@ -63,32 +63,32 @@ export async function streamChatMessage(
   signal?: AbortSignal
 ): Promise<void> {
   try {
+    let response: Response;
     if (file) {
-      const resp = await sendChatMessage(message, history, file);
-      if (resp.trace && resp.trace.length > 0) {
-        resp.trace.forEach((t) => onProgress(t));
-      }
-      onComplete(resp);
-      return;
+      // Demo review: an attached file streams its real stages too (reading, retrieval, answer, checks).
+      const form = new FormData();
+      form.append('message', message);
+      form.append('conversation_history', JSON.stringify(history));
+      form.append('file', file);
+      response = await fetch(`${API_BASE_URL}/api/v1/chat/upload/stream`, { method: 'POST', body: form, signal });
+    } else {
+      const payload: ChatApiRequest = {
+        message,
+        conversation_history: history,
+      };
+      response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
     }
-
-    const payload: ChatApiRequest = {
-      message,
-      conversation_history: history,
-    };
-
-    const response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal,
-    });
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     if (!response.body) {
@@ -681,4 +681,124 @@ export function streamAgentEvents(
   })();
 
   return () => controller.abort();
+}
+
+// Demo automation: the cards automations have prepared and that wait for the user.
+export interface WaitingAutomationCard { id: string; name: string; task_id: string; reason: string; status: string; files: number }
+export async function getWaitingAutomationCards(): Promise<WaitingAutomationCard[]> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/automations/waiting`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()).waiting || [];
+}
+export async function getAgentTask(taskId: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+export interface RunProgress { step?: number; total?: number; action?: string }
+
+// Which step of an approved plan is running now (display only).
+export async function getRunProgress(taskId: string): Promise<RunProgress> {
+  try {
+    const r = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}/progress`);
+    return r.ok ? await r.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export function progressLine(p: RunProgress): string | null {
+  if (!p.step || !p.total) return null;
+  const action = (p.action || '').trim();
+  return `Step ${Math.min(p.step, p.total)} of ${p.total}${action ? ' -- ' + action : ''}`;
+}
+
+// The same check the server's draft endpoint makes first (app.automations.looks_like_automation).
+export function looksLikeAutomation(text: string): boolean {
+  return /^(?:whenever|when a|when an|when new|each time|every time|every|each|at \d)|\bautomatic(?:ally)?\b/i.test((text || '').trim());
+}
+
+// ── Live panel and Research with ARK (display and Stop/Pause only) ─────────
+export interface LiveStep { text: string; at: number }
+export interface LiveShow { source: number; kind: 'file' | 'web'; title: string; where?: string; at: number }
+export interface LiveRecord {
+  request?: string;
+  kind?: 'research' | 'plan';
+  action?: string;
+  done?: LiveStep[];
+  show?: LiveShow[];
+  counts?: Record<string, number>;
+  elapsed?: number;
+  finished?: boolean;
+  paused?: boolean;
+  stopping?: boolean;
+  status?: string | null;
+  progress?: RunProgress;
+}
+
+export async function getTaskLive(taskId: string): Promise<LiveRecord> {
+  try {
+    const r = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}/live`);
+    return r.ok ? await r.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function controlTask(taskId: string, action: 'pause' | 'continue' | 'stop'): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface ResearchSource {
+  n: number;
+  kind: 'file' | 'web';
+  name?: string;
+  path?: string;
+  where?: string;
+  unit?: string;
+  num?: number;
+  ext?: string;
+  title?: string;
+  site?: string;
+  url?: string;
+  date?: string;
+  excerpt?: string;
+}
+export interface ResearchBriefing {
+  question: string;
+  short_answer: string;
+  explanation: string[];
+  key_points: { text: string; cites: number[] }[];
+  disagreements: { text: string; cites: number[] }[];
+  not_found: string[];
+  evidence: 'strong' | 'moderate' | 'weak';
+  evidence_note: string;
+  coverage: string;
+  web_note: string;
+  notes: string[];
+  removed?: Record<string, number>;
+  seconds?: number;
+}
+export interface ResearchResult {
+  taskId: string;
+  briefing: ResearchBriefing;
+  sources: ResearchSource[];
+  webUsed: boolean;
+}
+
+/** Where ARK's own viewer opens a cited source (a PDF jumps to the cited page). */
+export function sourceViewerUrl(taskId: string, s: ResearchSource): string {
+  if (s.kind === 'web') return s.url || '';
+  const base = `${API_BASE_URL}/api/v1/agent/research/${encodeURIComponent(taskId)}/source/${s.n}`;
+  return s.ext === '.pdf' && s.unit === 'page' && s.num ? `${base}#page=${s.num}` : base;
 }

@@ -14,11 +14,44 @@ import queue
 import tkinter as tk
 from typing import Any, Callable, Dict
 
-BG = "#0A1128"
-FG = "#F0F4F8"
-MUTED = "#9BB8D4"
-ACCENT = "#48CAE4"
-RISK_COLOURS = {"low": "#5CB85C", "medium": "#F0AD4E", "high": "#E8743B", "critical": "#FF4D4D"}
+# Colours by theme (Settings > General > Theme). Each widget names a role; the
+# theme is read from the display setting whenever the overlay appears.
+PALETTES = {
+    "dark": {"bg": "#0F1113", "text": "#ECEAE4", "muted": "#A9ADB3", "accent": "#ECEAE4", "card": "#181B1F",
+             "card_line": "#30353B", "sunken": "#22262B", "danger_text": "#F3958C", "red_bg": "#2E1B1A",
+             "red_text": "#F6D5D1", "notice_bg": "#22262B", "notice_text": "#ECEAE4", "warn_bg": "#2C2516",
+             "warn_text": "#EBC274", "approve_bg": "#ECEAE4", "approve_text": "#0F1113", "deny_bg": "#22262B",
+             "deny_text": "#ECEAE4", "switch_bg": "#2A2F35"},
+    "black": {"bg": "#000000", "text": "#ECEAE4", "muted": "#A9ADB3", "accent": "#ECEAE4", "card": "#0C0D0F",
+              "card_line": "#2A2E33", "sunken": "#17191C", "danger_text": "#F3958C", "red_bg": "#221110",
+              "red_text": "#F6D5D1", "notice_bg": "#17191C", "notice_text": "#ECEAE4", "warn_bg": "#1F1A0E",
+              "warn_text": "#EBC274", "approve_bg": "#ECEAE4", "approve_text": "#0F1113", "deny_bg": "#17191C",
+              "deny_text": "#ECEAE4", "switch_bg": "#1F2226"},
+    "navy": {"bg": "#0A1128", "text": "#F0F4F8", "muted": "#9BB8D4", "accent": "#48CAE4", "card": "#001F54",
+             "card_line": "#1B4F72", "sunken": "#0B1B3D", "danger_text": "#FF6B6B", "red_bg": "#4A0E0E",
+             "red_text": "#FFB3B3", "notice_bg": "#1D2B4A", "notice_text": "#CFE3F5", "warn_bg": "#4A3A0B",
+             "warn_text": "#FDE68A", "approve_bg": "#1E7B4A", "approve_text": "#F0F4F8", "deny_bg": "#7B1E1E",
+             "deny_text": "#F0F4F8", "switch_bg": "#1B4F72"},
+}
+# The risk is also written out ("Risk: HIGH"), so colour is never the only signal.
+RISK_COLOURS = {
+    "dark": {"low": "#C9C6BF", "medium": "#EBC274", "high": "#F3958C", "critical": "#F3958C"},
+    "black": {"low": "#C9C6BF", "medium": "#EBC274", "high": "#F3958C", "critical": "#F3958C"},
+    "navy": {"low": "#5CB85C", "medium": "#F0AD4E", "high": "#E8743B", "critical": "#FF4D4D"},
+}
+DEFAULT_THEME = "dark"
+
+
+def current_theme() -> str:
+    """The saved theme, or Dark when it can't be read. Never raises."""
+    try:
+        from app.app_settings import get_display
+        theme = get_display().get("theme")
+        return theme if theme in PALETTES else DEFAULT_THEME
+    except Exception:
+        return DEFAULT_THEME
+
+
 WIDTH = 380
 MAX_ARGS_CHARS = 600
 
@@ -207,80 +240,122 @@ class Overlay:
         self._hide_job = None
         self._approval_visible = False
 
+        # Built with a probe palette (one unique colour per role) so each widget's roles can be
+        # recorded, then painted with the real one before anything is drawn.
+        probe = {role: "#0000%02x" % i for i, role in enumerate(PALETTES[DEFAULT_THEME])}
+        P = probe
+        self.theme = current_theme()
+        self.P = PALETTES[self.theme]
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
-        self.win.configure(bg=BG, highlightbackground=ACCENT, highlightthickness=1)
+        self.win.configure(bg=P["bg"], highlightbackground=P["accent"], highlightthickness=1)
 
-        self.status = tk.Label(self.win, text="ARK", bg=BG, fg=ACCENT, font=("Segoe UI", 9, "bold"), anchor="w")
+        self.status = tk.Label(self.win, text="ARK", bg=P["bg"], fg=P["accent"], font=("Segoe UI", 9, "bold"), anchor="w")
         self.status.pack(fill="x", padx=10, pady=(8, 2))
-        self.transcript = tk.Label(self.win, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="w",
+        self.transcript = tk.Label(self.win, text="", bg=P["bg"], fg=P["muted"], font=("Segoe UI", 9), anchor="w",
                                    justify="left", wraplength=WIDTH - 20)
         self.transcript.pack(fill="x", padx=10)
-        self.reply = tk.Label(self.win, text="", bg=BG, fg=FG, font=("Segoe UI", 10), anchor="w",
+        self.reply = tk.Label(self.win, text="", bg=P["bg"], fg=P["text"], font=("Segoe UI", 10), anchor="w",
                               justify="left", wraplength=WIDTH - 20)
         self.reply.pack(fill="x", padx=10, pady=(2, 8))
 
-        self.card = tk.Frame(self.win, bg="#001F54", highlightbackground="#1B4F72", highlightthickness=1)
-        self.card_title = tk.Label(self.card, text="", bg="#001F54", fg=FG, font=("Segoe UI", 10, "bold"),
+        self.card = tk.Frame(self.win, bg=P["card"], highlightbackground=P["card_line"], highlightthickness=1)
+        self.card_title = tk.Label(self.card, text="", bg=P["card"], fg=P["text"], font=("Segoe UI", 10, "bold"),
                                    anchor="w", justify="left", wraplength=WIDTH - 40)
         self.card_title.pack(fill="x", padx=8, pady=(6, 0))
-        self.card_risk = tk.Label(self.card, text="", bg="#001F54", font=("Segoe UI", 9, "bold"), anchor="w")
+        self.card_risk = tk.Label(self.card, text="", bg=P["card"], font=("Segoe UI", 9, "bold"), anchor="w")
         self.card_risk.pack(fill="x", padx=8)
-        self.card_warning = tk.Label(self.card, text="", bg="#001F54", fg="#FF6B6B", font=("Segoe UI", 9),
+        self.card_warning = tk.Label(self.card, text="", bg=P["card"], fg=P["danger_text"], font=("Segoe UI", 9),
                                      anchor="w", justify="left", wraplength=WIDTH - 40)
         self.card_warning.pack(fill="x", padx=8)
-        self.card_args = tk.Label(self.card, text="", bg="#0B1B3D", fg=FG, font=("Consolas", 8), anchor="w",
+        self.card_args = tk.Label(self.card, text="", bg=P["sunken"], fg=P["text"], font=("Consolas", 8), anchor="w",
                                   justify="left", wraplength=WIDTH - 40)
         self.card_args.pack(fill="x", padx=8, pady=4)
         # R3.5 structured cards (plan / rewind / drift / red line): built from app.card_view
-        self.view_frame = tk.Frame(self.card, bg="#001F54")
-        self.view_sub = tk.Label(self.view_frame, text="", bg="#001F54", fg=MUTED, font=("Segoe UI", 8),
+        self.view_frame = tk.Frame(self.card, bg=P["card"])
+        self.view_sub = tk.Label(self.view_frame, text="", bg=P["card"], fg=P["muted"], font=("Segoe UI", 8),
                                  anchor="w", justify="left", wraplength=WIDTH - 40)
         self.view_sub.pack(fill="x")
-        self.view_affected = tk.Label(self.view_frame, text="", bg="#001F54", fg=MUTED, font=("Segoe UI", 8),
+        self.view_affected = tk.Label(self.view_frame, text="", bg=P["card"], fg=P["muted"], font=("Segoe UI", 8),
                                       anchor="w", justify="left", wraplength=WIDTH - 40)
         self.view_affected.pack(fill="x")
-        self.view_red = tk.Label(self.view_frame, text="", bg="#4A0E0E", fg="#FFB3B3", font=("Segoe UI", 9, "bold"),
+        self.view_red = tk.Label(self.view_frame, text="", bg=P["red_bg"], fg=P["red_text"], font=("Segoe UI", 9, "bold"),
                                  anchor="w", justify="left", wraplength=WIDTH - 44)
-        self.view_steps = tk.Label(self.view_frame, text="", bg="#0B1B3D", fg=FG, font=("Segoe UI", 8), anchor="w",
+        self.view_steps = tk.Label(self.view_frame, text="", bg=P["sunken"], fg=P["text"], font=("Segoe UI", 8), anchor="w",
                                    justify="left", wraplength=WIDTH - 40)
         self.view_steps.pack(fill="x", pady=(4, 0))
         # B1: tickable plan cards show checkboxes instead of the plain step list
-        self.view_checks = tk.Frame(self.view_frame, bg="#0B1B3D")
-        self.view_notice = tk.Label(self.view_frame, text="", bg="#1D2B4A", fg="#CFE3F5", font=("Segoe UI", 8),
+        self.view_checks = tk.Frame(self.view_frame, bg=P["sunken"])
+        self.view_notice = tk.Label(self.view_frame, text="", bg=P["notice_bg"], fg=P["notice_text"], font=("Segoe UI", 8),
                                     anchor="w", justify="left", wraplength=WIDTH - 44)
         self._ticked: set = set()
         self._on_approve = None
-        self.view_toggle = tk.Button(self.view_frame, text="", bg="#001F54", fg=ACCENT, relief="flat",
+        self.view_toggle = tk.Button(self.view_frame, text="", bg=P["card"], fg=P["accent"], relief="flat",
                                      font=("Segoe UI", 8, "underline"), cursor="hand2", anchor="w")
-        self.view_sections = tk.Label(self.view_frame, text="", bg="#001F54", fg=FG, font=("Segoe UI", 8),
+        self.view_sections = tk.Label(self.view_frame, text="", bg=P["card"], fg=P["text"], font=("Segoe UI", 8),
                                       anchor="w", justify="left", wraplength=WIDTH - 40)
         self.view_sections.pack(fill="x", pady=(4, 0))
         # B3: the rehearsal's mismatch banner (yellow) and its Result tree
-        self.view_banner = tk.Label(self.view_frame, text="", bg="#4A3A0B", fg="#FDE68A", font=("Segoe UI", 9, "bold"),
+        self.view_banner = tk.Label(self.view_frame, text="", bg=P["warn_bg"], fg=P["warn_text"], font=("Segoe UI", 9, "bold"),
                                     anchor="w", justify="left", wraplength=WIDTH - 44)
-        self.view_result = tk.Label(self.view_frame, text="", bg="#0B1B3D", fg=FG, font=("Consolas", 8), anchor="w",
+        self.view_result = tk.Label(self.view_frame, text="", bg=P["sunken"], fg=P["text"], font=("Consolas", 8), anchor="w",
                                     justify="left", wraplength=WIDTH - 40)
         self._view = None
         self._view_expanded = False
-        buttons = tk.Frame(self.card, bg="#001F54")
+        buttons = tk.Frame(self.card, bg=P["card"])
         buttons.pack(fill="x", padx=8, pady=(0, 8))
-        self.approve_btn = tk.Button(buttons, text="Approve", bg="#1E7B4A", fg=FG, relief="flat", width=10)
+        self.approve_btn = tk.Button(buttons, text="Approve", bg=P["approve_bg"], fg=P["approve_text"], relief="flat", width=10)
         self.approve_btn.pack(side="left")
-        self.deny_btn = tk.Button(buttons, text="Deny", bg="#7B1E1E", fg=FG, relief="flat", width=10)
+        self.deny_btn = tk.Button(buttons, text="Deny", bg=P["deny_bg"], fg=P["deny_text"], relief="flat", width=10)
         self.deny_btn.pack(side="right")
         # B4: the switch between the two ways of a branch card, and "Show me another way"
-        self.switch_btn = tk.Button(buttons, text="", bg="#1B4F72", fg=FG, relief="flat",
+        self.switch_btn = tk.Button(buttons, text="", bg=P["switch_bg"], fg=P["text"], relief="flat",
                                     command=lambda: self._switch_branch())
-        self.another_btn = tk.Button(buttons, text="Show me another way", bg="#001F54", fg=ACCENT, relief="flat",
+        self.another_btn = tk.Button(buttons, text="Show me another way", bg=P["card"], fg=P["accent"], relief="flat",
                                      font=("Segoe UI", 8, "underline"), cursor="hand2",
                                      command=lambda: self._another_way())
         self._branches = None
         self._branch_idx = 0
 
+        self._roles = self._collect_roles(probe)
+        self._paint()
         self.win.withdraw()
         self.root.after(50, self._drain)
+
+    # ── theme ───────────────────────────────────────────────────────────
+    _COLOUR_OPTIONS = ("bg", "fg", "highlightbackground", "activebackground", "activeforeground", "selectcolor")
+
+    def _collect_roles(self, probe: Dict[str, str]):
+        by_colour = {v: k for k, v in probe.items()}
+        roles, todo = [], [self.win]
+        while todo:
+            w = todo.pop()
+            todo.extend(w.winfo_children())
+            for opt in self._COLOUR_OPTIONS:
+                try:
+                    value = str(w.cget(opt)).lower()
+                except tk.TclError:
+                    continue
+                if value in by_colour:
+                    roles.append((w, opt, by_colour[value]))
+        return roles
+
+    def _paint(self) -> None:
+        for w, opt, role in self._roles:
+            try:
+                w.config(**{opt: self.P[role]})
+            except tk.TclError:
+                pass
+
+    def _follow_theme(self) -> None:
+        theme = current_theme()
+        if theme != self.theme:
+            self.theme, self.P = theme, PALETTES[theme]
+            self._paint()
+
+    def _risk_colour(self, risk: str) -> str:
+        return RISK_COLOURS[self.theme].get(risk, self.P["text"])
 
     # ── Thread-safe API ─────────────────────────────────────────────────
     def post(self, fn: Callable[[], None]) -> None:
@@ -390,8 +465,8 @@ class Overlay:
         for g in view.get("rule_groups") or []:
             on = sum(1 for n in g["steps"] if n in self._ticked)
             var = tk.IntVar(value=1 if on == len(g["steps"]) else 0)
-            tk.Checkbutton(self.view_checks, text=f"Rule {g['text']}", variable=var, bg="#0B1B3D", fg=ACCENT,
-                           selectcolor="#001F54", activebackground="#0B1B3D", font=("Segoe UI", 8, "bold"),
+            tk.Checkbutton(self.view_checks, text=f"Rule {g['text']}", variable=var, bg=self.P["sunken"], fg=self.P["accent"],
+                           selectcolor=self.P["card"], activebackground=self.P["sunken"], font=("Segoe UI", 8, "bold"),
                            anchor="w", justify="left", wraplength=WIDTH - 60,
                            command=lambda g=g, v=var: self._tick_many(g["steps"], bool(v.get()))).pack(fill="x")
         steps = view.get("steps") or []
@@ -401,9 +476,9 @@ class Overlay:
             var = tk.IntVar(value=1 if n in self._ticked else 0)
             label = step_line(st) if (n in self._ticked or not st.get("selectable")) else \
                 step_line({**st, "badge": "won't run"})
-            cb = tk.Checkbutton(self.view_checks, text=label, variable=var, bg="#0B1B3D",
-                                fg=FG if n in self._ticked else MUTED, selectcolor="#001F54",
-                                activebackground="#0B1B3D", font=("Segoe UI", 8), anchor="w", justify="left",
+            cb = tk.Checkbutton(self.view_checks, text=label, variable=var, bg=self.P["sunken"],
+                                fg=self.P["text"] if n in self._ticked else self.P["muted"], selectcolor=self.P["card"],
+                                activebackground=self.P["sunken"], activeforeground=self.P["text"], font=("Segoe UI", 8), anchor="w", justify="left",
                                 wraplength=WIDTH - 60, command=lambda n=n, v=var: self._tick(n, bool(v.get())))
             if not st.get("selectable"):
                 cb.config(state="disabled")
@@ -478,6 +553,7 @@ class Overlay:
         self._render_view()
 
     def _show_approval(self, approval, on_approve, on_deny) -> None:
+        self._follow_theme()
         view = approval.get("card_view")
         if isinstance(view, dict):
             # B2 fixes: the highest real step risk, not the click-only tool's rating
@@ -489,7 +565,7 @@ class Overlay:
             self.card_args.pack_forget()
             self.card_warning.pack_forget()
             self.card_risk.config(text=f"Risk: {risk.upper()}" + ("  -  click only" if view.get("click_only") else ""),
-                                  fg=RISK_COLOURS.get(risk, FG))
+                                  fg=self._risk_colour(risk))
             self.view_frame.pack(fill="x", padx=8, pady=(2, 4), before=self.approve_btn.master)
             self._ticked = {s["n"] for s in view.get("steps") or [] if s.get("selectable") and s.get("n") is not None}
             self.view_notice.config(text="")
@@ -512,7 +588,7 @@ class Overlay:
         risk = str(approval.get("risk_level") or "unknown").lower()
         preview = approval.get("browser_action_preview") or "\n".join(approval.get("sequence_preview") or [])
         self.card_title.config(text=f"ARK wants to use: {approval.get('tool_name', '?')}" + (f"\n{preview}" if preview else ""))
-        self.card_risk.config(text=f"Risk: {risk.upper()}", fg=RISK_COLOURS.get(risk, FG))
+        self.card_risk.config(text=f"Risk: {risk.upper()}", fg=self._risk_colour(risk))
         self.card_warning.config(text=approval.get("approval_warning") or "")
         self.card_args.config(text=format_arguments(approval.get("arguments")))
         self.approve_btn.config(command=lambda: (self._clear_approval(), on_approve()))
@@ -528,6 +604,7 @@ class Overlay:
         self._schedule_hide()
 
     def _reveal(self) -> None:
+        self._follow_theme()
         self.win.deiconify()
         self.win.update_idletasks()
         height = self.win.winfo_reqheight()

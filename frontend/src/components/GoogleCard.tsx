@@ -67,7 +67,7 @@ export const GoogleCard: React.FC<GoogleCardProps> = ({ onAsk, disabled }) => {
         {status === null ? (
           <p className="home-card-empty">…</p>
         ) : !status.allowed ? (
-          <p className="home-card-empty">Off -- set ARK_ALLOW_GOOGLE=1 to enable this integration.</p>
+          <p className="home-card-empty">Off on this computer. Nothing is read from Google.</p>
         ) : status.connected ? (
           <>
             <div className="google-status-row google-status-row--connected">

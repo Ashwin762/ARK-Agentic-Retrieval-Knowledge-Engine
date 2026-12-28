@@ -113,6 +113,24 @@ def decide_route(message: str, has_attachment: bool, tool_registry: Any) -> str:
     if not isinstance(message, str) or not message.strip():
         return CHAT_ROUTE
 
+    # Demo Part 4: a stored setup's name goes to the agent without a model call
+    # (matched in code). This only picks the endpoint; the agent re-checks that
+    # the words are the user's own before it builds the setup's plan card.
+    try:
+        from app import setups
+        if setups.match(message) is not None:
+            return AGENT_ROUTE
+        from app import quick_commands       # demo voice: quick commands, matched in code too
+        if quick_commands.parse(message) is not None:
+            return AGENT_ROUTE
+        # Research with ARK: "research [this laptop|the demo folder] ...: <question>",
+        # matched in code, only when the research tool is registered (full-disk opt-in on).
+        from app.local_intents import is_research_request
+        if is_research_request(message) and "research" in set(tool_registry.list_tool_names()):
+            return AGENT_ROUTE
+    except Exception:
+        pass
+
     tools_desc = _format_tools_for_router_prompt(tool_registry, message=message)
     user_content = f"User message: {message}\n\nRegistered tools:\n{tools_desc}"
 

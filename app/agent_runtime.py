@@ -169,6 +169,47 @@ class AgentPlanningError(AgentRuntimeError):
 # 3. Domain Models
 # =============================================================================
 
+# Live run progress, read by the chat while an approved plan runs
+# (GET /tasks/{id}/progress). Display only: nothing reads it to decide anything.
+import threading as _threading
+from app import run_control as _run_control
+_PROGRESS: Dict[str, Dict[str, Any]] = {}
+_PROGRESS_LOCK = _threading.Lock()
+
+
+def _set_progress(task_id: Any, plan: Any, step: Any) -> None:
+    _run_control.set_current(task_id)
+    try:
+        # the plan's own approval step is not one of the changes: count only the rest
+        if str(step.tool_name or "").startswith("approve_plan"):
+            return
+        tool_steps = [s for s in plan.steps if s.tool_name and s.status != "skipped"
+                      and not str(s.tool_name).startswith("approve_plan")]
+        done = sum(1 for s in tool_steps if s.status == "completed")
+        with _PROGRESS_LOCK:
+            if len(_PROGRESS) > 50:
+                _PROGRESS.clear()
+            _PROGRESS[str(task_id)] = {"step": done + 1, "total": len(tool_steps),
+                                       "action": str(step.description or "")[:90]}
+        # the live panel: the step that just started, and the one before it as finished
+        tid = str(task_id)
+        rec = _run_control.live(tid)
+        if rec is None:
+            _run_control.start_live(tid, str(getattr(plan, "goal", "") or ""), "plan")
+        elif rec.get("kind") == "plan" and rec.get("action"):
+            _run_control.done(tid, rec["action"])
+        if rec is None or rec.get("kind") == "plan":
+            _run_control.action(tid, f"Step {done + 1} of {len(tool_steps)}: {str(step.description or '')[:120]}")
+    except Exception:  # never let a progress note affect the run
+        pass
+
+
+def run_progress(task_id: str) -> Optional[Dict[str, Any]]:
+    with _PROGRESS_LOCK:
+        p = _PROGRESS.get(task_id)
+        return dict(p) if p else None
+
+
 class AgentLimits:
     """
     Hard safety limits enforced by the runtime.
@@ -309,7 +350,10 @@ TOOL_GROUPS = (
     frozenset({"get_device_status", "set_wifi", "set_bluetooth", "set_focus_assist", "set_power_mode", "lock_screen"}),
 )
 BRANCH_TOOL = "choose_branch"          # B4: two ways side by side; the user picks one with a click
-PLANNER_HIDDEN_TOOLS = frozenset({"plan_rewind", "run_rewind", BRANCH_TOOL}) | PLAN_APPROVAL_TOOLS
+# Demo voice: quick-command tools take a site/kind/query, never a URL, and start only from the
+# user's own words (app.quick_commands via _try_quick_plan), so the model never plans them.
+QUICK_COMMAND_TOOLS = frozenset({"open_link", "compose_email", "media_control"})
+PLANNER_HIDDEN_TOOLS = frozenset({"plan_rewind", "run_rewind", BRANCH_TOOL}) | PLAN_APPROVAL_TOOLS | QUICK_COMMAND_TOOLS
 # R3 step budgets: a previewed, user-approved plan may run up to
 # ARK_PREVIEW_MAX_STEPS steps (default 50, hard max 100); unpreviewed requests
 # keep the 10-call cap and never exceed 20 mutating calls.
@@ -367,7 +411,10 @@ def _card_click_only(card) -> bool:
     (B2, decision 1 and the B2 fixes), or a rehearsal that disagreed, hit a
     cap or couldn't run (B3)."""
     return (card.get("max_risk") in ("high", "critical") or bool((card.get("blast") or {}).get("click_only"))
-            or bool((card.get("rehearsal") or {}).get("click_only")))
+            or bool((card.get("rehearsal") or {}).get("click_only"))
+            # demo automation: a card an automation prepared is approved only by a click
+            # (a spoken "yes" meant for something else must never approve it)
+            or bool(card.get("automation")))
 
 
 INTENT_RETRY_BACKOFF_SECONDS = 1.5
@@ -641,6 +688,25 @@ class AgentRuntime:
         ))
         return target_state
 
+    def _stopped_by_user(self, task_id, goal, state, plan, observations, tool_calls_count, steps_count,
+                         replans_count, start_time, trace) -> "AgentResult":
+        """Stop in the live panel: no further step runs (the ones already done stay done)."""
+        _run_control.finish(str(task_id), ok=False)
+        state = self._transition(state, AgentStatus.STOPPED, trace, detail="Stopped by the user")
+        return AgentResult(
+            task_id=task_id,
+            goal=goal,
+            status=state,
+            plan=plan,
+            observations=observations,
+            tool_calls_count=tool_calls_count,
+            steps_count=steps_count,
+            replans_count=replans_count,
+            execution_duration=time.perf_counter() - start_time,
+            failure_reason="Stopped by you. Steps that already ran stay done; Rewind can put them back.",
+            trace=trace,
+        )
+
     # -------------------------------------------------------------------------
     # Tool Discovery for Model Context
     # -------------------------------------------------------------------------
@@ -904,7 +970,7 @@ class AgentRuntime:
         try:
             from app.tool_shortlist import rank_tools_scored
             from app.request_complexity import classify_complexity
-            tools = self.tool_registry.list_tools()
+            tools = [t for t in self.tool_registry.list_tools() if t.get("name") not in PLANNER_HIDDEN_TOOLS]
             ranked_scored = rank_tools_scored(goal, tools)
             return classify_complexity(goal, ranked_scored)
         except Exception as e:
@@ -1076,7 +1142,8 @@ class AgentRuntime:
             print(f"[agent_runtime] Local intent arguments failed schema validation ({e}); using the normal planner.")
             return None
 
-        print(f"[agent_runtime] Local intent HIT: tool='{intent.tool_name}' arguments={intent.arguments}")
+        shown = "(research question not logged)" if intent.tool_name == "research" else intent.arguments
+        print(f"[agent_runtime] Local intent HIT: tool='{intent.tool_name}' arguments={shown}")
         step = AgentStep(
             step_id="1",
             description=f"Use the {intent.tool_name} tool to accomplish: {goal}",
@@ -1094,6 +1161,131 @@ class AgentRuntime:
         plan.from_local_intent = True
         return plan
 
+    def _automation_plan(self, goal: str, context: Dict[str, Any], replan_count: int,
+                         failure_context: Optional[str]) -> "AgentPlan":
+        """The plan card an automation prepares (app.automations). Only for a task the
+        tick started (origin "routine:<id>" naming the same automation); not re-planned
+        after a failure (that would hand the model text that came from the run)."""
+        from app import automations
+        origin = str(context.get("origin") or "")
+        aid = context.get("routine_id")
+        run_id = context.get("automation_run")
+        if not (isinstance(aid, str) and origin == f"routine:{aid}" and isinstance(run_id, str)):
+            raise AgentPlanningError("That automation request isn't valid.")
+        if replan_count > 0 or failure_context is not None:
+            raise AgentPlanningError("An automation's plan isn't changed after a step fails; nothing more was done.",
+                                     spoken="That automation stopped; nothing more was done.")
+        try:
+            auto, rows, reason, notes = automations.plan_rows(aid, run_id)
+        except automations.AutomationError as e:
+            raise AgentPlanningError(f"The automation didn't prepare a card: {e}.")
+        steps = []
+        for row in rows:
+            if not self.tool_registry.has(row["tool"]):
+                raise AgentPlanningError(f"The automation {auto['name']} needs a feature that's turned off here "
+                                         f"({row['tool']}).")
+            tool_def = self.tool_registry.get(row["tool"]).definition.to_dict()
+            validate_arguments(tool_def.get("input_schema", {}), row["arguments"], tool_name=row["tool"])
+            steps.append(AgentStep(step_id=str(len(steps) + 1), description=row["description"],
+                                   tool_name=row["tool"], arguments=dict(row["arguments"]),
+                                   expected_outcome="The step completes."))
+        if not steps:
+            raise AgentPlanningError(f"The automation {auto['name']} found nothing to do. "
+                                     + " ".join(notes))
+        plan = AgentPlan(goal=goal, steps=steps, summary=reason, replan_count=0,
+                         allowed_tool_names={st.tool_name for st in steps})
+        plan.automation = {"id": aid, "name": auto["name"], "reason": reason, "notes": notes}
+        plan.runtime_tools = {st.tool_name for st in steps} & PLANNER_HIDDEN_TOOLS
+        print(f"[agent_runtime] Automation card: {auto['name']} ({len(steps)} steps)")
+        return plan
+
+    def _try_setup_plan(self, goal: str) -> Optional["AgentPlan"]:
+        """A stored setup (app.setups) whose name is the whole request, as an
+        ordinary plan of existing tools; None if no setup matches. Steps whose
+        tool isn't on in this ARK (e.g. window control off) are left out and
+        named on the card."""
+        try:
+            from app import setups
+            stored, _problems = setups.load_setups()
+            setup = setups.match(goal, stored)
+        except Exception as e:
+            print(f"[agent_runtime] Setup matching failed ({type(e).__name__}: {e}); using the normal planner.")
+            return None
+        if setup is None:
+            return None
+        steps, skipped = [], []
+        for i, row in enumerate(setups.steps_for(setup), 1):
+            if not self.tool_registry.has(row["tool"]):
+                skipped.append(row["description"])
+                continue
+            try:
+                tool_def = self.tool_registry.get(row["tool"]).definition.to_dict()
+                validate_arguments(tool_def.get("input_schema", {}), row["arguments"], tool_name=row["tool"])
+            except Exception:
+                skipped.append(row["description"])
+                continue
+            steps.append(AgentStep(step_id=str(len(steps) + 1), description=row["description"],
+                                   tool_name=row["tool"], arguments=dict(row["arguments"]),
+                                   expected_outcome="The step completes."))
+        if not steps:
+            raise AgentPlanningError(
+                f"The {setup['name']} setup can't run here: what it needs is turned off on this computer.",
+                spoken=f"The {setup['name']} setup can't run here.")
+        plan = AgentPlan(goal=goal, steps=steps, summary=f"Setup: {setup['name']}", replan_count=0,
+                         allowed_tool_names={st.tool_name for st in steps})
+        plan.setup = {"name": setup["name"], "skipped": skipped}
+        print(f"[agent_runtime] Setup HIT: {setup['name']} ({len(steps)} steps, {len(skipped)} left out)")
+        return plan
+
+    def _try_quick_plan(self, goal: str) -> Optional["AgentPlan"]:
+        """A quick command (app.quick_commands) as an ordinary plan of its tools;
+        None when the request isn't one (the normal path then runs)."""
+        try:
+            from app import quick_commands as qc
+            cmd = qc.parse(goal)
+            if cmd is None:
+                return None
+            if cmd["kind"] == "email" and not cmd.get("body_given"):
+                cmd["body"] = self._email_body(cmd["subject"])
+            rows = qc.steps_for(cmd)
+        except Exception as e:
+            from app.quick_commands import QuickCommandError
+            if isinstance(e, QuickCommandError):
+                raise AgentPlanningError(str(e), spoken=str(e))
+            print(f"[agent_runtime] Quick command parse failed ({type(e).__name__}: {e}); using the normal planner.")
+            return None
+        missing = [r["tool"] for r in rows if not self.tool_registry.has(r["tool"])]
+        if missing:
+            raise AgentPlanningError("That needs a Windows feature that isn't on in this ARK.",
+                                     spoken="That isn't available here.")
+        steps = []
+        for row in rows:
+            tool_def = self.tool_registry.get(row["tool"]).definition.to_dict()
+            validate_arguments(tool_def.get("input_schema", {}), row["arguments"], tool_name=row["tool"])
+            steps.append(AgentStep(step_id=str(len(steps) + 1), description=row["description"],
+                                   tool_name=row["tool"], arguments=dict(row["arguments"]),
+                                   expected_outcome="The step completes."))
+        plan = AgentPlan(goal=goal, steps=steps, summary=f"Quick command: {cmd['kind']}", replan_count=0,
+                         allowed_tool_names={st.tool_name for st in steps})
+        plan.runtime_tools = {st.tool_name for st in steps} & QUICK_COMMAND_TOOLS   # the user's own words
+        print(f"[agent_runtime] Quick command HIT: {cmd['kind']} ({len(steps)} steps)")
+        return plan
+
+    def _email_body(self, subject: str) -> str:
+        """The model writes a short body only when the user didn't dictate one; it
+        is shown on the card for the user to check and edit. Never raises."""
+        try:
+            from langchain_core.messages import HumanMessage, SystemMessage
+            llm = self._get_llm("planning")
+            reply = llm.invoke([SystemMessage(content="Write a short, friendly email body (2-4 sentences) for the "
+                                                      "subject given. Plain text only. No greeting placeholders, "
+                                                      "no signature."),
+                                HumanMessage(content=f"Subject: {subject[:150]}")])
+            return str(getattr(reply, "content", "") or "").strip()[:2000]
+        except Exception as e:
+            print(f"[agent_runtime] Email body not written ({type(e).__name__}); leaving it empty.")
+            return ""
+
     # -------------------------------------------------------------------------
     # Plan Generation
     # -------------------------------------------------------------------------
@@ -1109,6 +1301,24 @@ class AgentRuntime:
         # routine) isn't planning context, so it doesn't turn off local intents.
         planning_context = {k: v for k, v in (context or {}).items() if k not in _REQUEST_METADATA_KEYS}
         fresh_goal = replan_count == 0 and failure_context is None and not planning_context
+
+        # Demo automation: a trigger's plan is built in code from the stored automation
+        # (checked again now), never by the model and never from a file's name or content.
+        if (context or {}).get("automation_run") is not None:
+            return self._automation_plan(goal, context, replan_count, failure_context)
+
+        # Demo review, Part 4: a personalised setup named in the user's own words
+        # ("Study", "start study") -- matched in code, never by the model, and
+        # never from untrusted text (a file, a page, a tool's output, a routine).
+        if replan_count == 0 and failure_context is None and _user_words(context):
+            setup_plan = self._try_setup_plan(goal)
+            if setup_plan is not None:
+                return setup_plan
+            # Demo voice, Part 2: quick commands (Spotify, YouTube, Netflix, email draft,
+            # "open <site>") parsed in code from the user's own words.
+            quick_plan = self._try_quick_plan(goal)
+            if quick_plan is not None:
+                return quick_plan
 
         # Local intents (zero LLM, zero BM25) first -- before even the
         # complexity classifier -- for the same fresh, context-free goals only.
@@ -1591,6 +1801,8 @@ class AgentRuntime:
             return False
         if getattr(plan, "preview_card", None) is not None:
             return False
+        if getattr(plan, "automation", None):
+            return True        # an automation always waits on a plan card, even for one step
         from app.preview import DRY_RUNS
         return sum(1 for s in plan.steps if s.tool_name in DRY_RUNS) >= 2
 
@@ -1618,6 +1830,12 @@ class AgentRuntime:
                 card["another_way"] = list(plan.intent_ambiguity)[:4]     # B4: the card offers "show it"
             if getattr(plan, "branch_note", None):
                 card["branch_note"] = plan.branch_note
+        if getattr(plan, "setup", None):
+            card["setup"] = plan.setup["name"]
+            card["setup_skipped"] = list(plan.setup.get("skipped") or [])
+        if getattr(plan, "automation", None):
+            card["automation"] = {"name": plan.automation["name"], "reason": plan.automation["reason"],
+                                  "notes": list(plan.automation.get("notes") or [])[:4]}
         _attach_blast(card, plan.steps)
         _attach_rehearsal(card, plan.steps, task_id)
         click_only = _card_click_only(card)
@@ -1647,16 +1865,24 @@ class AgentRuntime:
         same result"); none -> the R3.6 failure (raise_as)."""
         from app import bulk_intent
         system, user = bulk_intent.build_branch_messages(goal, listing, shown)
-        llm = self._get_llm("planning", text_length=len(user))
-        try:
-            response = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
-            raw_content = response.content if hasattr(response, "content") else str(response)
-        except Exception as e:
-            raise raise_as(f"Model failed to generate the organising rules: {e}")
-        try:
-            raw = self._extract_json(raw_content) if str(raw_content or "").strip() else None
-        except Exception:
-            raw = None
+        # Demo Part 1: always the STRONG tier (a two-intent reply is long; on short
+        # listings the length-based routing picked the fast model, which often sent
+        # back nothing or cut-short JSON). Single-intent routing is unchanged.
+        llm = self._get_llm("planning_complex", text_length=len(user))
+        raw, tries = None, 0
+        for tries in (1, 2):                 # one retry, only for an empty or unparseable reply
+            try:
+                response = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
+                raw_content = response.content if hasattr(response, "content") else str(response)
+            except Exception as e:
+                raise raise_as(f"Model failed to generate the organising rules: {e}")
+            try:
+                raw = self._extract_json(raw_content) if str(raw_content or "").strip() else None
+            except Exception:
+                raw = None
+            if raw is not None:
+                break
+        self._branch_tries = tries
         intents, problems = bulk_intent.validate_branches(raw)
         ways = []
         for intent in intents:
@@ -2491,9 +2717,13 @@ class AgentRuntime:
                         trace=trace,
                     )
 
+                if not _run_control.wait_if_paused(task_id):
+                    return self._stopped_by_user(task_id, goal, state, plan, observations, tool_calls_count,
+                                                 steps_count, replans_count, start_time, trace)
                 steps_count += 1
                 state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
                 step.status = "executing"
+                _set_progress(task_id, plan, step)
 
                 if not step.tool_name:
                     # Reasoning step without tool invocation
@@ -2866,9 +3096,13 @@ class AgentRuntime:
                         trace=trace,
                     )
 
+                if not _run_control.wait_if_paused(task_id):
+                    return self._stopped_by_user(task_id, goal, state, plan, observations, tool_calls_count,
+                                                 steps_count, replans_count, start_time, trace)
                 steps_count += 1
                 state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
                 step.status = "executing"
+                _set_progress(task_id, plan, step)
 
                 if not step.tool_name:
                     obs = AgentObservation(
@@ -3217,6 +3451,7 @@ class AgentRuntime:
         if getattr(plan, "preview_card", None) is None:
             tool_calls_count += 1
         pending_step.approval_id_used = approval_id
+        _set_progress(task_id, plan, pending_step)
         trace.append(AgentTraceEvent(
             state=state,
             event_type="tool_selected",
@@ -3299,9 +3534,13 @@ class AgentRuntime:
                     trace=trace,
                 )
 
+            if not _run_control.wait_if_paused(task_id):
+                return self._stopped_by_user(task_id, goal, state, plan, observations, tool_calls_count,
+                                             steps_count, replans_count, start_time, trace)
             steps_count += 1
             state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
             step.status = "executing"
+            _set_progress(task_id, plan, step)
 
             if not step.tool_name:
                 obs = AgentObservation(
@@ -3705,9 +3944,13 @@ class AgentRuntime:
                     trace=trace,
                 )
 
+            if not _run_control.wait_if_paused(task_id):
+                return self._stopped_by_user(task_id, goal, state, plan, observations, tool_calls_count,
+                                             steps_count, replans_count, start_time, trace)
             steps_count += 1
             state = self._transition(state, AgentStatus.EXECUTING, trace, detail=f"Executing step {step.step_id}: {step.description}")
             step.status = "executing"
+            _set_progress(task_id, plan, step)
 
             if not step.tool_name:
                 obs = AgentObservation(

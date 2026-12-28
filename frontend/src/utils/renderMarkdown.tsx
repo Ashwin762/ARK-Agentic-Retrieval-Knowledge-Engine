@@ -34,8 +34,16 @@ function renderInline(text: string): React.ReactNode[] {
   });
 }
 
+// Display only: the model's bracketed source markers ("【Chunk 1, Page 2】") as "(page 2)".
+export function tidyCitations(text: string): string {
+  return text
+    .replace(/\s*【[^】]*?Pages?\s*([\d,\s\-–]+?)\s*】/g, (_m, p) => ` (page ${String(p).trim()})`)
+    .replace(/\s*【[^】]*】/g, '');
+}
+
 export function renderMarkdown(text: string): React.ReactNode {
   if (!text) return null;
+  text = tidyCitations(text);
 
   const lines = text.split('\n');
   const blocks: React.ReactNode[] = [];

@@ -28,6 +28,7 @@ export interface EvidenceItem {
   url?: string | null;
   snippet?: string | null;
   chunk_index?: number | null;
+  pages?: number[];
 }
 
 export interface VerificationMetrics {
@@ -60,6 +61,11 @@ export interface ChatMessage {
   isStreaming?: boolean;
   isError?: boolean;
   agentTask?: AgentTaskUIState | null;
+  runDone?: import('../utils/runSummary').RunDone | null;
+  // Research with ARK: the sourced briefing
+  research?: import('../services/api').ResearchResult | null;
+  // demo automation: a typed or spoken automation, shown back for a click on Save
+  automationDraft?: import('../services/settingsApi').AutomationDraft | null;
 }
 
 export interface HistoryTurn {

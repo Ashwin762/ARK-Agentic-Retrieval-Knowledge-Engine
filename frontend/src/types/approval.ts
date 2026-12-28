@@ -63,6 +63,8 @@ export interface CardView {
   kind: 'plan' | 'rewind' | 'drift' | 'red_line' | string;
   title: string;
   subtitle: string;
+  outcome?: string;
+  why?: string;      // demo automation: why the card appeared
   counts: { label: string; n: number }[];
   affected: { label: string; items: string[] }[];
   steps: CardViewStep[];

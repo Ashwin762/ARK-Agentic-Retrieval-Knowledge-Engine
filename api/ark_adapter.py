@@ -82,6 +82,7 @@ class ARKEngineAdapter:
                 raw_sources = raw_result.get("sources", [])
 
                 # Map document chunk sources into typed EvidenceItem structures
+                source_pages = raw_result.get("source_pages") or []
                 for i, src in enumerate(raw_sources):
                     if isinstance(src, str):
                         evidence.append({
@@ -90,6 +91,7 @@ class ARKEngineAdapter:
                             "url": None,
                             "snippet": src,
                             "chunk_index": i + 1,
+                            "pages": source_pages[i] if i < len(source_pages) and isinstance(source_pages[i], list) else [],
                         })
                     elif isinstance(src, dict):
                         evidence.append({
@@ -220,12 +222,19 @@ class ARKEngineAdapter:
         except Exception as e:
             logger.warning(f"Failed to log query analytics: {e}")
 
-        try:
-            new_facts = extract_semantic_facts({"user": message, "assistant": final_answer})
-            if new_facts:
-                save_semantic_facts(new_facts)
-        except Exception as e:
-            logger.warning(f"Failed to extract semantic facts: {e}")
+        # Memory facts: one extra model call that the reply never needs, so it runs
+        # after the reply on a background thread (best-effort, as before).
+        def _remember(turn=({"user": message, "assistant": final_answer})):
+            try:
+                new_facts = extract_semantic_facts(turn)
+                if new_facts:
+                    save_semantic_facts(new_facts)
+            except Exception as e:
+                logger.warning(f"Failed to extract semantic facts: {e}")
+        # A document answer is about the document, not about the user: nothing durable to
+        # remember (the extractor's own rule), so it isn't asked -- one model call saved.
+        if category != "document_qa":
+            threading.Thread(target=_remember, daemon=True, name="ark-memory").start()
 
         try:
             save_trace(
@@ -346,12 +355,15 @@ class ARKEngineAdapter:
                 event_queue.put(("complete", final_response))
             except Exception as exc:
                 logger.exception(f"Error in ARK streaming worker: {exc}")
+                from app import model_errors
+                kind = model_errors.classify(exc)
                 event_queue.put((
                     "error",
                     {
                         "success": False,
-                        "message": "ARK execution failed.",
-                        "error": str(exc),
+                        "message": model_errors.MESSAGES[kind] if kind else "ARK execution failed.",
+                        "error": model_errors.MESSAGES[kind] if kind else str(exc),
+                        "error_kind": kind,
                     },
                 ))
             finally:

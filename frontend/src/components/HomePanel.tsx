@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { VoiceOrb } from './VoiceOrb';
 import { VoiceState } from '../hooks/useJarvisVoice';
-import { USER_NAME } from '../config/assistantConfig';
+import { storedUserName } from './IntroSequence';
 import { PlanItem } from '../hooks/useTodaysPlan';
 import { TodaysPlanCard } from './TodaysPlanCard';
 import { BriefMeCard } from './BriefMeCard';
+import { ResearchCard } from './ResearchCard';
 import { SystemStatusCard } from './SystemStatusCard';
 import { RecentActivityCard, ActivityEntry } from './RecentActivityCard';
 import { PromptChips } from './PromptChips';
@@ -20,6 +21,7 @@ interface HomePanelProps {
   onBriefMe: (message: string) => void;
   onPromptPick: (prompt: string) => void;
   onGoogleAsk: (message: string) => void;
+  onResearch: (message: string) => void;
   recentActivity: ActivityEntry[];
   disabled: boolean;
 }
@@ -40,6 +42,7 @@ export const HomePanel: React.FC<HomePanelProps> = ({
   onBriefMe,
   onPromptPick,
   onGoogleAsk,
+  onResearch,
   recentActivity,
   disabled,
 }) => {
@@ -58,7 +61,7 @@ export const HomePanel: React.FC<HomePanelProps> = ({
     <div className="home-panel">
       <div className="home-hero">
         <VoiceOrb state={voiceState} />
-        <h2 className="home-greeting">{greeting}, {USER_NAME}</h2>
+        <h2 className="home-greeting">{storedUserName() ? `${greeting}, ${storedUserName()}` : greeting}</h2>
         <div className="home-datetime">
           <span>{dateStr}</span>
           <span className="home-clock">{timeStr}</span>
@@ -73,6 +76,7 @@ export const HomePanel: React.FC<HomePanelProps> = ({
           onToggle={onTogglePlanItem}
           onDelete={onDeletePlanItem}
         />
+        <ResearchCard onResearch={onResearch} disabled={disabled} />
         <BriefMeCard planItems={planItems} onBriefMe={onBriefMe} disabled={disabled} />
         <SystemStatusCard voiceOn={voiceOn} />
         <GoogleCard onAsk={onGoogleAsk} disabled={disabled} />

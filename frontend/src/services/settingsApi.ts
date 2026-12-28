@@ -38,15 +38,59 @@ export interface AppSettings {
   llm: { provider: 'groq' | 'ollama'; ollama_base_url: string; ollama_model: string; groq_key_set: boolean };
   google: { enabled: boolean; connected: boolean };
   rehearse_plans?: RehearseMode;
+  display?: DisplaySettings;
 }
 
 // B3: "Rehearse plans before showing them"
 export type RehearseMode = 'automatic' | 'always' | 'never';
 
+// How ARK looks (Settings > General). Looks only.
+export interface DisplaySettings { theme: 'dark' | 'black' | 'navy'; snow: boolean }
+
+export async function saveDisplay(changes: Partial<DisplaySettings>): Promise<{ display: DisplaySettings }> {
+  return check(await fetch(`${BASE}/display`, { method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify(changes) }));
+}
+
 export async function setRehearseMode(mode: RehearseMode): Promise<{ rehearse_plans: RehearseMode }> {
   return checkDetail(await fetch(`${BASE}/rehearsal`, {
     method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify({ mode }),
   }));
+}
+
+// Demo Part 4: personalised setups ("Study", "Presentation"). Stored by the
+// Settings API only; checked strictly by the server on every save and load.
+export interface SetupLayout { app: string; position: string }
+export interface Setup {
+  name: string;
+  apps: string[];
+  layout: SetupLayout[];
+  volume: number | null;
+  brightness: number | null;
+}
+export interface SetupsState {
+  setups: Setup[];
+  problems: string[];
+  positions: string[];
+  known_apps: { id: string; label: string }[];
+}
+
+export async function getSetups(): Promise<SetupsState> {
+  return checkDetail(await fetch(`${BASE}/setups`));
+}
+
+export async function saveSetups(setups: Setup[]): Promise<{ setups: Setup[] }> {
+  return checkDetail(await fetch(`${BASE}/setups`, {
+    method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify({ setups }),
+  }));
+}
+
+// Demo voice: the sites "open <name>" may open (plain https addresses only).
+export interface Site { name: string; url: string }
+export async function getSites(): Promise<{ sites: Site[] }> {
+  return checkDetail(await fetch(`${BASE}/sites`));
+}
+export async function saveSites(sites: Site[]): Promise<{ sites: Site[] }> {
+  return checkDetail(await fetch(`${BASE}/sites`, { method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify({ sites }) }));
 }
 
 export interface PolicyRow {
@@ -286,3 +330,110 @@ export async function pickFolder(): Promise<string | null> {
   }
   return null;
 }
+
+// Demo automation: one trigger + 1-5 steps. Made and changed only here (ARK's own
+// window, a click). A trigger only prepares a plan card; nothing runs until you approve it.
+export type AutomationTrigger =
+  | { type: 'file'; folder: string; kinds: string[]; pattern: string | null }
+  | { type: 'time'; at: string; days: string[] }
+  | { type: 'manual' };
+export type AutomationStep =
+  | { type: 'move'; to: string }
+  | { type: 'organise'; folder: string }
+  | { type: 'setup'; name: string }
+  | { type: 'open_app'; app: string }
+  | { type: 'email_draft'; to: string; subject: string; body: string };
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  steps: AutomationStep[];
+}
+export interface AutomationRow extends Automation {
+  trigger_text: string;
+  steps_text: string[];
+  summary: string;
+  last_result: { status: string; text: string; at: number | null } | null;
+  waiting: boolean;
+  task_id: string | null;
+}
+export interface AutomationsState {
+  automations: AutomationRow[];
+  problems: string[];
+  paused: boolean;
+  kinds: string[];
+  known_apps: string[];
+  setups: string[];
+  max_steps: number;
+}
+export interface AutomationDraft {
+  draft: Automation | null;
+  how: 'code' | 'model';
+  summary?: string;
+  trigger_text?: string;
+  steps_text?: string[];
+  problem?: string | null;
+}
+
+const definition = (a: Automation): Automation =>
+  ({ id: a.id, name: a.name, enabled: a.enabled, trigger: a.trigger, steps: a.steps });
+
+export async function getAutomations(): Promise<AutomationsState> {
+  return checkDetail(await fetch(`${BASE}/automations`));
+}
+export async function saveAutomations(list: Automation[]): Promise<AutomationsState> {
+  return checkDetail(await fetch(`${BASE}/automations`, {
+    method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify({ automations: list.map(definition) }),
+  }));
+}
+export async function setAutomationsPaused(paused: boolean): Promise<AutomationsState> {
+  return checkDetail(await fetch(`${BASE}/automations/paused`, {
+    method: 'PUT', headers: WRITE_HEADERS, body: JSON.stringify({ paused }),
+  }));
+}
+export async function runAutomationNow(id: string): Promise<{ started: { task_id: string; reason: string } }> {
+  return checkDetail(await fetch(`${BASE}/automations/${encodeURIComponent(id)}/run`, {
+    method: 'POST', headers: WRITE_HEADERS, body: '{}',
+  }));
+}
+export async function draftAutomation(text: string): Promise<AutomationDraft> {
+  return checkDetail(await fetch(`${BASE}/automations/draft`, {
+    method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify({ text }),
+  }));
+}
+
+// ── Laptop research (Settings > Research) ──────────────────────────────────
+export interface PrivateItem { kind: 'folder' | 'file' | 'pattern'; value: string }
+export interface ReviewFolder { folder: string; path: string; documents: number; suggest_private: boolean }
+export interface ResearchCoverage {
+  documents: number; searched: number; not_read_yet: number; skipped: number;
+  skip_reasons: Record<string, number>; passages: number; embedded: number; folders: number;
+  index_bytes: number; scan_seconds: number;
+}
+export interface ResearchSettings {
+  full_disk: boolean;
+  private: PrivateItem[];
+  reviewed: boolean;
+  reviewed_at: string;
+  index: { allowed: boolean; why: string; state: string; pause: string; coverage?: ResearchCoverage };
+  review: { state: string; folders?: ReviewFolder[]; documents?: number; skipped?: Record<string, number>; seconds?: number; error?: string };
+}
+
+async function writeJson(path: string, method: string, body: unknown): Promise<any> {
+  const r = await fetch(`${BASE}${path}`, { method, headers: WRITE_HEADERS, body: JSON.stringify(body ?? {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+  return data;
+}
+
+export async function getResearchSettings(): Promise<ResearchSettings> {
+  const r = await fetch(`${BASE}/research`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+export const startFolderReview = () => writeJson('/research/review', 'POST', {});
+export const savePrivateItems = (items: PrivateItem[]) => writeJson('/research/private', 'PUT', { items });
+export const confirmFolderReview = (items: PrivateItem[]) => writeJson('/research/review/confirm', 'POST', { items });
+export const controlResearchIndex = (action: 'pause' | 'resume' | 'delete') =>
+  writeJson('/research/index', 'POST', action === 'delete' ? { action, confirm: 'DELETE' } : { action });

@@ -1,3 +1,4 @@
+import re
 # pyrefly: ignore [missing-import]
 from pypdf import PdfReader
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -79,11 +80,92 @@ def chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list:
     
     return chunks
 
-def process_document(file_path: str) -> dict:
+_graph_generation = 0
+
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_STOP = frozenset("the and for are was were with that this from have has had not but you your our its they them "
+                  "their what when which who will would can could should into than then there here about page".split())
+
+
+def cited_snippet(chunk: str, answer: str, limit: int = 200) -> str:
+    """The first `limit` characters of the cited page's text (the whole chunk's
+    start when it has no page markers or nothing matches)."""
+    pages = answer_pages(chunk, answer)
+    parts = re.split(r"(\[Page \d+\])", chunk or "")
+    if len(pages) == 1:
+        for i, part in enumerate(parts):
+            if part == f"[Page {pages[0]}]" and i + 1 < len(parts):
+                text = (part + parts[i + 1]).strip()
+                return text[:limit] + ("..." if len(text) > limit else "")
+    return (chunk or "")[:limit] + "..."
+
+
+def answer_pages(chunk: str, answer: str) -> list:
+    """The page(s) of `chunk` the answer's words come from. A chunk can span
+    several "[Page N]" sections; each is scored by how many of the answer's
+    content words it contains, and the best-scoring page(s) are named. Falls
+    back to every page in the chunk when nothing matches (never guesses)."""
+    parts = re.split(r"\[Page (\d+)\]", chunk or "")
+    pages = {}
+    for i in range(1, len(parts) - 1, 2):
+        pages.setdefault(int(parts[i]), "")
+        pages[int(parts[i])] += " " + parts[i + 1]
+    if not pages:
+        return []
+    if len(pages) == 1:
+        return sorted(pages)
+    want = {w for w in _WORD.findall((answer or "").lower()) if w not in _STOP}
+    cited = {int(n) for n in re.findall(r"\[?Page (\d+)\]?", answer or "", flags=re.I)} & set(pages)
+    if cited:
+        return sorted(cited)
+    scores = {p: len(want & set(_WORD.findall(text.lower()))) for p, text in pages.items()}
+    best = max(scores.values())
+    if best == 0:
+        return sorted(pages)
+    return sorted(p for p, sc in scores.items() if sc == best)
+
+
+def _build_graphs(chunks):
+    """The knowledge graph merged with the citation graph for `chunks`
+    (best-effort: None or a partial graph on failure, never raises)."""
+    graph = None
+    try:
+        graph = build_graph(chunks)
+        print(f"Knowledge graph built — {graph.number_of_nodes()} nodes, "
+              f"{graph.number_of_edges()} edges")
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
+        graph = None
+    try:
+        citation_graph = build_citation_graph(chunks)
+        graph = merge_citation_graph(graph, citation_graph)
+        print(f"Citation graph merged — {citation_graph.number_of_nodes()} citation nodes, "
+              f"{citation_graph.number_of_edges()} citation edges")
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
+    return graph
+
+
+def _keep_graph(graph) -> None:
+    global document_graph
+    document_graph = graph
+    try:
+        save_graph(document_graph)
+    except Exception as e:
+        print(f"[knowledge_graph] Failed to persist graph, continuing without it: {e}")
+
+
+def process_document(file_path: str, graph_in_background: bool = False) -> dict:
     """
     Full pipeline: Load PDF → Chunk → Embed → Store
+
+    graph_in_background (demo review: the interactive window path): the
+    knowledge graph -- only an optional query-expansion aid, never part of
+    the evidence check -- is built on a background thread, so the first
+    answer doesn't wait for its two model calls. Until it's ready the
+    document simply has no graph (exactly as with ARK_SKIP_KNOWLEDGE_GRAPH).
     """
-    global document_graph
+    global document_graph, _graph_generation
 
     print(f"Processing document: {file_path}")
 
@@ -121,37 +203,25 @@ def process_document(file_path: str) -> dict:
     # Build vector store
     build_vector_store(chunks)
 
+    _graph_generation += 1
     if SKIP_KNOWLEDGE_GRAPH:
         print("[knowledge_graph] ARK_SKIP_KNOWLEDGE_GRAPH is set -- skipping graph construction "
               "entirely (zero graph LLM calls). Document Q&A, retrieval, reranking, and "
               "verification are unaffected; only graph-based query expansion and the provenance "
               "view are absent for this document.")
-        document_graph = None
+        _keep_graph(None)
+    elif graph_in_background:
+        import threading
+        document_graph = None          # never the previous document's graph meanwhile
+        generation = _graph_generation
+
+        def _later():
+            graph = _build_graphs(chunks)
+            if generation == _graph_generation:     # still the current document
+                _keep_graph(graph)
+        threading.Thread(target=_later, daemon=True, name="ark-graph").start()
     else:
-        # Build a lightweight knowledge graph (best-effort — never blocks processing)
-        try:
-            document_graph = build_graph(chunks)
-            print(f"Knowledge graph built — {document_graph.number_of_nodes()} nodes, "
-                  f"{document_graph.number_of_edges()} edges")
-        except Exception as e:
-            print(f"[knowledge_graph] Failed to build graph, continuing without it: {e}")
-            document_graph = None
-
-        # Build a citation/authorship graph and merge it in (best-effort — never blocks processing)
-        try:
-            citation_graph = build_citation_graph(chunks)
-            document_graph = merge_citation_graph(document_graph, citation_graph)
-            print(f"Citation graph merged — {citation_graph.number_of_nodes()} citation nodes, "
-                  f"{citation_graph.number_of_edges()} citation edges")
-        except Exception as e:
-            print(f"[knowledge_graph] Failed to build citation graph, continuing without it: {e}")
-
-    # Persist the graph to disk so a separate process (app/ark_mcp_server.py)
-    # can read it too -- best-effort, never blocks processing.
-    try:
-        save_graph(document_graph)
-    except Exception as e:
-        print(f"[knowledge_graph] Failed to persist graph, continuing without it: {e}")
+        _keep_graph(_build_graphs(chunks))
 
     return {
         "success": True,
@@ -474,7 +544,9 @@ def ask_document(question: str, on_progress=None, on_token=None) -> dict:
 
     return {
         "answer": response.content,
-        "sources": [r['chunk'][:200] + "..." for r in results[:3]],
+        "sources": [cited_snippet(r['chunk'], response.content) for r in results[:3]],
+        # the page(s) of each cited chunk that the answer comes from (its snippet is cut at 200 characters)
+        "source_pages": [answer_pages(r['chunk'], response.content) for r in results[:3]],
         "confidence": confidence,
         "knowledge_gap": knowledge_gap,
         "gap_message": gap_message,

@@ -183,10 +183,12 @@ def test_that_request_and_this_conversation(stack):
     assert "don't know which conversation" in none.result.observations[-1].output["message"]
 
 
-def test_routine_selector_is_stubbed(stack):
+def test_routine_selector_names_an_automation(stack):
+    # demo automation: routines exist now (app.automations); an unknown name plans nothing
     task = say(stack, "undo the morning routine")
     assert task.status.value == "completed"
-    assert task.result.observations[-1].output["message"] == "Routines aren't available yet, so I can't rewind one."
+    assert task.result.observations[-1].output["message"] == \
+        "There's no automation called \u2018morning\u2019, so I didn't plan a rewind."
 
 
 def test_voice_phrases():

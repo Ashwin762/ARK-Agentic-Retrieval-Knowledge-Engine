@@ -2,18 +2,32 @@ import React, { useState, useEffect } from 'react';
 import { ApprovalRequestInfo, PlanSelection } from '../types/approval';
 import { speakText } from '../services/api';
 import { PlanCard } from './PlanCard';
+import { EmailDraftCard } from './EmailDraftCard';
+
+// Display only: the engine's default-ask reason in plain words. The decision and
+// the stored reason are unchanged.
+function plainReason(reason: string | null | undefined): string {
+  const r = String(reason || '');
+  if (/is unrecognized by policy and requires user approval by default/.test(r)) {
+    return 'ARK asks you first before it does this.';
+  }
+  return r;
+}
 
 interface ApprovalCardProps {
   approval: ApprovalRequestInfo;
   // B1: `selection` is set when some plan-card steps were unticked
   onApprove: (approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDeny: (approvalId: string, reason?: string) => Promise<void>;
+  /** Demo voice: sends an edited email draft back through ARK as a new request. */
+  onResend?: (text: string, shown: string) => void;
 }
 
 export const ApprovalCard: React.FC<ApprovalCardProps> = ({
   approval,
   onApprove,
   onDeny,
+  onResend,
 }) => {
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -79,7 +93,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
     const argsPart = argPairs ? ` Arguments: ${argPairs}.` : '';
     return (
       `This is a ${String(approval.risk_level).toLowerCase()} risk request to use ${approval.tool_name}. ` +
-      `Reason: ${approval.reason}.${argsPart} ` +
+      `Reason: ${plainReason(approval.reason)}.${argsPart} ` +
       `This still needs your approval on screen -- voice cannot approve this.`
     );
   };
@@ -93,6 +107,10 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
       setIsReadingAloud(false);
     }
   };
+
+  if (approval.tool_name === 'compose_email') {
+    return <EmailDraftCard approval={approval} onApprove={(id) => onApprove(id)} onDeny={onDeny} onResend={onResend} />;
+  }
 
   // R3.5: plan / rewind / drift / red-line cards have their own formatted
   // layout (no raw arguments); approving uses the same click handlers.
@@ -183,7 +201,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
 
         <div className="approval-field">
           <span className="field-label">Reason:</span>
-          <span className="field-value reason-text">{approval.reason}</span>
+          <span className="field-value reason-text">{plainReason(approval.reason)}</span>
         </div>
 
         <div className="approval-hash-row">
