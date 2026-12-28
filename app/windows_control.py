@@ -221,6 +221,27 @@ def resolve_target(process_image: str, window_id: Optional[int] = None) -> Dict[
     return allowed[0]
 
 
+def wait_for_window(process_image: str, seconds: float = 6.0, poll: float = 0.25) -> bool:
+    """Read-only: True once a top-level window of this program is open, False
+    after `seconds`. Used right after launching a known app, so a following
+    "place its window" step finds the window (Windows 11 apps can take a
+    second or two to show it)."""
+    import time
+    image = os.path.basename(str(process_image or "")).lower()
+    if not image:
+        return False
+    end = time.monotonic() + max(0.0, seconds)
+    while True:
+        try:
+            if any(os.path.basename(w["image"]).lower() == image for w in _top_level_windows()):
+                return True
+        except Exception:
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(poll)
+
+
 # ── placement and undo ──────────────────────────────────────────────────
 def _get_placement(hwnd) -> Dict[str, Any]:
     wp = WINDOWPLACEMENT()

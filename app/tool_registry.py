@@ -3433,14 +3433,16 @@ def build_set_system_volume_tool() -> NativeTool:
     """SYSTEM_VOLUME_CONTROL / LOW / ASK -- live, audible, fully reversible OS state change; single scalar argument.
     LOW since M13 (was MEDIUM): still ASK because the capability is approval-required, but a spoken "yes" is accepted."""
     def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
-        from app.system_skills import set_volume
+        from app.system_skills import level_undo, read_level, set_volume
 
         percent = arguments.get("percent")
+        before = read_level("volume")
         try:
             result = set_volume(percent)
         except ValueError as e:
             raise ToolInvocationError(str(e))
-        return {**result, "message": f"Volume set to {result['volume']}%."}
+        return {**result, "message": f"Volume set to {result['volume']}%.",
+                **level_undo("volume", before, result["volume"])}
 
     definition = ToolDefinition(
         name="set_system_volume",
@@ -3488,16 +3490,18 @@ def build_set_volume_mute_tool() -> NativeTool:
 def build_set_screen_brightness_tool() -> NativeTool:
     """SYSTEM_BRIGHTNESS_CONTROL / LOW / ASK -- same reasoning as set_system_volume: live state change, reversible, single scalar (LOW since M13)."""
     def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
-        from app.system_skills import set_brightness
+        from app.system_skills import level_undo, read_level, set_brightness
 
         percent = arguments.get("percent")
+        before = read_level("brightness")
         try:
             result = set_brightness(percent)
         except ValueError as e:
             raise ToolInvocationError(str(e))
         except RuntimeError as e:
             raise ToolInvocationError(str(e))
-        return {**result, "message": f"Brightness set to {result['brightness']}%."}
+        return {**result, "message": f"Brightness set to {result['brightness']}%.",
+                **level_undo("brightness", before, result["brightness"])}
 
     definition = ToolDefinition(
         name="set_screen_brightness",
@@ -4160,6 +4164,17 @@ def build_launch_known_application_tool() -> NativeTool:
         result = launch_known_application(app_id)
         if not result.get("success"):
             raise ToolInvocationError(result.get("error", "launch_known_application failed."))
+        # Demo Part 4: wait (read-only, a few seconds at most) until the app's window shows,
+        # so a following step that places that window finds it.
+        try:
+            from app.known_apps_config import get_known_app
+            from app.preview import window_image
+            from app.windows_control import wait_for_window
+            entry = get_known_app(app_id)
+            if entry is not None:
+                result = {**result, "window_ready": wait_for_window(window_image(entry))}
+        except Exception:
+            pass
         return result
 
     return NativeTool(ToolDefinition(
@@ -4179,6 +4194,140 @@ def build_launch_known_application_tool() -> NativeTool:
         pre_permission_check=pre_check,
     ), handler=handler)
 
+
+
+# ═══ Demo voice, Part 2: quick commands (app.quick_commands, app.media_session) ═══
+def build_open_link_tool() -> NativeTool:
+    """DESKTOP_OPEN_URL / MEDIUM / ASK. Opens a link built ONLY from a fixed
+    template in app.quick_commands.TEMPLATES (YouTube, Netflix, the Spotify app)
+    or a site from the Settings list -- the arguments are a site, a kind and
+    parameters, never a URL. MEDIUM, not open_url's HIGH, because the outcome is
+    bounded to a few known destinations with encoded parameters; it still asks
+    (the capability is approval-required)."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import os as _os
+        import webbrowser
+        from app import quick_commands as qc
+        from app.open_url_safety import is_url_hard_denied
+        site, kind = arguments.get("site"), arguments.get("kind")
+        query = arguments.get("query")
+        try:
+            if site == "spotify":
+                if not qc.spotify_installed():
+                    raise ToolInvocationError("Spotify isn't installed on this computer.")
+                link = qc.build_link("spotify", "app") if kind == "app" else qc.build_link("spotify", "search", q=query or "")
+                _os.startfile(link)
+                if kind == "app":
+                    return {"site": "spotify", "opened": True, "message": "Opened Spotify."}
+                # The UI automation tier (ARK_ALLOW_DESKTOP_INPUT) would be needed to press play on a
+                # search result; ARK doesn't claim it played anything.
+                return {"site": "spotify", "opened": True, "played": False,
+                        "message": f"I've opened Spotify's search for \u201c{query}\u201d. Press play on the song."}
+            if site in ("youtube", "netflix") and kind == "find":
+                if not qc.online():
+                    raise ToolInvocationError("This computer looks offline, so I can't open "
+                                              f"{site.title()}. Nothing was opened.")
+                url, found = qc.find_link(site, query or "")
+            elif site == "saved" and kind == "site":
+                url, found = qc.site_url(arguments.get("name")), True
+            else:
+                raise ToolInvocationError("That isn't a link ARK knows how to build.")
+        except qc.QuickCommandError as e:
+            raise ToolInvocationError(str(e))
+        denied, reason = is_url_hard_denied(url)
+        if denied:
+            raise ToolInvocationError(f"Refusing to open this link: {reason}")
+        if not webbrowser.open(url):
+            raise ToolInvocationError("The default browser could not be opened.")
+        if site == "youtube":
+            msg = (f"Opened the top YouTube video for \u201c{query}\u201d." if found else
+                   f"I couldn't find one video, so I opened YouTube's results for \u201c{query}\u201d.")
+        elif site == "netflix":
+            msg = (f"Opened the Netflix page for \u201c{query}\u201d. Sign in and pick your profile there if asked."
+                   if found else f"I couldn't find that title, so I opened Netflix search for \u201c{query}\u201d.")
+        else:
+            msg = f"Opened {arguments.get('name')}."
+        return {"site": site, "url": url, "found": found, "opened": True, "message": msg}
+
+    return NativeTool(ToolDefinition(
+        name="open_link",
+        description=("Opens a known link: the Spotify app or its search, the top YouTube video or Netflix title "
+                     "for a search, or a site from the user's saved list. Takes site (spotify | youtube | "
+                     "netflix | saved), kind (app | search | find | site), query, name. Never takes a URL."),
+        input_schema={"type": "object", "properties": {
+            "site": {"type": "string", "enum": ["spotify", "youtube", "netflix", "saved"]},
+            "kind": {"type": "string", "enum": ["app", "search", "find", "site"]},
+            "query": {"type": "string", "maxLength": 120},
+            "name": {"type": "string", "maxLength": 30}},
+            "required": ["site", "kind"], "additionalProperties": False},
+        capability=Capabilities.DESKTOP_OPEN_URL,
+        risk_level=RiskLevel.MEDIUM,
+        example_phrases=["play lofi beats on youtube", "open dune on netflix", "open spotify", "open github"],
+    ), handler=handler)
+
+
+def build_compose_email_tool() -> NativeTool:
+    """DESKTOP_OPEN_URL / HIGH / ASK (a click on screen). Opens a Gmail compose
+    window prefilled from the fixed compose template. ARK never presses Send.
+    HIGH because it prepares a message to someone else from words that may have
+    been misheard: the address, subject and body are checked on screen first."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        import webbrowser
+        from app import quick_commands as qc
+        try:
+            url = qc.build_link("gmail", "compose", to=arguments.get("to") or "",
+                                su=arguments.get("subject") or "", body=arguments.get("body") or "")
+        except qc.QuickCommandError as e:
+            raise ToolInvocationError(str(e))
+        if not qc.online():
+            raise ToolInvocationError("This computer looks offline, so Gmail can't open. Nothing was sent.")
+        if not webbrowser.open(url):
+            raise ToolInvocationError("The default browser could not be opened.")
+        return {"to": arguments.get("to"), "opened": True, "sent": False,
+                "message": f"Opened a Gmail draft to {arguments.get('to')}. Check it and press Send yourself; "
+                           "ARK never sends it. If Gmail asks you to sign in, do that first."}
+
+    return NativeTool(ToolDefinition(
+        name="compose_email",
+        description="Opens a prefilled Gmail draft (to, subject, body). The user presses Send; this never sends.",
+        input_schema={"type": "object", "properties": {
+            "to": {"type": "string", "maxLength": 254}, "subject": {"type": "string", "maxLength": 150},
+            "body": {"type": "string", "maxLength": 2000}, "spoken_address": {"type": "boolean"}},
+            "required": ["to", "subject", "body"], "additionalProperties": False},
+        capability=Capabilities.DESKTOP_OPEN_URL,
+        risk_level=RiskLevel.HIGH,
+        example_phrases=["email sam@example.com about lunch saying see you at one"],
+    ), handler=handler)
+
+
+def build_media_control_tool() -> NativeTool:
+    """SYSTEM_MEDIA_CONTROL / LOW / ASK -- same capability and tier as the media
+    keys, but through the Windows media session, so the result is read back:
+    "Playing" only after the session says it is playing."""
+    def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        from app import media_session as ms
+        action, app = arguments.get("action"), arguments.get("app")
+        try:
+            state = ms.control(action, app=app, wait_for_session=10.0 if app else 0.0)
+        except ms.MediaError as e:
+            raise ToolInvocationError(str(e))
+        label = "Spotify" if app == "spotify" else ""
+        said = ms.describe(action, state, label)
+        return {"action": action, "status": state.get("status"), "title": state.get("title"),
+                "artist": state.get("artist"), "confirmed": said["confirmed"], "message": said["message"]}
+
+    return NativeTool(ToolDefinition(
+        name="media_control",
+        description="Play, pause or skip through Windows' media controls and report what is really playing. "
+                    "Takes action (play | pause | next) and optional app (spotify).",
+        input_schema={"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["play", "pause", "next"]},
+            "app": {"type": "string", "enum": ["spotify"]}},
+            "required": ["action"], "additionalProperties": False},
+        capability=Capabilities.SYSTEM_MEDIA_CONTROL,
+        risk_level=RiskLevel.LOW,
+        example_phrases=["pause the music", "resume", "next song"],
+    ), handler=handler)
 
 
 # ═══ S2: window control, device controls, notifications, undo ═════════
@@ -4279,7 +4428,7 @@ def build_undo_action_tool() -> NativeTool:
     check (and approval). mode="redo" re-runs the newest undo, once."""
     def handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         from app import undo_journal
-        for module in ("app.windows_control", "app.system_settings", "app.file_ops"):
+        for module in ("app.windows_control", "app.system_settings", "app.file_ops", "app.system_skills"):
             try:
                 __import__(module)  # registers its change checks
             except Exception:
@@ -4314,7 +4463,7 @@ def build_rewind_tools() -> List[NativeTool]:
                 if since is None:
                     raise rewind.RewindUnavailable("I didn't understand that time (say, for example, 'since 3 pm').")
                 selector["since"] = since
-            for key in ("task_id", "conversation_id", "rewind_id", "origin"):
+            for key in ("task_id", "conversation_id", "rewind_id", "origin", "routine_name"):
                 if arguments.get(key):
                     selector[key] = arguments[key]
             plan = rewind.build_plan(selector)
@@ -4342,6 +4491,7 @@ def build_rewind_tools() -> List[NativeTool]:
         _s2_tool("plan_rewind", "Plans putting back many of ARK's changes at once (only from the user's own words).",
                  {"scope": {"type": "string"}, "since": {"type": "string"}, "task_id": {"type": "string"},
                   "conversation_id": {"type": "string"}, "rewind_id": {"type": "string"},
+                  "routine_name": {"type": "string", "maxLength": 30},
                   "origin": {"type": "string"}}, ["scope"],
                  Capabilities.ASSISTANT_UNDO, RiskLevel.LOW, plan_handler),
         _s2_tool("run_rewind", "Runs a rewind plan the user confirmed on screen.",
@@ -4373,7 +4523,10 @@ def build_plan_approval_tools() -> List[NativeTool]:
              "rehearsal": {"type": "object"},
              # B4: the validator flagged genuine ambiguity; the card offers "show another way"
              "another_way": {"type": "array", "items": {"type": "string"}},
-             "branch": {"type": "string"}, "branch_note": {"type": "string"}}
+             "branch": {"type": "string"}, "branch_note": {"type": "string"},
+             # Demo Part 4: the personalised setup this plan was built from, and the steps it left out
+             "setup": {"type": "string"}, "setup_skipped": {"type": "array", "items": {"type": "string"}},
+             "automation": {"type": "object"}}
     req = ["steps", "digest"]
 
     def choose_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -4545,6 +4698,10 @@ def register_default_tools(registry: ToolRegistry, overwrite: bool = True) -> No
         registry.register(build_media_next_tool(), overwrite=overwrite)
         registry.register(build_media_prev_tool(), overwrite=overwrite)
         registry.register(build_launch_known_application_tool(), overwrite=overwrite)
+        # Demo voice, Part 2: quick commands (fixed-template links, Gmail draft, media session)
+        registry.register(build_open_link_tool(), overwrite=overwrite)
+        registry.register(build_compose_email_tool(), overwrite=overwrite)
+        registry.register(build_media_control_tool(), overwrite=overwrite)
 
         # Clipboard: Windows-only (win32clipboard) AND opt-in, each
         # direction gated by its OWN flag (read is HIGH risk/confidentiality,

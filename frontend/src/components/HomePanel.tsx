@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { VoiceOrb } from './VoiceOrb';
 import { VoiceState } from '../hooks/useJarvisVoice';
-import { USER_NAME } from '../config/assistantConfig';
+import { storedUserName } from './IntroSequence';
 import { PlanItem } from '../hooks/useTodaysPlan';
 import { TodaysPlanCard } from './TodaysPlanCard';
 import { BriefMeCard } from './BriefMeCard';
@@ -58,7 +58,7 @@ export const HomePanel: React.FC<HomePanelProps> = ({
     <div className="home-panel">
       <div className="home-hero">
         <VoiceOrb state={voiceState} />
-        <h2 className="home-greeting">{greeting}, {USER_NAME}</h2>
+        <h2 className="home-greeting">{storedUserName() ? `${greeting}, ${storedUserName()}` : greeting}</h2>
         <div className="home-datetime">
           <span>{dateStr}</span>
           <span className="home-clock">{timeStr}</span>

@@ -361,7 +361,9 @@ def detect_irreversible(rows, deadline) -> Dict[str, Any]:
         kind = c.get("kind")
         if kind in ("close", "unpreviewable") or c.get("irreversible"):
             what = str(r.get("summary") or r.get("tool") or "this step").rstrip(".")
-            items.append({"step": n, "kind": "no_inverse", "text": f"Step {n} ({what}) can't be undone."})
+            text = (f"Step {n} {c['irreversible_text']}." if isinstance(c.get("irreversible_text"), str)
+                    else f"Step {n} ({what}) can't be undone.")
+            items.append({"step": n, "kind": "no_inverse", "text": text})
             continue
         if kind == "recycle" and isinstance(c.get("path"), str):
             path = c["path"]

@@ -1,0 +1,161 @@
+{
+ "llm_calls": 5,
+ "budget": 10,
+ "goal": "clean up the test folder and show me two options",
+ "plan": {
+  "25": 5
+ },
+ "tiers": [
+  "STRONG"
+ ],
+ "both_valid": 5,
+ "one_valid": 0,
+ "none_valid": 0,
+ "results": [
+  {
+   "files": 25,
+   "run": 1,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    31,
+    30
+   ],
+   "differences": 5,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "replies": [
+    "reply"
+   ],
+   "retried": false,
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type",
+    "Organise by project and clean temp files"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 2,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    31,
+    31
+   ],
+   "differences": 4,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "replies": [
+    "reply"
+   ],
+   "retried": false,
+   "actions_differ": true,
+   "summaries": [
+    "Organise by file type",
+    "Organise by purpose / naming convention"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 3,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    28,
+    28
+   ],
+   "differences": 3,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "replies": [
+    "reply"
+   ],
+   "retried": false,
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type",
+    "Organise by purpose (images, invoices, reports, notes)"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 4,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    28,
+    31
+   ],
+   "differences": 5,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "replies": [
+    "reply"
+   ],
+   "retried": false,
+   "actions_differ": true,
+   "summaries": [
+    "Sort by file type, recycle temporary files",
+    "Organise by purpose/name patterns, recycle temp files"
+   ],
+   "folder_unchanged": true
+  },
+  {
+   "files": 25,
+   "run": 5,
+   "valid": 2,
+   "verdict": "both valid",
+   "intents_differ": true,
+   "expanded": [
+    true,
+    true
+   ],
+   "steps": [
+    28,
+    28
+   ],
+   "differences": 4,
+   "card": "branches",
+   "llm_calls": 1,
+   "failures": [],
+   "replies": [
+    "reply"
+   ],
+   "retried": false,
+   "actions_differ": true,
+   "summaries": [
+    "Organise by file type",
+    "Organise by project/purpose"
+   ],
+   "folder_unchanged": true
+  }
+ ]
+}

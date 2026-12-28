@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RunDone, rewindRequest, summariseRun } from './utils/runSummary';
 import { ChatMessage, HistoryTurn, TraceEvent, EvidenceItem } from './types/chat';
 import { ChatWindow } from './components/ChatWindow';
 import { ChatInput } from './components/ChatInput';
@@ -21,20 +22,30 @@ import {
   approveSelection,
   denyRequest,
   resumeTask,
+  getRunProgress,
+  progressLine,
   cancelTask,
   killSwitch,
   stopSpeaking,
+  getWaitingAutomationCards,
+  getAgentTask,
+  looksLikeAutomation,
 } from './services/api';
 import { translateAgentEvent } from './utils/translateAgentEvent';
 import { PlanSelection } from './types/approval';
 import { mapAgentResultToEvidence } from './utils/mapAgentResultToEvidence';
 import { AppSettingsWindow } from './components/settings/AppSettingsWindow';
 import { FirstRunWizard } from './components/settings/FirstRunWizard';
-import { AppSettings, getAppSettings } from './services/settingsApi';
+import { AppSettings, getAppSettings, draftAutomation } from './services/settingsApi';
 import { ActivityLogPanel } from './components/ActivityLogPanel';
 import { KillSwitchButton } from './components/KillSwitchButton';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PendingApprovalsPanel } from './components/PendingApprovalsPanel';
+import { INTRO_SEEN_KEY, IntroSequence } from './components/IntroSequence';
+import { ThemeButton } from './components/ThemeButton';
+import { adoptSavedDisplay, useDisplay } from './display';
+import { Snow, useSnowAllowed } from './components/Snow';
+import { Snowman } from './components/Snowman';
 import { friendlyErrorMessage, friendlyErrorMessageWithHint } from './utils/friendlyError';
 
 const ONBOARDING_SEEN_KEY = 'ark_onboarding_seen_v1';
@@ -72,6 +83,11 @@ function formatAgentTaskOutput(output: any, finalAnswerFallback?: string | null)
     if (typeof output.answer === 'string') {
       return output.chosen_file ? `${output.answer}\n\n(from: ${output.chosen_file})` : output.answer;
     }
+    // A file that was read: show its text as a quote, not as raw JSON (display only).
+    if (typeof output.path === 'string' && typeof output.text === 'string') {
+      const name = output.path.split(/[\\/]/).pop();
+      return `Here is what ${name} says (shown as text only):\n\n\u201c${output.text.trim()}\u201d`;
+    }
     try {
       return JSON.stringify(output, null, 2);
     } catch {
@@ -85,7 +101,7 @@ function formatAgentTaskOutput(output: any, finalAnswerFallback?: string | null)
 function settleAgentTask(
   task: any,
   opts: { viaHumanDeny?: boolean } = {}
-): { content: string; isError: boolean; confidence: number | null; evidence: EvidenceItem[] } {
+): { content: string; isError: boolean; confidence: number | null; evidence: EvidenceItem[]; runDone?: RunDone | null } {
   if (opts.viaHumanDeny) {
     return { content: 'Denied -- I stopped before doing that.', isError: false, confidence: null, evidence: [] };
   }
@@ -103,6 +119,9 @@ function settleAgentTask(
     // launch_application that carries neither yields {confidence: null,
     // evidence: []}, which those components already render as nothing.
     const { confidence, evidence } = mapAgentResultToEvidence(output);
+    // Demo review: a run that changed things says what it did, from its real step results.
+    const runDone = summariseRun(task.task_id, observations);
+    if (runDone) return { content: '', isError: false, confidence: null, evidence: [], runDone };
     return { content: formatAgentTaskOutput(output, task.result?.final_answer), isError: false, confidence, evidence };
   }
   return {
@@ -116,6 +135,8 @@ function settleAgentTask(
 export const App: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const { snow: snowSetting } = useDisplay();
+  const snowAllowed = useSnowAllowed(snowSetting);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [showHome, setShowHome] = useState(true);
@@ -143,11 +164,26 @@ export const App: React.FC = () => {
 
   // P2: "#settings" opens the Settings window (tray -> Settings).
   const [showSettings, setShowSettings] = useState(() => typeof window !== 'undefined' && window.location.hash === '#settings');
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  // Demo voice, Part 3: the intro on first launch only (or ?intro=1 from demo_start --intro; "Replay intro" in Settings)
+  const [showIntro, setShowIntro] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('intro') === '1' || window.localStorage.getItem(INTRO_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const replay = () => { setShowSettings(false); setShowIntro(true); };
+    window.addEventListener('ark:replay-intro', replay);
+    return () => window.removeEventListener('ark:replay-intro', replay);
+  }, []);
   // P2 first-run wizard: shown until the user finishes it (or on "#setup").
   const [wizard, setWizard] = useState<AppSettings | null>(null);
   useEffect(() => {
     getAppSettings()
       .then((s) => {
+        adoptSavedDisplay(s.display);
         if (!s.first_run_complete || window.location.hash === '#setup') setWizard(s);
       })
       .catch(() => {
@@ -318,7 +354,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    const { content, isError, confidence, evidence } = settleAgentTask(task, opts);
+    const { content, isError, confidence, evidence, runDone } = settleAgentTask(task, opts);
     setMessages((prev) =>
       prev.map((m) =>
         m.id === messageId
@@ -328,6 +364,7 @@ export const App: React.FC = () => {
               isError,
               confidence,
               evidence,
+              runDone: runDone || null,
               isStreaming: false,
               agentTask: m.agentTask
                 ? { ...m.agentTask, isTerminal: true, pendingApproval: null }
@@ -364,6 +401,32 @@ export const App: React.FC = () => {
     activeStreamsRef.current[messageId] = unsubscribe;
   };
 
+  // While an approved plan runs, show which step it is on ("Step 12 of 43 -- ...").
+  const resumeWithProgress = async (messageId: string, taskId: string, approvalId: string) => {
+    let live = true;
+    const tick = async () => {
+      while (live) {
+        const line = progressLine(await getRunProgress(taskId));
+        if (line && live) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId && m.agentTask && !m.agentTask.isTerminal
+                ? { ...m, agentTask: { ...m.agentTask, statusLine: line } }
+                : m
+            )
+          );
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    };
+    void tick();
+    try {
+      return await resumeTask(taskId, approvalId);
+    } finally {
+      live = false;
+    }
+  };
+
   const handleInlineApprove = async (
     messageId: string,
     approvalId: string,
@@ -375,7 +438,7 @@ export const App: React.FC = () => {
       // otherwise show the new card (a prediction changed) and wait.
       const out = await approveSelection(approvalId, selection, reason);
       if (out.approved) {
-        applyAgentOutcome(messageId, await resumeTask(out.task_id, out.approval_id));
+        applyAgentOutcome(messageId, await resumeWithProgress(messageId, out.task_id, out.approval_id));
       } else {
         applyAgentOutcome(messageId, {
           status: 'waiting_for_approval',
@@ -386,7 +449,7 @@ export const App: React.FC = () => {
       return;
     }
     const approveResp = await approveRequest(approvalId, reason);
-    const resumed = await resumeTask(approveResp.task_id, approvalId);
+    const resumed = await resumeWithProgress(messageId, approveResp.task_id, approvalId);
     applyAgentOutcome(messageId, resumed);
   };
 
@@ -519,7 +582,11 @@ export const App: React.FC = () => {
     applyAgentOutcome(messageId, task);
   };
 
-  const handleSendMessage = (text: string, file?: File | null, opts: { isVoice?: boolean } = {}): string => {
+  const handleSendMessage = (
+    text: string,
+    file?: File | null,
+    opts: { isVoice?: boolean; agent?: boolean; shown?: string } = {}
+  ): string => {
     setGlobalError(null);
     setShowHome(false);
 
@@ -527,7 +594,7 @@ export const App: React.FC = () => {
     const userMsg: ChatMessage = {
       id: userMessageId,
       role: 'user',
-      content: file ? `${text ? text + ' ' : ''}[Attached: ${file.name}]` : text,
+      content: opts.shown || (file ? `${text ? text + ' ' : ''}[Attached: ${file.name}]` : text),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -556,7 +623,7 @@ export const App: React.FC = () => {
     setMessages((prev) => [...prev, userMsg, initialAssistantMsg]);
     setIsLoading(true);
 
-    runSendFlow(text, file, assistantMsgId, historyTurns);
+    runSendFlow(text, file, assistantMsgId, historyTurns, !!opts.agent);
     return assistantMsgId;
   };
 
@@ -564,13 +631,34 @@ export const App: React.FC = () => {
     text: string,
     file: File | null | undefined,
     assistantMsgId: string,
-    historyTurns: HistoryTurn[]
+    historyTurns: HistoryTurn[],
+    forceAgent = false
   ) => {
 
     // Backend, live-tool-registry-based decision -- see app.intent_router.
     // Preserves the old behavior for attachments exactly: has_attachment
     // deterministically routes to "chat" there, no LLM call spent on it.
-    const route = await routeIntent(text, !!file);
+    // A button that asks for an agent action (demo review: "Rewind this")
+    // goes straight to the agent: no model call decides it.
+    // Demo automation: "whenever a PDF lands in Downloads, move it to Documents/PDFs" is shown back
+    // as a draft card (parsed in code; the model only for unclear wording). Saving is a click.
+    if (!file && !forceAgent && looksLikeAutomation(text)) {
+      try {
+        const draft = await draftAutomation(text);
+        if (draft.draft) {
+          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId
+            ? { ...m, content: "Here's the automation I understood. Check it, change anything, and click Save. Nothing is saved until you do.",
+                automationDraft: draft, isStreaming: false }
+            : m)));
+          setIsLoading(false);
+          return;
+        }
+      } catch {
+        // not an automation (or the draft check is unavailable): the normal path below
+      }
+    }
+
+    const route = forceAgent ? 'agent' : await routeIntent(text, !!file);
 
     if (route === 'agent') {
       setMessages((prev) =>
@@ -590,6 +678,45 @@ export const App: React.FC = () => {
 
     await runOrchestratorChat(text, assistantMsgId, historyTurns, file);
   };
+
+  // Demo automation: a card an automation prepared appears in the chat with its reason;
+  // it waits for the same approval as any other card (an automation never approves itself).
+  const shownAutomationCardsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let alive = true;
+    const look = async () => {
+      try {
+        const cards = await getWaitingAutomationCards();
+        for (const card of cards) {
+          if (!alive || card.status !== 'waiting' || shownAutomationCardsRef.current.has(card.task_id)) continue;
+          // the task may still be planning: look again next time until its card is ready
+          const task = await getAgentTask(card.task_id);
+          if (task.status !== 'waiting_for_approval' || shownAutomationCardsRef.current.has(card.task_id)) continue;
+          shownAutomationCardsRef.current.add(card.task_id);
+          const messageId = `auto_${card.task_id}`;
+          setShowHome(false);
+          setMessages((prev) => [...prev, {
+            id: messageId, role: 'assistant', content: '', isStreaming: false,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            agentTask: { taskId: card.task_id, statusLine: card.reason, isTerminal: false, pendingApproval: null },
+          }]);
+          startAgentEventStream(card.task_id, messageId);
+          applyAgentOutcome(messageId, task);
+        }
+      } catch {
+        // backend not reachable right now: look again shortly
+      }
+    };
+    look();
+    const timer = setInterval(look, 3000);
+    const ark = (window as any).ark;
+    const off = ark?.onOpenAutomationCard?.((p: { task_id: string }) => {
+      setShowHome(false);
+      setTimeout(() => document.querySelector(`[data-task-id="${CSS.escape(p.task_id)}"]`)?.scrollIntoView({ block: 'center' }), 300);
+    });
+    return () => { alive = false; clearInterval(timer); if (typeof off === 'function') off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleClear = () => {
     Object.values(activeStreamsRef.current).forEach((unsubscribe) => unsubscribe());
@@ -614,8 +741,16 @@ export const App: React.FC = () => {
       timestamp: m.timestamp,
     }));
 
+  // Snow (Settings > General): only on the home / empty chat screen, never while a task
+  // runs or a panel is open, and behind everything (it never covers a card or a click).
+  const taskRunning = isLoading || messages.some((m) => m.agentTask && !m.agentTask.isTerminal);
+  const snowActive = snowAllowed && (showHome || messages.length === 0) && !taskRunning
+    && !showSettings && !showActivityLog && !wizard && !showIntro;
+
   return (
     <div className="ark-app-layout">
+      <Snow active={snowActive} />
+      {snowActive && showHome && <Snowman />}
       <header className="ark-header">
         <div className="header-content">
           <div className="brand-group">
@@ -656,6 +791,7 @@ export const App: React.FC = () => {
             <button type="button" className="home-btn" onClick={() => setShowActivityLog(true)}>
               📋 Activity
             </button>
+            <ThemeButton />
             <button type="button" className="home-btn" onClick={() => setShowSettings(true)}>
               ⚙ Settings
             </button>
@@ -664,14 +800,23 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {showSettings && <AppSettingsWindow onClose={() => setShowSettings(false)} />}
+      {showSettings && <AppSettingsWindow initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsTab(undefined); }} />}
+      {showIntro && (
+        <IntroSequence
+          onClose={() => { setShowIntro(false); setShowOnboarding(false); }}
+          onCreateSetup={() => { setSettingsTab('Setups'); setShowSettings(true); }}
+        />
+      )}
       {wizard && <FirstRunWizard initial={wizard} onDone={() => setWizard(null)} />}
       {showActivityLog && <ActivityLogPanel onClose={() => setShowActivityLog(false)} />}
-      {showOnboarding && !wizard && <OnboardingModal onDismiss={dismissOnboarding} />}
+      {showOnboarding && !wizard && !showIntro && <OnboardingModal onDismiss={dismissOnboarding} />}
 
       <PendingApprovalsPanel
         excludeIds={messages
           .map((m) => m.agentTask?.pendingApproval?.approval_id)
+          .filter((id): id is string => Boolean(id))}
+        excludeTaskIds={messages
+          .map((m) => m.agentTask?.taskId)
           .filter((id): id is string => Boolean(id))}
       />
 
@@ -709,6 +854,8 @@ export const App: React.FC = () => {
             onApproveInline={handleInlineApprove}
             onDenyInline={handleInlineDeny}
             onRetry={handleRetryMessage}
+            onRewind={(taskId) => handleSendMessage(rewindRequest(taskId), null, { agent: true, shown: 'Rewind that run' })}
+            onResend={(text, shown) => handleSendMessage(text, null, { agent: true, shown })}
           />
         )}
       </main>

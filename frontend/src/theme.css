@@ -1,0 +1,297 @@
+/* Colour tokens. Every colour in index.css comes from here.
+ *
+ *   html[data-theme="dark"]   the default: warm off-white on charcoal
+ *   html[data-theme="black"]  the same, on true black
+ *   html[data-theme="navy"]   ARK's earlier look: the old palette, with the text colours
+ *                             that were under 4.5:1 lifted just enough to pass
+ *
+ * Meaning colours are used for one thing each: amber = warning, red = danger,
+ * green = success. Every one of them sits next to a word or icon that says the
+ * same thing, so nothing relies on colour alone.
+ * scripts/check_contrast.py checks every text/background pair below.
+ */
+
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  /* surfaces */
+  --bg: #0F1113;
+  --surface: #181B1F;
+  --surface-2: #22262B;
+  --surface-input: #22262B;
+  --surface-sunken: #131518;
+  --surface-deep: #0C0D0F;
+  --surface-hover: #2A2F35;
+  --surface-modal: #181B1F;
+  --surface-step: #22262B;
+  --surface-card-wash: rgba(24, 27, 31, 0.94);
+  --panel-wash: rgba(0, 0, 0, 0.18);
+  --chip-bg: #2A2F35;
+  --info-surface: #22262B;
+  --scrim: rgba(0, 0, 0, 0.66);
+  /* lines */
+  --border: #30353B;
+  --border-faint: #262A2F;
+  --border-soft: rgba(236, 234, 228, 0.14);
+  --border-soft-2: rgba(236, 234, 228, 0.24);
+  --wash-hover: rgba(236, 234, 228, 0.07);
+  /* text */
+  --text: #ECEAE4;
+  --text-2: #A9ADB3;
+  --text-muted: #969BA2;
+  --code-text: #D9D6CE;
+  --link: #ECEAE4;
+  /* brand accent: off-white, never blue */
+  --accent: #ECEAE4;
+  --accent-line: #5A6068;
+  --accent-tint: rgba(236, 234, 228, 0.07);
+  --accent-tint-2: rgba(236, 234, 228, 0.12);
+  --accent-line-soft: rgba(236, 234, 228, 0.28);
+  --accent-clear: rgba(236, 234, 228, 0);
+  --tab-active-bg: #ECEAE4;
+  --tab-active-text: #0F1113;
+  /* buttons */
+  --btn-primary-bg: #ECEAE4;
+  --btn-primary-text: #0F1113;
+  --btn-primary-hover: #FFFFFF;
+  --btn-approve-bg: #ECEAE4;
+  --btn-approve-text: #0F1113;
+  --btn-approve-hover: #FFFFFF;
+  --btn-deny-bg: #22262B;
+  --btn-deny-text: #ECEAE4;
+  --btn-deny-hover: #2A2F35;
+  --btn-deny-border: #3A4047;
+  --btn-go-bg: #ECEAE4;
+  --btn-go-text: #0F1113;
+  --btn-danger-bg: #8E2B24;
+  --btn-danger-text: #FBEAE8;
+  --bubble-you: #2A2F35;
+  --bubble-ark: #181B1F;
+  /* information (neutral: not a meaning colour) */
+  --info-bg: rgba(236, 234, 228, 0.07);
+  --info-line: rgba(236, 234, 228, 0.28);
+  --info-text: #DAD7CF;
+  --evidence-doc: #A9ADB3;
+  --evidence-web: #5A6068;
+  --neutral-bg: rgba(236, 234, 228, 0.08);
+  --neutral-text: #A9ADB3;
+  --muted-bg: rgba(150, 155, 162, 0.16);
+  --muted-line: rgba(150, 155, 162, 0.5);
+  /* success = green */
+  --success: #6CCB8A;
+  --success-text: #8ED9A6;
+  --success-bg: rgba(108, 203, 138, 0.13);
+  --success-line: rgba(108, 203, 138, 0.45);
+  --success-surface: #1A2B20;
+  /* warning = amber */
+  --warn: #E5B454;
+  --warn-text: #EBC274;
+  --warn-bg: rgba(229, 180, 84, 0.12);
+  --warn-line: rgba(229, 180, 84, 0.5);
+  --warn-surface: #2C2516;
+  /* danger = red */
+  --danger: #EE7B71;
+  --danger-text: #F3958C;
+  --danger-text-soft: #F6D5D1;
+  --danger-bg: rgba(238, 123, 113, 0.13);
+  --danger-line: rgba(238, 123, 113, 0.5);
+  --danger-surface: #2E1B1A;
+  --on-danger: #1A0E0D;
+  --danger-solid: #EE7B71;
+  --error-bg: #2E1B1A;
+  --error-text: #F3958C;
+  /* risk labels: low is plain, medium a warning, high and critical danger */
+  --risk-low-text: #C9C6BF;
+  --risk-low-bg: rgba(236, 234, 228, 0.08);
+  --risk-low-line: rgba(236, 234, 228, 0.35);
+  --risk-high-text: #F3958C;
+  --risk-high-bg: rgba(238, 123, 113, 0.13);
+  --risk-high-line: rgba(238, 123, 113, 0.55);
+  /* voice orb (its state is also written underneath it) */
+  --orb-a: #ECEAE4;
+  --orb-b: #8A9098;
+  --orb-glow: rgba(236, 234, 228, 0.45);
+  --orb-ring: rgba(236, 234, 228, 0.3);
+  --orb-listen-a: #FFFFFF;
+  --orb-listen-b: #ECEAE4;
+  --orb-listen-glow: rgba(236, 234, 228, 0.8);
+  --orb-busy-a: #C9C6BF;
+  --orb-busy-b: #6E747C;
+  --orb-busy-glow: rgba(201, 198, 191, 0.55);
+  --orb-think-a: #A9ADB3;
+  --orb-think-b: #4B5158;
+  --orb-think-glow: rgba(169, 173, 179, 0.55);
+  --orb-speak-a: #FFFFFF;
+  --orb-speak-b: #BDB9B0;
+  --orb-speak-glow: rgba(236, 234, 228, 0.7);
+  --orb-speak-ring: rgba(236, 234, 228, 0.4);
+  /* intro */
+  --intro-bg-1: #1C1F23;
+  --intro-bg-2: #111315;
+  --intro-bg-3: #0A0B0C;
+  --tile-a: #6E747C;
+  --tile-b: #8A9098;
+  --tile-c: #A9ADB3;
+  --tile-d: #C9C6BF;
+  --tile-e: #4B5158;
+  --tile-fold: rgba(15, 17, 19, 0.9);
+  /* snow */
+  --snow: rgba(236, 234, 228, 0.75);
+  /* snowman (neutral only: amber, red and green stay for status) */
+  --snowman-body: #E4E2DC;
+  --snowman-shade: #B9B7B1;
+  --snowman-detail: #2A2E33;
+  --snowman-stick: #8D8F93;
+  --snowman-scarf: #5B616A;
+  --snowman-puddle: rgba(236, 234, 228, 0.28);
+}
+
+html[data-theme="black"] {
+  --bg: #000000;
+  --surface: #0C0D0F;
+  --surface-2: #17191C;
+  --surface-input: #17191C;
+  --surface-sunken: #08090A;
+  --surface-deep: #000000;
+  --surface-hover: #1F2226;
+  --surface-modal: #0C0D0F;
+  --surface-step: #17191C;
+  --surface-card-wash: rgba(12, 13, 15, 0.95);
+  --panel-wash: rgba(255, 255, 255, 0.02);
+  --chip-bg: #1F2226;
+  --info-surface: #17191C;
+  --scrim: rgba(0, 0, 0, 0.75);
+  --border: #2A2E33;
+  --border-faint: #1C1F22;
+  --bubble-you: #1F2226;
+  --bubble-ark: #0C0D0F;
+  --btn-deny-bg: #17191C;
+  --btn-deny-hover: #1F2226;
+  --success-surface: #0F1D14;
+  --warn-surface: #1F1A0E;
+  --danger-surface: #221110;
+  --error-bg: #221110;
+  --intro-bg-1: #111214;
+  --intro-bg-2: #060607;
+  --intro-bg-3: #000000;
+  --tile-fold: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme="navy"] {
+  --bg: #0A1128;
+  --surface: #001F54;
+  --surface-2: #034078;
+  --surface-input: #0B1B3D;
+  --surface-sunken: #08152B;
+  --surface-deep: #040A17;
+  --surface-hover: #142A4D;
+  --surface-modal: #0D1426;
+  --surface-step: #13203B;
+  --surface-card-wash: rgba(10, 25, 47, 0.85);
+  --panel-wash: rgba(15, 23, 42, 0.45);
+  --chip-bg: #1B4F72;
+  --info-surface: #1D2B4A;
+  --scrim: rgba(5, 10, 25, 0.72);
+  --border: #1B4F72;
+  --border-faint: #13203B;
+  --border-soft: rgba(148, 163, 184, 0.35);
+  --border-soft-2: rgba(148, 163, 184, 0.5);
+  --wash-hover: rgba(148, 163, 184, 0.15);
+  --text: #F0F4F8;
+  --text-2: #A6C0D9;
+  --text-muted: #B3BECA;
+  --code-text: #A9DFBF;
+  --link: #93C5FD;
+  --accent: #6AD4EA;
+  --accent-line: #2E86C1;
+  --accent-tint: rgba(72, 202, 228, 0.1);
+  --accent-tint-2: rgba(72, 202, 228, 0.15);
+  --accent-line-soft: rgba(72, 202, 228, 0.35);
+  --accent-clear: rgba(127, 211, 255, 0);
+  --tab-active-bg: #1B4F72;
+  --tab-active-text: #FFFFFF;
+  --btn-primary-bg: #2A7AB0;
+  --btn-primary-text: #FFFFFF;
+  --btn-primary-hover: #2471A3;
+  --btn-approve-bg: #1E8449;
+  --btn-approve-text: #FFFFFF;
+  --btn-approve-hover: #196F3D;
+  --btn-deny-bg: #C0392B;
+  --btn-deny-text: #FFFFFF;
+  --btn-deny-hover: #A93226;
+  --btn-deny-border: transparent;
+  --btn-go-bg: #1E7B4A;
+  --btn-go-text: #FFFFFF;
+  --btn-danger-bg: #7B1E1E;
+  --btn-danger-text: #FFFFFF;
+  --bubble-you: #1B4F72;
+  --bubble-ark: #112233;
+  --info-bg: rgba(56, 189, 248, 0.12);
+  --info-line: rgba(56, 189, 248, 0.35);
+  --info-text: #7DD3FC;
+  --evidence-doc: #16A085;
+  --evidence-web: #2980B9;
+  --neutral-bg: rgba(155, 89, 182, 0.25);
+  --neutral-text: #D1B2DD;
+  --muted-bg: rgba(108, 122, 137, 0.25);
+  --muted-line: rgba(108, 122, 137, 0.5);
+  --success: #4DD486;
+  --success-text: #7DDB95;
+  --success-bg: rgba(46, 204, 113, 0.15);
+  --success-line: rgba(46, 204, 113, 0.4);
+  --success-surface: #12391F;
+  --warn: #F5AF3F;
+  --warn-text: #F5C26B;
+  --warn-bg: rgba(243, 156, 18, 0.15);
+  --warn-line: rgba(243, 156, 18, 0.5);
+  --warn-surface: #3D2A08;
+  --danger: #E74C3C;
+  --danger-text: #FFA4A4;
+  --danger-text-soft: #FFD6D6;
+  --danger-bg: rgba(231, 76, 60, 0.25);
+  --danger-line: #E74C3C;
+  --danger-surface: #4A1515;
+  --on-danger: #FFFFFF;
+  --danger-solid: #C0392B;
+  --error-bg: #4A1515;
+  --error-text: #FFA5A5;
+  --risk-low-text: #8FE3AA;
+  --risk-low-bg: rgba(46, 204, 113, 0.2);
+  --risk-low-line: #2ECC71;
+  --risk-high-text: #FFBE4D;
+  --risk-high-bg: rgba(230, 126, 34, 0.18);
+  --risk-high-line: #E67E22;
+  --orb-a: #48CAE4;
+  --orb-b: #2E86C1;
+  --orb-glow: rgba(72, 202, 228, 0.6);
+  --orb-ring: rgba(72, 202, 228, 0.35);
+  --orb-listen-a: #FFFFFF;
+  --orb-listen-b: #48CAE4;
+  --orb-listen-glow: rgba(72, 202, 228, 0.9);
+  --orb-busy-a: #FFE8B0;
+  --orb-busy-b: #F39C12;
+  --orb-busy-glow: rgba(243, 156, 18, 0.8);
+  --orb-think-a: #9BB8D4;
+  --orb-think-b: #2E86C1;
+  --orb-think-glow: rgba(46, 134, 193, 0.8);
+  --orb-speak-a: #BAF7D0;
+  --orb-speak-b: #2ECC71;
+  --orb-speak-glow: rgba(46, 204, 113, 0.85);
+  --orb-speak-ring: rgba(46, 204, 113, 0.4);
+  --intro-bg-1: #12305A;
+  --intro-bg-2: #0A1628;
+  --intro-bg-3: #060D19;
+  --tile-a: #4A8FE0;
+  --tile-b: #3FB67D;
+  --tile-c: #E2A33B;
+  --tile-d: #9A86E8;
+  --tile-e: #7D8A99;
+  --tile-fold: rgba(10, 22, 40, 0.9);
+  --snow: rgba(240, 244, 248, 0.75);
+  --snowman-body: #EEF2F7;
+  --snowman-shade: #B7C3D1;
+  --snowman-detail: #0A1128;
+  --snowman-stick: #8FA3B8;
+  --snowman-scarf: #3B5A80;
+  --snowman-puddle: rgba(240, 244, 248, 0.28);
+}

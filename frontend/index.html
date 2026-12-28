@@ -5,6 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ARK — Agentic Retrieval & Knowledge Engine</title>
+    <script>
+      // The theme is set before anything is drawn, so ARK never flashes the wrong one.
+      (function () {
+        var t = 'dark';
+        try { var s = localStorage.getItem('ark_theme'); if (s === 'black' || s === 'navy') t = s; } catch (e) {}
+        // Only the attribute: an inline colour here would outlive a later theme change.
+        // The stylesheet is render-blocking, and Electron paints the window in the
+        // saved theme's colour before the page loads (main.js shellTheme()).
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -42,7 +42,9 @@ export const SystemStatusCard: React.FC<SystemStatusCardProps> = ({ voiceOn }) =
         </div>
         <div className="status-row">
           <span className="status-row-label">Sandbox</span>
-          <span className="status-row-value status-row-value--path" title={info?.sandbox_dir}>{info?.sandbox_dir ?? '…'}</span>
+          <span className="status-row-value status-row-value--path" title={info?.sandbox_dir}>
+            {info?.sandbox_dir ? info.sandbox_dir.split(/[\\/]/).filter(Boolean).slice(-1)[0] : '…'}
+          </span>
         </div>
       </div>
     </div>

@@ -25,6 +25,22 @@ const { startStaticServer, STATIC_PORT } = require('./staticServer');
 const { WakeWordSupervisor } = require('./wakeWordSupervisor');
 const { watchAssistant } = require('./assistantPresence');
 
+// Shell pages (starting, error, "Start ARK first") in the saved theme. Looks only.
+const SHELL_THEMES = {
+  dark: { bg: '#0F1113', text: '#ECEAE4', muted: '#A9ADB3', accent: '#ECEAE4', btn: '#ECEAE4', btnText: '#0F1113' },
+  black: { bg: '#000000', text: '#ECEAE4', muted: '#A9ADB3', accent: '#ECEAE4', btn: '#ECEAE4', btnText: '#0F1113' },
+  navy: { bg: '#0d1426', text: '#e8edf7', muted: '#b9c3dd', accent: '#56e3ff', btn: '#1e7b4a', btnText: '#ffffff' },
+};
+function shellTheme() {
+  try {
+    const file = process.env.ARK_SETTINGS_FILE || path.join(require('os').homedir(), '.ark', 'settings.json');
+    const theme = ((JSON.parse(fs.readFileSync(file, 'utf8')) || {}).display || {}).theme;
+    return SHELL_THEMES[theme] || SHELL_THEMES.dark;
+  } catch {
+    return SHELL_THEMES.dark;
+  }
+}
+
 // Verification-only, gated behind ARK_SCREENSHOT_MODE=1 (never set by a
 // normal launch). Lets the real app grant itself a fake mic device so a
 // Listening-state screenshot can be captured without real hardware --
@@ -228,26 +244,28 @@ function toggleVisibility() {
 
 function showLoadingScreen() {
   if (!mainWindow) return;
+  const c = shellTheme();
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
   <style>
-    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:${c.bg}; color:${c.text}; height:100vh; display:flex; align-items:center; justify-content:center; }
     .box { text-align:center; }
-    .orb { width:56px; height:56px; margin:0 auto 16px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #56e3ff, #0d1426 70%); box-shadow:0 0 24px #56e3ff88; animation:pulse 1.6s ease-in-out infinite; }
+    .orb { width:56px; height:56px; margin:0 auto 16px; border-radius:50%; background:radial-gradient(circle at 35% 30%, ${c.accent}, ${c.bg} 70%); box-shadow:0 0 24px ${c.accent}88; animation:pulse 1.6s ease-in-out infinite; }
     @keyframes pulse { 0%,100% { transform:scale(1); opacity:0.85; } 50% { transform:scale(1.08); opacity:1; } }
-    p { font-size: 13px; color:#b9c3dd; }
+    p { font-size: 13px; color:${c.muted}; }
   </style></head><body><div class="box"><div class="orb"></div><p>Starting ARK backend...</p></div></body></html>`;
   mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
 function showErrorScreen(message) {
   if (!mainWindow) return;
+  const c = shellTheme();
   const safe = String(message).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
   <style>
-    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:${c.bg}; color:${c.text}; height:100vh; display:flex; align-items:center; justify-content:center; }
     .box { max-width: 420px; padding: 24px; text-align:center; }
-    h1 { font-size: 16px; color:#56e3ff; margin-bottom: 12px; }
-    p { font-size: 13px; line-height:1.5; color:#b9c3dd; }
+    h1 { font-size: 16px; color:${c.accent}; margin-bottom: 12px; }
+    p { font-size: 13px; line-height:1.5; color:${c.muted}; }
   </style></head><body><div class="box">
     <h1>ARK backend could not start</h1>
     <p>${safe}</p>
@@ -263,6 +281,7 @@ function createWindow() {
     alwaysOnTop: true,
     resizable: false,
     show: false,
+    backgroundColor: shellTheme().bg,   // no flash of another colour before the page paints
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -291,19 +310,24 @@ function loadConsoleUrl() {
   const backend = encodeURIComponent(`http://127.0.0.1:${backendPort}`);
   const hash = pendingPage ? `#${pendingPage}` : '';
   pendingPage = null;
-  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/?backend=${backend}${hash}`);
+  // Demo voice: `demo_start --intro` shows the intro on the first load of this run
+  const intro = process.env.ARK_FORCE_INTRO === '1' && !introShown ? '&intro=1' : '';
+  introShown = true;
+  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/?backend=${backend}${intro}${hash}`);
 }
+let introShown = false;
 
 function showStartArkScreen() {
   if (!mainWindow) return;
+  const c = shellTheme();
   const starting = startRequested;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>ARK</title>
   <style>
-    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:#0d1426; color:#e8edf7; height:100vh; display:flex; align-items:center; justify-content:center; }
+    body { margin:0; font-family: -apple-system, Segoe UI, sans-serif; background:${c.bg}; color:${c.text}; height:100vh; display:flex; align-items:center; justify-content:center; }
     .box { max-width: 380px; padding: 24px; text-align:center; }
-    h1 { font-size: 16px; color:#56e3ff; margin-bottom: 10px; }
-    p { font-size: 13px; line-height:1.5; color:#b9c3dd; }
-    a.btn { display:inline-block; margin-top:14px; padding:9px 18px; border-radius:6px; background:#1e7b4a; color:#fff; text-decoration:none; font-size:13px; }
+    h1 { font-size: 16px; color:${c.accent}; margin-bottom: 10px; }
+    p { font-size: 13px; line-height:1.5; color:${c.muted}; }
+    a.btn { display:inline-block; margin-top:14px; padding:9px 18px; border-radius:6px; background:${c.btn}; color:${c.btnText}; text-decoration:none; font-size:13px; }
   </style></head><body><div class="box">
     <h1>${starting ? 'Starting ARK...' : 'Start ARK first'}</h1>
     <p>${starting ? 'This window connects as soon as ARK is ready.' : 'This window shows the history and settings of ARK. It needs the ARK app (tray assistant and engine) to be running.'}</p>
@@ -517,6 +541,39 @@ async function pollDueReminders() {
   }
 }
 
+// ── demo automation: tick automations while ARK is open ─────────────────
+// Automations run only while ARK is open: this poll is their only clock (there is no
+// background service). A tick can only PREPARE a plan card; the card waits for a click.
+let automationPollTimer = null;
+const notifiedAutomationCards = new Set();
+
+async function pollAutomations() {
+  if (paused || !backendPort) return;
+  try {
+    const res = await fetch(`http://127.0.0.1:${backendPort}/api/v1/agent/automations/tick`, { method: 'POST' });
+    if (!res.ok) return;
+    const out = await res.json();
+    for (const card of out.waiting || []) {
+      if (!card.task_id || notifiedAutomationCards.has(card.task_id) || card.status !== 'waiting') continue;
+      notifiedAutomationCards.add(card.task_id);
+      if (!Notification.isSupported()) continue;
+      // Fixed wording built from the automation's own (validated) name and a count --
+      // never a file name.
+      const n = new Notification({ title: 'ARK automation', body: `${card.reason} A plan card is waiting for you.` });
+      n.on('click', () => {
+        if (!mainWindow) return;
+        setConsoleMode();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send('ark:open-automation-card', { task_id: card.task_id });
+      });
+      n.show();
+    }
+  } catch {
+    // backend starting or stopped: try again next tick
+  }
+}
+
 app.whenReady().then(async () => {
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
@@ -601,6 +658,7 @@ app.whenReady().then(async () => {
 
   approvalPollTimer = setInterval(pollApprovals, 3000);
   reminderPollTimer = setInterval(pollDueReminders, 3000);
+  automationPollTimer = setInterval(pollAutomations, 3000);
 });
 
 app.on('window-all-closed', () => {
@@ -613,6 +671,7 @@ app.on('before-quit', () => {
   globalShortcut.unregisterAll();
   if (approvalPollTimer) clearInterval(approvalPollTimer);
   if (reminderPollTimer) clearInterval(reminderPollTimer);
+  if (automationPollTimer) clearInterval(automationPollTimer);
   if (backendWatchTimer) clearInterval(backendWatchTimer);
   if (parentWatchTimer) clearInterval(parentWatchTimer);
   if (wakeWordSupervisor) wakeWordSupervisor.stop();

@@ -25,7 +25,7 @@ export async function sendChatMessage(
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     return response.json();
@@ -46,7 +46,7 @@ export async function sendChatMessage(
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+    throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
   }
 
   return response.json();
@@ -63,32 +63,32 @@ export async function streamChatMessage(
   signal?: AbortSignal
 ): Promise<void> {
   try {
+    let response: Response;
     if (file) {
-      const resp = await sendChatMessage(message, history, file);
-      if (resp.trace && resp.trace.length > 0) {
-        resp.trace.forEach((t) => onProgress(t));
-      }
-      onComplete(resp);
-      return;
+      // Demo review: an attached file streams its real stages too (reading, retrieval, answer, checks).
+      const form = new FormData();
+      form.append('message', message);
+      form.append('conversation_history', JSON.stringify(history));
+      form.append('file', file);
+      response = await fetch(`${API_BASE_URL}/api/v1/chat/upload/stream`, { method: 'POST', body: form, signal });
+    } else {
+      const payload: ChatApiRequest = {
+        message,
+        conversation_history: history,
+      };
+      response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
     }
-
-    const payload: ChatApiRequest = {
-      message,
-      conversation_history: history,
-    };
-
-    const response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal,
-    });
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error((typeof errData.detail === "string" ? errData.detail : "") || errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     if (!response.body) {
@@ -681,4 +681,40 @@ export function streamAgentEvents(
   })();
 
   return () => controller.abort();
+}
+
+// Demo automation: the cards automations have prepared and that wait for the user.
+export interface WaitingAutomationCard { id: string; name: string; task_id: string; reason: string; status: string; files: number }
+export async function getWaitingAutomationCards(): Promise<WaitingAutomationCard[]> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/automations/waiting`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()).waiting || [];
+}
+export async function getAgentTask(taskId: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+export interface RunProgress { step?: number; total?: number; action?: string }
+
+// Which step of an approved plan is running now (display only).
+export async function getRunProgress(taskId: string): Promise<RunProgress> {
+  try {
+    const r = await fetch(`${API_BASE_URL}/api/v1/agent/tasks/${encodeURIComponent(taskId)}/progress`);
+    return r.ok ? await r.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export function progressLine(p: RunProgress): string | null {
+  if (!p.step || !p.total) return null;
+  const action = (p.action || '').trim();
+  return `Step ${Math.min(p.step, p.total)} of ${p.total}${action ? ' -- ' + action : ''}`;
+}
+
+// The same check the server's draft endpoint makes first (app.automations.looks_like_automation).
+export function looksLikeAutomation(text: string): boolean {
+  return /^(?:whenever|when a|when an|when new|each time|every time|every|each|at \d)|\bautomatic(?:ally)?\b/i.test((text || '').trim());
 }

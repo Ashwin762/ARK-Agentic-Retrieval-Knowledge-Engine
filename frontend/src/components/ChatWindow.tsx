@@ -10,6 +10,8 @@ interface ChatWindowProps {
   onApproveInline?: (messageId: string, approvalId: string, reason?: string, selection?: PlanSelection) => Promise<void>;
   onDenyInline?: (messageId: string, approvalId: string, reason?: string) => Promise<void>;
   onRetry?: (messageId: string) => void;
+  onRewind?: (taskId: string) => void;
+  onResend?: (text: string, shown: string) => void;
 }
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -19,6 +21,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onApproveInline,
   onDenyInline,
   onRetry,
+  onRewind,
+  onResend,
 }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +68,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               onApproveInline={onApproveInline}
               onDenyInline={onDenyInline}
               onRetry={onRetry}
+              onRewind={onRewind}
+              onResend={onResend}
             />
           ))}
 

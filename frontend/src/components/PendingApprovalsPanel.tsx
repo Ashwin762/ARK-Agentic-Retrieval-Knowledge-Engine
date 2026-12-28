@@ -13,10 +13,13 @@ import { ApprovalCard } from './ApprovalCard';
 
 interface PendingApprovalsPanelProps {
   excludeIds: string[];
+  /** Tasks this chat already shows: their approvals appear inline (and a card the
+   * chat just answered or replaced may still be "pending" until the next poll). */
+  excludeTaskIds?: string[];
   pollMs?: number;
 }
 
-export const PendingApprovalsPanel: React.FC<PendingApprovalsPanelProps> = ({ excludeIds, pollMs = 3000 }) => {
+export const PendingApprovalsPanel: React.FC<PendingApprovalsPanelProps> = ({ excludeIds, excludeTaskIds = [], pollMs = 3000 }) => {
   const [pending, setPending] = useState<ApprovalRequestInfo[]>([]);
 
   useEffect(() => {
@@ -37,7 +40,7 @@ export const PendingApprovalsPanel: React.FC<PendingApprovalsPanelProps> = ({ ex
     };
   }, [pollMs]);
 
-  const visible = pending.filter((a) => !excludeIds.includes(a.approval_id));
+  const visible = pending.filter((a) => !excludeIds.includes(a.approval_id) && !excludeTaskIds.includes(a.task_id));
   if (visible.length === 0) return null;
 
   const drop = (approvalId: string) => setPending((prev) => prev.filter((a) => a.approval_id !== approvalId));

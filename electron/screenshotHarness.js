@@ -380,7 +380,38 @@ async function runB4(win, { setConsoleMode }) {
   console.log('[screenshot] SCREENSHOTS_DONE');
 }
 
+// Demo dark: ARK_DEMO_THEME=dark|black|navy shows the b1-b4 and cards sets in
+// that theme; the window's stored choice is put back afterwards, and
+// ARK_DEMO_QUIT=1 closes the app once the set is done.
+async function inTheme(win, fn) {
+  const t = process.env.ARK_DEMO_THEME;
+  let before;
+  if (t) {
+    await waitForCondition(win, '!!document.documentElement', 5000);
+    before = await win.webContents.executeJavaScript(`localStorage.getItem('ark_theme')`);
+    await win.webContents.executeJavaScript(`(function(){ localStorage.setItem('ark_theme', ${JSON.stringify(t)});
+      document.documentElement.setAttribute('data-theme', ${JSON.stringify(t)}); window.dispatchEvent(new Event('ark:display')); })()`);
+    console.log('[screenshot] theme ' + t);
+  }
+  try { await fn(); } finally {
+    if (t) {
+      await win.webContents.executeJavaScript(`(function(b){ if (b === null) localStorage.removeItem('ark_theme');
+        else localStorage.setItem('ark_theme', b); })(${JSON.stringify(before === undefined ? null : before)})`).catch(() => {});
+    }
+    if (process.env.ARK_DEMO_QUIT === '1') setTimeout(() => require('electron').app.quit(), 500);
+  }
+}
+
 async function run(win, { setBarMode, setConsoleMode, tray }) {
+  if (process.env.ARK_SCREENSHOT_SET === 'demo') {
+    await require('./demoHarness').run(win, { setBarMode, setConsoleMode });
+    return;
+  }
+  if (['b1', 'b2', 'b3', 'b4', 'cards'].includes(process.env.ARK_SCREENSHOT_SET) && !run.themed) {
+    run.themed = true;
+    await inTheme(win, () => run(win, { setBarMode, setConsoleMode, tray }));
+    return;
+  }
   if (process.env.ARK_SCREENSHOT_SET === 'b4') {
     try { await runB4(win, { setConsoleMode }); } catch (e) { console.error('[screenshot] b4 failed:', e); }
     return;

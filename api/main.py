@@ -492,6 +492,15 @@ def chat_endpoint(request: ChatRequest, _rate_limit=Depends(enforce_task_submiss
         return ChatResponse(**result)
     except Exception as e:
         logger.exception(f"Error executing chat request: {e}")
+        from app import model_errors
+        friendly = model_errors.friendly(e)
+        if friendly:
+            return JSONResponse(
+                status_code=503,
+                content={"success": False, "message": friendly, "category": None, "confidence": None,
+                         "metadata": {}, "trace": [], "error": friendly,
+                         "error_kind": model_errors.classify(e)},
+            )
         return JSONResponse(
             status_code=500,
             content={
@@ -547,6 +556,35 @@ def chat_stream_endpoint(request: ChatRequest, _rate_limit=Depends(enforce_task_
                 "error": str(e),
             },
         )
+
+
+@app.post("/api/v1/chat/upload/stream")
+async def chat_upload_stream_endpoint(
+    message: str = Form(...),
+    conversation_history: Optional[str] = Form(None),
+    file: UploadFile = File(...),
+    _rate_limit=Depends(enforce_task_submission_rate_limit),
+):
+    """Demo review: the attached-file request as Server-Sent Events, so the window
+    shows the real stages (reading the document, retrieval, answer, verification)
+    instead of a silent wait. Same pipeline and events as /api/v1/chat/stream."""
+    os.makedirs("uploads", exist_ok=True)
+    name = os.path.basename(file.filename or "upload") or "upload"
+    temp_file_path = os.path.join("uploads", name)
+    with open(temp_file_path, "wb") as f:
+        f.write(await file.read())
+    history_dicts = []
+    if conversation_history:
+        try:
+            parsed = json.loads(conversation_history)
+            history_dicts = parsed if isinstance(parsed, list) else []
+        except Exception:
+            history_dicts = []
+    return StreamingResponse(
+        adapter.chat_stream(message=message, conversation_history=history_dicts, uploaded_file_path=temp_file_path),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/v1/chat/upload", response_model=ChatResponse)

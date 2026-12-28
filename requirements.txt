@@ -73,6 +73,8 @@ winrt-Windows.Media.SpeechSynthesis==4!10.0.28000.3231; sys_platform == 'win32'
 winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == 'win32'
 # S2 system settings: Wi-Fi / Bluetooth radio on-off (Windows.Devices.Radios).
 winrt-Windows.Devices.Radios==4!10.0.28000.3231; sys_platform == 'win32'
+# Quick commands (demo voice): read and control the Windows media session (play state, track title)
+winrt-Windows.Media.Control==4!10.0.28000.3231; sys_platform == 'win32'
 groq==0.37.1
 # Test runner: requirements-dev.txt
 pandas==3.0.5

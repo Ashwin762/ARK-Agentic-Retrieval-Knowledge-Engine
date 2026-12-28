@@ -401,7 +401,11 @@ export const PlanCard: React.FC<PlanCardProps> = (props) =>
   props.view.kind === 'branches' ? <BranchesCard {...props} /> : <OnePlanCard {...props} />;
 
 const OnePlanCard: React.FC<PlanCardProps> = ({ approval, view, isSubmitting, isExpired, error, onApprove, onCancel }) => {
-  const [expanded, setExpanded] = useState(view.steps.length <= COLLAPSED || view.kind !== 'plan');
+  // Demo review: a plan card leads with its outcome and warnings; its steps are folded
+  // away until asked for (a short plan of 3 or fewer steps shows them straight away).
+  const isPlan = view.kind === 'plan';
+  const foldAll = isPlan && view.steps.length > 3;
+  const [expanded, setExpanded] = useState(isPlan ? !foldAll : view.steps.length <= COLLAPSED);
   const pending = approval.status === 'pending' && !isExpired;
   // B2 fixes: the badge shows the highest real step risk (view.risk), not the rating of the
   // click-only approval tool; why it needs a click is said in words (view.needs_click)
@@ -444,15 +448,20 @@ const OnePlanCard: React.FC<PlanCardProps> = ({ approval, view, isSubmitting, is
     else onApprove();
   };
 
-  const shown = expanded ? view.steps : view.steps.slice(0, COLLAPSED);
+  const shown = expanded ? view.steps : foldAll ? [] : view.steps.slice(0, COLLAPSED);
+  const headline = isPlan && view.outcome ? view.outcome : view.title;
+  const subline = isPlan && view.outcome
+    ? [view.title.replace(/^ARK wants to make /, ''), view.subtitle].filter(Boolean).join(' ')
+    : view.subtitle;
   const groups = tickable ? view.rule_groups || [] : [];
 
   return (
     <div className={`plan-card plan-card--${view.kind} approval-card-${approval.status}`} data-card-kind={view.kind}>
+      {view.why && <div className="plan-card-why" data-section="why">{view.why}</div>}
       <div className="plan-card-head">
         <div>
-          <h4 className="plan-card-title">{view.title}</h4>
-          {view.subtitle && <p className="plan-card-subtitle">{view.subtitle}</p>}
+          <h4 className="plan-card-title" data-section="outcome">{headline}</h4>
+          {subline && <p className="plan-card-subtitle">{subline}</p>}
         </div>
         <div className="plan-card-tags">
           <span className={`risk-badge risk-${risk}`}>{risk.toUpperCase()} RISK</span>
@@ -568,6 +577,7 @@ const OnePlanCard: React.FC<PlanCardProps> = ({ approval, view, isSubmitting, is
         </div>
       )}
 
+      {shown.length > 0 && (
       <ol className={`plan-steps${tickable ? ' plan-steps--tickable' : ''}`}>
         {shown.map((s, i) => (
           <StepRow
@@ -579,9 +589,10 @@ const OnePlanCard: React.FC<PlanCardProps> = ({ approval, view, isSubmitting, is
           />
         ))}
       </ol>
-      {view.steps.length > COLLAPSED && (
-        <button type="button" className="plan-toggle" onClick={() => setExpanded((v) => !v)}>
-          {expanded ? 'Show fewer steps' : `Show all ${view.steps.length} steps`}
+      )}
+      {(foldAll || view.steps.length > COLLAPSED) && (
+        <button type="button" className="plan-toggle" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? (foldAll ? 'Hide the steps' : 'Show fewer steps') : `Show all ${view.steps.length} steps`}
         </button>
       )}
       {notice && (

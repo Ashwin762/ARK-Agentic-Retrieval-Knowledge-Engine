@@ -93,6 +93,45 @@ def save_app_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
     return current
 
 
+# ── display (theme and snow) ─────────────────────────────────────────────
+# Kept in ~/.ark/settings.json under "display". Looks only: nothing reads these
+# to decide what ARK may do.
+DISPLAY_KEY = "display"
+THEMES = ("dark", "black", "navy")
+DISPLAY_DEFAULT = {"theme": "dark", "snow": True}
+
+
+def get_display() -> Dict[str, Any]:
+    data = _read_json(settings_path(), {})
+    raw = data.get(DISPLAY_KEY) if isinstance(data, dict) else None
+    out = dict(DISPLAY_DEFAULT)
+    if isinstance(raw, dict):
+        if raw.get("theme") in THEMES:
+            out["theme"] = raw["theme"]
+        if isinstance(raw.get("snow"), bool):
+            out["snow"] = raw["snow"]
+    return out
+
+
+def set_display(changes: Any) -> Dict[str, Any]:
+    if not isinstance(changes, dict) or set(changes) - set(DISPLAY_DEFAULT):
+        raise SettingsError("Display settings are 'theme' and 'snow' only.")
+    current = get_display()
+    if "theme" in changes:
+        if changes["theme"] not in THEMES:
+            raise SettingsError(f"theme must be one of {THEMES}.")
+        current["theme"] = changes["theme"]
+    if "snow" in changes:
+        if not isinstance(changes["snow"], bool):
+            raise SettingsError("snow must be true or false.")
+        current["snow"] = changes["snow"]
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[DISPLAY_KEY] = current
+    _write_json(settings_path(), data)
+    return current
+
+
 # ── undo history retention (R1) ─────────────────────────────────────────
 # Kept in ~/.ark/settings.json under its own key, outside DEFAULT_APP_SETTINGS
 # (load_app_settings()'s key set is unchanged).
@@ -142,6 +181,55 @@ def set_rehearse_mode(mode: Any) -> str:
     data[REHEARSE_KEY] = mode
     _write_json(settings_path(), data)
     return mode
+
+
+# ── demo review, Part 4: personalised setups ─────────────────────────────
+# Kept in settings.json under "setups". Written only here (the loopback
+# Settings API, from ARK's own window); app.setups reads and re-checks them.
+def get_setups() -> Dict[str, Any]:
+    from app import setups
+    valid, problems = setups.load_setups()
+    try:
+        from app.known_apps_config import load_known_apps
+        apps = [{"id": a["id"], "label": a.get("label") or a["id"]} for a in load_known_apps()]
+    except Exception:
+        apps = [{"id": i, "label": i} for i in setups.known_app_ids()]
+    return {"setups": valid, "problems": problems, "positions": list(setups.POSITIONS), "known_apps": apps}
+
+
+def save_setups(items: Any) -> List[Dict[str, Any]]:
+    """Replaces the whole list. Every setup must pass app.setups' strict check;
+    one bad setup and nothing is written."""
+    from app import setups
+    valid, problems = setups.validate_all(items, setups.known_app_ids())
+    if problems:
+        raise SettingsError("; ".join(problems))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data[setups.SETTINGS_KEY] = valid
+    _write_json(settings_path(), data)
+    return valid
+
+
+def get_sites() -> Dict[str, Any]:
+    from app import quick_commands
+    return {"sites": quick_commands.load_sites()}
+
+
+def save_sites(items: Any) -> List[Dict[str, str]]:
+    """Demo voice, Part 2: the "open <site>" list. Every entry must be a plain
+    https address that passes app.open_url_safety; one bad entry and nothing is
+    written."""
+    from app import quick_commands
+    try:
+        valid = quick_commands.check_sites(items)
+    except quick_commands.QuickCommandError as e:
+        raise SettingsError(str(e))
+    data = _read_json(settings_path(), {})
+    data = data if isinstance(data, dict) else {}
+    data["sites"] = valid
+    _write_json(settings_path(), data)
+    return valid
 
 
 def apply_app_settings_to_env(settings: Optional[Dict[str, Any]] = None) -> None:

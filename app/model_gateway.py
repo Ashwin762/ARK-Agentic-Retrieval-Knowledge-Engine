@@ -323,6 +323,11 @@ class GroqProvider(BaseModelProvider):
             }
             if max_tokens is not None:
                 kwargs["max_tokens"] = max_tokens
+            # Fail fast when the model can't be reached or is rate-limited
+            # (app.model_errors turns the failure into a friendly message).
+            from app import model_errors
+            kwargs["timeout"] = model_errors.request_timeout()
+            kwargs["max_retries"] = model_errors.max_retries()
 
             self._chat_cache[cache_key] = ChatGroq(**kwargs)
 
